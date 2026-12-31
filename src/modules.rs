@@ -152,7 +152,13 @@ fn declarations(json: &str) -> Result<HashMap<String, serde_json::Value>, Error>
     let modules = j["modules"].as_array_mut().and_then(|ms| ms.iter_mut().find(|m| m["name"] == main));
     let ds = modules.and_then(|m| m["declarations"].as_array_mut());
     let ds = ds.ok_or_else(|| Error::Input("the output of quint compile has no main module".into()))?;
-    ds.iter_mut().for_each(strip);
+    for d in ds.iter_mut() {
+        strip(d);
+        // Notes about where the definition comes from. They depend on who uses it, and nothing reads them here.
+        if let Some(o) = d.as_object_mut() {
+            ["importedFrom", "hidden", "namespaces", "depth", "doc"].iter().for_each(|k| drop(o.remove(*k)));
+        }
+    }
     Ok(ds.iter().filter_map(|d| Some((d["name"].as_str()?.to_string(), d.clone()))).collect())
 }
 

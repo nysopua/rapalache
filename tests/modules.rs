@@ -116,3 +116,10 @@ fn an_inductive_invariant() {
     assert_eq!(code, 255, "{out}{err}");
     assert!(err.contains("Name 'Nope' not found"), "{err}");
 }
+
+/// Apalache gives 0 for each of the three questions.
+#[test]
+fn an_inductive_invariant_of_an_instance() {
+    let (code, out, err) = run("instance --inductive-invariant=Good --inv=safe");
+    assert_eq!(code, 0, "{out}{err}");
+}
