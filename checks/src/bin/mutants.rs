@@ -295,6 +295,18 @@ const MUTANTS: &[Mutant] = &[
         old: "&& real(source) == real(file)",
         new: "",
     },
+    Mutant {
+        name: "a constant hides another mistake",
+        file: "modules",
+        old: "if used.is_empty() {",
+        new: "if false {",
+    },
+    Mutant {
+        name: "a module of another file with the name of this one",
+        file: "modules",
+        old: "(None, [only]) => Some(only.clone()),",
+        new: "(None, [_]) => Some(stem.into()),",
+    },
 ];
 
 const FAST: [&str; 5] = ["--release", "--config", "profile.release.debug=0", "--config", "profile.release.opt-level=1"];
