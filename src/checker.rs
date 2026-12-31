@@ -48,6 +48,9 @@ pub enum Value {
     Tup(Vec<Value>),
     Rec(Vec<(String, Value)>),
     Set(Vec<Value>),
+    Seq(Vec<Value>),
+    Fun(Vec<(Value, Value)>),
+    Variant(String, Box<Value>),
     /// Infinite sets.
     Name(&'static str),
 }
@@ -259,6 +262,36 @@ impl Run<'_> {
                 v.dedup();
                 Value::Set(v)
             }
+            V::Fun(ps) => {
+                let on = ps.iter().filter(|p| truth(&p.2));
+                let mut v: Vec<_> = on.map(|(k, x, _)| (self.value(m, *k), self.value(m, *x))).collect();
+                v.sort();
+                Value::Fun(v)
+            }
+            V::Seq(xs, n) => {
+                let n = int(n).parse().unwrap_or(0);
+                Value::Seq(xs.iter().take(n).map(|x| self.value(m, *x)).collect())
+            }
+            V::Variant(i, xs) => {
+                let tag = int(i).parse::<usize>().ok().and_then(|n| self.e.strings.get(n)).cloned().unwrap_or_default();
+                match xs.iter().find(|x| *x.0 == *tag) {
+                    Some(x) => Value::Variant(tag, Box::new(self.value(m, x.1))),
+                    None => Value::Name("a variant with an unknown tag"),
+                }
+            }
+            V::FunSet(d, r) => match (self.value(m, *d), self.value(m, *r)) {
+                (Value::Set(d), Value::Set(r)) if (r.len() as f64).powi(d.len() as i32) <= 5000.0 => {
+                    let mut all: Vec<Vec<(Value, Value)>> = vec![vec![]];
+                    for k in d {
+                        let more = |f: &Vec<(Value, Value)>, x: &Value| f.iter().cloned().chain([(k.clone(), x.clone())]).collect();
+                        all = all.iter().flat_map(|f| r.iter().map(move |x| more(f, x))).collect();
+                    }
+                    let mut all: Vec<_> = all.into_iter().map(Value::Fun).collect();
+                    all.sort();
+                    Value::Set(all)
+                }
+                _ => Value::Name("[... -> ...]"),
+            },
             V::Pow(s) => match self.value(m, *s) {
                 Value::Set(xs) if xs.len() <= 12 => {
                     let part = |bits: u32| xs.iter().enumerate().filter(move |(i, _)| bits >> i & 1 == 1).map(|(_, x)| x.clone());

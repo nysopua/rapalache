@@ -11,10 +11,14 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from itertools import product
 
-# ---- types: "Int", "Bool", "Str", ("Set", t), ("Tup", t, ...), ("Rec", (name, t), ...)
+# ---- types: "Int", "Bool", "Str", ("Set", t), ("Tup", t, ...), ("Rec", (name, t), ...), ("Fun", key, value), ("Seq", t),
+# ("Var", (tag, t), ...)
 def show(t):
     if isinstance(t, str): return t
     if t[0] == "Set": return f"Set({show(t[1])})"
+    if t[0] == "Fun": return f"({show(t[1])} -> {show(t[2])})"
+    if t[0] == "Seq": return f"Seq({show(t[1])})"
+    if t[0] == "Var": return " | ".join(f"{n}({show(x)})" for n, x in t[1:])
     if t[0] == "Tup": return "<<" + ", ".join(map(show, t[1:])) + ">>"
     return "{ " + ", ".join(f"{n}: {show(x)}" for n, x in t[1:]) + " }"
 
@@ -24,7 +28,7 @@ def name(t, n): return (t, "name", n)
 def lit(t, v): return (t, "lit", v)
 
 class Gen:
-    def __init__(self, r): self.r, self.n = r, 0
+    def __init__(self, r, own=True): self.r, self.n, self.own = r, 0, own  # own: also operators that Apalache does not have
     def fresh(self):
         self.n += 1
         return f"b{self.n}"
@@ -32,8 +36,11 @@ class Gen:
         r = self.r
         k = r.random()
         if d == 0 or k < .45: return r.choice(["Int", "Int", "Bool", "Str"])
-        if k < .8: return ("Set", self.type(d - 1))
-        if k < .9: return ("Tup", self.type(d - 1), self.type(d - 1))
+        if k < .65: return ("Set", self.type(d - 1))
+        if k < .76: return ("Fun", self.type(r.choice([0, 0, d - 1])), self.type(d - 1))
+        if k < .86: return ("Seq", self.type(d - 1))
+        if k < .91: return ("Var", ("A", self.type(d - 1)), ("B", self.type(d - 1)))
+        if k < .95: return ("Tup", self.type(d - 1), self.type(d - 1))
         return ("Rec", ("a", self.type(d - 1)), ("b", self.type(d - 1)))
 
     def leaf(self, t, env):
@@ -45,6 +52,13 @@ class Gen:
         if t == "Str": return lit(t, r.choice("uvw"))
         if t[0] == "Set":
             return op(t, "SET_ENUM", *[self.leaf(t[1], env) for _ in range(r.choice([0, 1, 1, 2, 3]))])
+        if t[0] == "Fun":
+            x = self.fresh()
+            return op(t, "FUN_CTOR", self.leaf(t[2], env + [(x, t[1])]), name(t[1], x), self.leaf(("Set", t[1]), env))
+        if t[0] == "Seq": return op(t, "TUPLE", *[self.leaf(t[1], env) for _ in range(r.choice([0, 1, 1, 2, 3]))])
+        if t[0] == "Var":
+            n, x = r.choice(t[1:])
+            return op(t, "Variants!Variant", lit("Str", n), self.leaf(x, env))
         if t[0] == "Tup": return op(t, "TUPLE", *[self.leaf(x, env) for x in t[1:]])
         return op(t, "RECORD", *[y for n, x in t[1:] for y in (lit("Str", n), self.leaf(x, env))])
 
@@ -66,6 +80,13 @@ class Gen:
             x = e(f)
             if r.random() < .3: x = op(f, "EXCEPT", x, op(("Tup", i[0]), "TUPLE", i), e(t))
             return op(t, "FUN_APP", x, i)
+        if r.random() < .15: return self.element(t, env, d)
+        if t == "Int" and r.random() < .15:
+            if r.random() < .5: return op(t, "Sequences!Len", e(("Seq", self.type(1))))
+            # A sum over a set. The order of the elements must not matter.
+            u, acc, x = self.type(1), self.fresh(), self.fresh()
+            body = op(t, "PLUS", name(t, acc), self.ex(t, env + [(x, u)], d - 2))
+            return op(t, "Apalache!ApaFoldSet", ("LAMBDA", (acc, t), (x, u), body), self.leaf(t, env), e(("Set", u)))
         if t == "Int":
             k = r.choice(["PLUS", "MINUS", "MULT", "DIV", "MOD", "UNARY_MINUS", "CARD", "CARD"])
             if k == "CARD": return op(t, "FiniteSets!Cardinality", e(("Set", self.type(1))))
@@ -94,6 +115,8 @@ class Gen:
             u = t[1]
             ks = ["SET_UNION2", "SET_INTERSECT", "SET_MINUS", "SET_FILTER", "SET_MAP", "SET_ENUM"]
             if d > 1: ks += ["SET_UNARY_UNION"]
+            ks += ["DOMAIN", "Variants!VariantFilter"]
+            if u[0] == "Fun": ks += ["FUN_SET"] * 3
             if u == "Int": ks += ["INT_RANGE"] * 3
             if u[0] == "Set": ks += ["SET_POWERSET"]
             if u[0] == "Tup": ks += ["SET_TIMES"]
@@ -103,6 +126,11 @@ class Gen:
             if k == "INT_RANGE":
                 a = r.randint(-2, 3)
                 return op(t, k, lit("Int", a), lit("Int", a + r.randint(-1, 3)))
+            if k == "DOMAIN":
+                if u == "Int" and r.random() < .5: return op(t, k, e(("Seq", self.type(1))))
+                return op(t, k, e(("Fun", u, self.type(1))))
+            if k == "Variants!VariantFilter": return op(t, k, lit("Str", "A"), e(("Set", ("Var", ("A", u), ("B", self.type(0))))))
+            if k == "FUN_SET": return op(t, k, self.leaf(("Set", u[1]), env), self.leaf(("Set", u[2]), env))
             if k == "SET_UNARY_UNION": return op(t, k, e(("Set", t), 2))
             # The sets below multiply, so they come from small sets.
             if k == "SET_POWERSET": return op(t, k, self.leaf(u, env))
@@ -116,8 +144,71 @@ class Gen:
                 if k == "SET_FILTER": return op(t, k, name(u, x), s, self.ex("Bool", env + [(x, u)], d - 1))
                 return op(t, k, self.ex(u, env + [(x, w)], d - 2), name(w, x), s)
             return op(t, k, e(t), e(t))
+        if t[0] == "Fun":
+            k = r.choice(["FUN_CTOR", "FUN_CTOR", "EXCEPT", "EXCEPT", "Apalache!SetAsFun"] + ["rapalache!Put"] * 2 * self.own)
+            if k == "FUN_CTOR":
+                x = self.fresh()
+                return op(t, k, self.ex(t[2], env + [(x, t[1])], d - 1), name(t[1], x), e(("Set", t[1])))
+            if k == "Apalache!SetAsFun":
+                p = ("Tup", *t[1:])
+                if r.random() < .5: return op(t, k, e(("Set", p)))
+                x = self.fresh()
+                pair = op(p, "TUPLE", name(t[1], x), self.ex(t[2], env + [(x, t[1])], d - 1))
+                return op(t, k, op(("Set", p), "SET_MAP", pair, name(t[1], x), e(("Set", t[1]))))
+            if k == "EXCEPT": return op(t, k, e(t), op(("Tup", t[1]), "TUPLE", e(t[1])), e(t[2]))
+            return op(t, k, e(t), e(t[1]), e(t[2]))
+        if t[0] == "Seq":
+            k = r.choice(["TUPLE", "Append", "Append", "Concat", "Tail", "SubSeq", "EXCEPT", "Apalache!MkSeq", "FOLD"])
+            if k == "TUPLE": return op(t, k, *[e(t[1]) for _ in range(r.randint(1, 3))])
+            if k == "Append": return op(t, "Sequences!Append", e(t), e(t[1]))
+            if k == "Concat": return op(t, "Sequences!Concat", e(t), e(t))
+            if k == "Tail": return op(t, "Sequences!Tail", e(t))
+            if k == "SubSeq": return op(t, "Sequences!SubSeq", e(t), e("Int", 2), e("Int", 2))
+            if k == "EXCEPT": return op(t, k, e(t), op(("Tup", "Int"), "TUPLE", e("Int")), e(t[1]))
+            acc, x = self.fresh(), self.fresh()
+            if k == "Apalache!MkSeq":
+                return op(t, k, lit("Int", r.randint(0, 3)), ("LAMBDA", (x, "Int"), self.ex(t[1], env + [(x, "Int")], d - 1)))
+            # The elements with a property, as Quint's `select` does it
+            more = op(t, "Sequences!Append", name(t, acc), name(t[1], x))
+            body = op(t, "IF_THEN_ELSE", self.ex("Bool", env + [(x, t[1])], d - 1), more, name(t, acc))
+            return op(t, "Apalache!ApaFoldSeqLeft", ("LAMBDA", (acc, t), (x, t[1]), body), op(t, "TUPLE"), e(t))
+        if t[0] == "Var":
+            n, x = r.choice(t[1:])
+            return op(t, "Variants!Variant", lit("Str", n), e(x))
         if t[0] == "Tup": return op(t, "TUPLE", *[e(x) for x in t[1:]])
         return op(t, "RECORD", *[y for n, x in t[1:] for y in (lit("Str", n), e(x))])
+
+    def element(self, t, env, d):
+        """A value of type t out of a function, a sequence or a variant."""
+        r = self.r
+        e = lambda x: self.ex(x, env, d - 1)
+        k = r.choice(["fun", "fun", "seq", "head", "variant", "unsafe", "fold", "fold"] + ["foldr"] * self.own)
+        if k in ("fold", "foldr"):
+            u, acc, x = self.type(1), self.fresh(), self.fresh()
+            params = [(acc, t), (x, u)]
+            f = ("LAMBDA", *(params if k == "fold" else params[::-1]), self.ex(t, env + params, d - 1))
+            o = "Apalache!ApaFoldSeqLeft" if k == "fold" else "rapalache!FoldRight"
+            return op(t, o, f, e(t), self.ex(("Seq", u), env, d - 1))
+        if k == "variant":
+            v = ("Var", ("A", self.type(0)), ("B", t))
+            return op(t, "Variants!VariantGetOrElse", lit("Str", "B"), e(v), e(t))
+        # The rest has a result only for some arguments, so it comes with a condition.
+        if k == "unsafe":
+            u = ("Var", ("A", self.type(0)), ("B", t))
+            x, tag = self.fresh(), lit("Str", "B")
+            ok = op("Bool", "EQ", op("Str", "Variants!VariantTag", name(u, x)), tag)
+            get = op(t, "Variants!VariantGetUnsafe", tag, name(u, x))
+        elif k == "head":
+            u, x = ("Seq", t), self.fresh()
+            ok = op("Bool", "GT", op("Int", "Sequences!Len", name(u, x)), lit("Int", 0))
+            get = op(t, "Sequences!Head", name(u, x))
+        else:
+            u, x = ("Seq", t) if k == "seq" else ("Fun", self.type(0), t), self.fresh()
+            key = "Int" if k == "seq" else u[1]
+            i = self.ex(key, env, d - 1)
+            ok = op("Bool", "SET_IN", i, op(("Set", key), "DOMAIN", name(u, x)))
+            get = op(t, "FUN_APP", name(u, x), i)
+        return op(t, "LET", x, self.ex(u, env, d - 1), op(t, "IF_THEN_ELSE", ok, get, e(t)))
 
     def quantifier(self, env, d):
         u, x = self.type(1), self.fresh()
@@ -157,8 +248,15 @@ class Gen:
         if r.random() < .6: inv = op("Bool", "OR", inv, self.ex("Bool", vs, 3))
         return vs, init, nxt, inv
 
-# ---- explicit evaluation. Sets are frozensets, tuples are ("T", ...), records are ("R", (name, value), ...)
+# ---- explicit evaluation. Sets are frozensets, tuples are ("T", ...), records are ("R", (name, value), ...),
+# functions are ("F", {(key, value), ...}), sequences are ("Q", ...), variants are ("V", tag, value)
 class Big(Exception): pass
+class Unspecified(Exception): pass
+
+def fun(pairs):
+    ps = frozenset(pairs)
+    if len({k for k, _ in ps}) < len(ps): raise Unspecified  # SetAsFun takes any of the pairs
+    return ("F", ps)
 
 def ev(e, env, nxt=None):
     t, o, *a = e
@@ -219,8 +317,53 @@ def ev(e, env, nxt=None):
     if o == "RECORD_SET":
         ns = [x[2] for x in a[::2]]
         return frozenset(("R", *zip(ns, x)) for x in product(*map(v, a[1::2])))
+    if o == "TUPLE" and t[0] == "Seq": return ("Q", *map(v, a))
     if o == "TUPLE": return ("T", *map(v, a))
     if o == "RECORD": return ("R", *sorted((a[i][2], v(a[i + 1])) for i in range(0, len(a), 2)))
+    def call(f, *xs): return ev(f[-1], {**env, **{p[0]: x for p, x in zip(f[1:], xs)}}, nxt)
+    if o == "FUN_CTOR": return fun((x, ev(a[0], {**env, a[1][2]: x}, nxt)) for x in v(a[2]))
+    if o == "FUN_SET":
+        ks, vs = list(v(a[0])), v(a[1])
+        if len(vs) ** len(ks) > 300: raise Big
+        return frozenset(("F", frozenset(zip(ks, x))) for x in product(vs, repeat=len(ks)))
+    if o == "Apalache!SetAsFun": return fun((k, x) for _, k, x in v(a[0]))
+    if o == "rapalache!Put":
+        k = v(a[1])
+        return fun([p for p in v(a[0])[1] if p[0] != k] + [(k, v(a[2]))])
+    if o == "DOMAIN":
+        f = v(a[0])
+        return frozenset(range(1, len(f))) if f[0] == "Q" else frozenset(k for k, _ in f[1])
+    if o == "Sequences!Len": return len(v(a[0])) - 1
+    if o == "Sequences!Head": return v(a[0])[1]
+    if o == "Sequences!Tail": return ("Q", *v(a[0])[2:])
+    if o == "Sequences!Append": return (*v(a[0]), v(a[1]))
+    if o == "Sequences!Concat": return v(a[0]) + v(a[1])[1:]
+    if o == "Sequences!SubSeq":  # as in Apalache, only the positions that the sequence has
+        s, m, n = v(a[0]), v(a[1]), v(a[2])
+        return ("Q", *(x for i, x in enumerate(s) if i > 0 and m <= i <= n))
+    if o == "Apalache!MkSeq": return ("Q", *(call(a[1], i + 1) for i in range(v(a[0]))))
+    if o in ("Apalache!ApaFoldSet", "Apalache!ApaFoldSeqLeft", "rapalache!FoldRight"):
+        acc, xs = v(a[1]), v(a[2])
+        if o != "Apalache!ApaFoldSet": xs = xs[1:]
+        if o == "rapalache!FoldRight":
+            for x in reversed(xs): acc = call(a[0], x, acc)
+        else:
+            for x in xs: acc = call(a[0], acc, x)
+        return acc
+    if o == "Variants!Variant": return ("V", a[0][2], v(a[1]))
+    if o == "Variants!VariantTag": return v(a[0])[1]
+    if o == "Variants!VariantGetUnsafe": return v(a[1])[2]
+    if o == "Variants!VariantGetOrElse":
+        x = v(a[1])
+        return x[2] if x[1] == a[0][2] else v(a[2])
+    if o == "Variants!VariantFilter": return frozenset(x[2] for x in v(a[1]) if x[1] == a[0][2])
+    if o == "FUN_APP" and a[0][0][0] in ("Fun", "Seq"):
+        f, i = v(a[0]), v(a[1])
+        return f[i] if f[0] == "Q" else dict(f[1])[i]
+    if o == "EXCEPT" and t[0] in ("Fun", "Seq"):
+        f, i, x = v(a[0]), v(a[1][2]), v(a[2])
+        if f[0] == "Q": return ("Q", *(x if j == i else y for j, y in enumerate(f) if j > 0))
+        return ("F", frozenset((k, x if k == i else y) for k, y in f[1]))
     if o == "FUN_APP":
         f = v(a[0])
         return f[a[1][2]] if f[0] == "T" else dict(f[1:])[a[1][2]]
@@ -275,6 +418,12 @@ def explicit(spec, length, limit=3000):
 
 # ---- JSON of Apalache's intermediate representation
 def js(e):
+    if e[0] == "LAMBDA":
+        *ps, body = e[1:]
+        ty = f"(({', '.join(show(t) for _, t in ps)}) => {show(body[0])})"
+        d = {"type": ty, "kind": "TlaOperDecl", "name": f"L_{ps[0][0]}", "isRecursive": False, "body": js(body),
+             "formalParams": [{"kind": "OperParam", "name": n, "arity": 0} for n, _ in ps]}
+        return {"type": ty, "kind": "LetInEx", "decls": [d], "body": {"type": ty, "kind": "NameEx", "name": d["name"]}}
     t, o, *a = e
     n = lambda ty, k, **kw: {"type": ty if isinstance(ty, str) and "(" in ty else show(ty), "kind": k, **kw}
     if o == "name": return n(t, "NameEx", name=a[0])
@@ -283,14 +432,18 @@ def js(e):
         x, v, b = a
         d = {**decl(x, v), "source": "UNKNOWN"}
         def sub(e):  # a LET name is applied: x()
+            if e[0] == "LAMBDA": return (*e[:-1], sub(e[-1]))
             if e[1] == "name" and e[2] == x: return (e[0], "OPER_APP", x)
-            return tuple(sub(y) if isinstance(y, tuple) and len(y) > 1 and isinstance(y[1], str) and y[1] in OPS else y for y in e)
+            return tuple(sub(y) if isinstance(y, tuple) and len(y) > 1 and (y[0] == "LAMBDA" or isinstance(y[1], str) and y[1] in OPS) else y for y in e)
         return n(t, "LetInEx", decls=[d], body=js(sub(b)))
     if o == "OPER_APP": return n(t, "OperEx", oper=o, args=[{"type": f"(() => {show(t)})", "kind": "NameEx", "name": a[0]}])
     return n(t, "OperEx", oper=o, args=[js(x) for x in a])
 OPS = set("""name lit LET OPER_APP PRIME UNCHANGED IF_THEN_ELSE CASE CASE_OTHER AND OR NOT IMPLIES EQ EQUIV NE LT LE GT GE PLUS
 MINUS MULT UNARY_MINUS DIV MOD SET_IN SET_NOT_IN SET_SUBSET_EQ FiniteSets!Cardinality EXISTS3 FORALL3 SET_ENUM INT_RANGE SET_UNION2
-SET_INTERSECT SET_MINUS SET_UNARY_UNION SET_FILTER SET_MAP SET_POWERSET SET_TIMES RECORD_SET TUPLE RECORD FUN_APP EXCEPT""".split())
+SET_INTERSECT SET_MINUS SET_UNARY_UNION SET_FILTER SET_MAP SET_POWERSET SET_TIMES RECORD_SET TUPLE RECORD FUN_APP EXCEPT
+FUN_CTOR FUN_SET DOMAIN Apalache!SetAsFun rapalache!Put rapalache!FoldRight Apalache!MkSeq Apalache!ApaFoldSet Apalache!ApaFoldSeqLeft
+Sequences!Len Sequences!Head Sequences!Tail Sequences!Append Sequences!Concat Sequences!SubSeq Variants!Variant Variants!VariantTag
+Variants!VariantGetUnsafe Variants!VariantGetOrElse Variants!VariantFilter""".split())
 
 def decl(x, body):
     return {"type": f"(() => {show(body[0])})", "kind": "TlaOperDecl", "name": x, "formalParams": [], "isRecursive": False, "body": js(body)}
@@ -309,7 +462,10 @@ def module(spec):
                 "modules": [{"kind": "TlaModule", "name": "Fuzz", "declarations": ds}]})
 
 def from_itf(j):
+    if isinstance(j, list): return ("Q", *map(from_itf, j))
     if isinstance(j, dict):
+        if "#map" in j: return ("F", frozenset((from_itf(k), from_itf(x)) for k, x in j["#map"]))
+        if "tag" in j: return ("V", j["tag"], from_itf(j["value"]))
         if "#bigint" in j: return int(j["#bigint"])
         if "#set" in j: return frozenset(map(from_itf, j["#set"]))
         if "#tup" in j: return ("T", *map(from_itf, j["#tup"]))
@@ -338,9 +494,10 @@ def main():
     a = p.parse_args()
     tmp = tempfile.mkdtemp()
     def one(seed):
-        spec = Gen(random.Random(seed)).spec()
+        spec = Gen(random.Random(seed), own=not a.apalache).spec()
         try: want = explicit(spec, a.length)
         except Big: return seed, "too large", None
+        except Unspecified: return seed, "unspecified", None
         f, trace = f"{tmp}/{seed}.json", f"{tmp}/{seed}.itf.json"
         json.dump(module(spec), open(f, "w"))
         opts = ["--inv=Inv", f"--length={a.length}", f]

@@ -41,9 +41,35 @@ pub struct Prep<'a> {
     stateful: HashSet<Rc<str>>,
     fresh: usize,
     depth: usize,
+    /// The definitions without parameters whose value is the same in all states.
+    constant: HashMap<Rc<str>, E>,
 }
 
+/// Can two evaluations of an expression give different results in the same state?
+fn has_choice(e: &Ex) -> bool {
+    match &e.k {
+        K::Op(o, a) => matches!(&**o, "CHOOSE3" | "Apalache!Guess" | "Apalache!Gen") || a.iter().any(|x| has_choice(x)),
+        K::Let(ds, b) => has_choice(b) || ds.iter().any(|d| has_choice(&d.body)),
+        _ => false,
+    }
+}
+
+/// `foldr` of Quint, which Apalache does not have: the operator takes the element first.
+pub const FOLD_RIGHT: &str = "rapalache!FoldRight";
+
+/// The body of a definition that could not be read. Its only argument says why.
+pub const UNREADABLE: &str = "rapalache!Unreadable";
+
 const MAX_DEPTH: usize = 2_000;
+
+fn mentions(e: &Ex, names: &HashSet<Rc<str>>) -> bool {
+    match &e.k {
+        K::Name(n) => names.contains(n),
+        K::Op(_, a) => a.iter().any(|x| mentions(x, names)),
+        K::Let(ds, b) => mentions(b, names) || ds.iter().any(|d| mentions(&d.body, names)),
+        _ => false,
+    }
+}
 
 /// Does an expression mention the next state?
 pub fn has_prime(e: &Ex) -> bool {
@@ -62,6 +88,7 @@ impl<'a> Prep<'a> {
             stateful: module.vars.iter().cloned().collect(),
             fresh: 0,
             depth: 0,
+            constant: HashMap::new(),
         }
     }
 
@@ -85,6 +112,8 @@ impl<'a> Prep<'a> {
         match &e.k {
             K::Name(n) if names.contains(n) => op(e.ty.clone(), "PRIME", vec![e.clone()]),
             K::Op(o, _) if &**o == "PRIME" => e.clone(),
+            // Shared, so it has to stay the same expression. With --cinit, it can mention a CONSTANT.
+            K::Op(o, a) if &**o == "constant" && !mentions(&a[0], names) => e.clone(),
             K::Op(o, a) => mk(e.ty.clone(), K::Op(o.clone(), a.iter().map(|x| self.prime_names(x, names)).collect())),
             K::Let(ds, b) => {
                 let ds = ds
@@ -130,6 +159,39 @@ impl<'a> Prep<'a> {
         r
     }
 
+    /// A top-level definition without parameters. If it is a constant, the engine computes it only once.
+    fn global(&mut self, d: &Rc<Def>) -> Res<E> {
+        if let Some(e) = self.constant.get(&d.name) {
+            return Ok(e.clone());
+        }
+        let e = self.apply_def(d, &None)?;
+        let compound = matches!(e.k, K::Op(..) | K::Let(..));
+        if !compound || e.ty == Ty::Bool || has_prime(&e) || has_choice(&e) || self.mentions_state(&e) {
+            return Ok(e);
+        }
+        let e = op(e.ty.clone(), "constant", vec![e]);
+        self.constant.insert(d.name.clone(), e.clone());
+        Ok(e)
+    }
+
+    /// Applies an operator argument to fresh names, for the operators that call it for each element.
+    /// Returns the names and the body.
+    fn abstraction(&mut self, f: &E, params: &[(&str, Ty)], env: &Env) -> Res<(Vec<E>, E)> {
+        let Sub::Op(d, denv) = self.as_operator(f, env)? else { unreachable!() };
+        if d.params.len() != params.len() || d.params.iter().any(|p| p.1 > 0) {
+            return input(format!("{} should have {} parameters", d.name, params.len()));
+        }
+        let mut inner = denv;
+        let mut names = vec![];
+        for ((p, _), (n, ty)) in d.params.iter().zip(params) {
+            let v = name(ty.clone(), &self.fresh(n));
+            inner = bind(&inner, p.clone(), Sub::Ex(v.clone()));
+            names.push(v);
+        }
+        let body = self.apply_def(&d, &inner)?;
+        Ok((names, body))
+    }
+
     /// An argument for a higher-order parameter: the name of an operator, or a LAMBDA.
     fn as_operator(&mut self, e: &E, env: &Env) -> Res<Sub> {
         match &e.k {
@@ -153,6 +215,9 @@ impl<'a> Prep<'a> {
 
     fn call(&mut self, ty: &Ty, args: &[E], env: &Env) -> Res<E> {
         let Sub::Op(d, denv) = self.as_operator(&args[0], env)? else { unreachable!() };
+        if matches!(d.body.as_op(), Some((UNREADABLE, _))) {
+            return self.apply_def(&d, &None); // says why it is not supported
+        }
         if d.params.len() != args.len() - 1 {
             return input(format!("{} is called with {} arguments", d.name, args.len() - 1));
         }
@@ -220,7 +285,7 @@ impl<'a> Prep<'a> {
                 Some(Sub::Op(d, denv)) if d.params.is_empty() => self.apply_def(&d, &denv),
                 Some(Sub::Op(..)) => unsupported(format!("the operator {n} as a value")),
                 None => match self.defs.get(n).cloned() {
-                    Some(d) if d.params.is_empty() => self.apply_def(&d, &None),
+                    Some(d) if d.params.is_empty() => self.global(&d),
                     Some(_) => unsupported(format!("the operator {n} as a value")),
                     None if self.module.vars.contains(n) || self.module.consts.contains(n) => Ok(e.clone()),
                     None => input(format!("unknown name {n}")),
@@ -273,6 +338,39 @@ impl<'a> Prep<'a> {
                     args[0] = self.go(&a[0], &inner)?;
                     Ok(mk(ty.clone(), K::Op(o.clone(), args)))
                 }
+                // op, start, set or sequence => acc, x, body, start, set or sequence
+                "Apalache!ApaFoldSet" | "Apalache!ApaFoldSeqLeft" | FOLD_RIGHT | "Apalache!Repeat" => {
+                    let (start, over) = if &**o == "Apalache!Repeat" { (&a[2], &a[1]) } else { (&a[1], &a[2]) };
+                    let elem = match &over.ty {
+                        Ty::Set(t) | Ty::Seq(t) => (**t).clone(),
+                        Ty::Int => Ty::Int,
+                        t => t.clone(),
+                    };
+                    let mut params = [("acc", start.ty.clone()), ("x", elem)];
+                    if &**o == FOLD_RIGHT {
+                        params.reverse();
+                    }
+                    let (mut ns, body) = self.abstraction(&a[0], &params, env)?;
+                    if &**o == FOLD_RIGHT {
+                        ns.reverse();
+                    }
+                    let (start, over) = (self.go(start, env)?, self.go(over, env)?);
+                    ns.extend([body, start, over]);
+                    Ok(mk(ty.clone(), K::Op(o.clone(), ns)))
+                }
+                "Apalache!MkSeq" => {
+                    let n = self.go(&a[0], env)?;
+                    let (mut ns, body) = self.abstraction(&a[1], &[("i", Ty::Int)], env)?;
+                    ns.extend([body, n]);
+                    Ok(mk(ty.clone(), K::Op(o.clone(), ns)))
+                }
+                "Sequences!SelectSeq" => {
+                    let s = self.go(&a[0], env)?;
+                    let elem = if let Ty::Seq(t) = &s.ty { (**t).clone() } else { s.ty.clone() };
+                    let (mut ns, body) = self.abstraction(&a[1], &[("x", elem)], env)?;
+                    ns.extend([body, s]);
+                    Ok(mk(ty.clone(), K::Op(o.clone(), ns)))
+                }
                 "EXISTS2" | "FORALL2" | "CHOOSE2" => unsupported("quantifiers without a set (`\\E x: P`)"),
                 "PRIME" => {
                     let x = self.go(&a[0], env)?;
@@ -317,6 +415,7 @@ impl<'a> Prep<'a> {
             K::Name(n) if self.stateful.contains(n) => {
                 unsupported(format!("the prime of the LET definition or argument {n}, which depends on the state"))
             }
+            K::Op(o, _) if &**o == "constant" => Ok(e.clone()),
             K::Op(o, _) if &**o == "PRIME" => input("two primes on one expression"),
             K::Op(o, a) => {
                 let a = a.iter().map(|x| self.next_state(x)).collect::<Res<_>>()?;

@@ -1,17 +1,22 @@
 # rapalache
 
 An **unofficial port of [Apalache](https://github.com/apalache-mc/apalache) to Rust**: symbolic, bounded model checking
-of TLA+ with [Z3](https://github.com/Z3Prover/z3), without a JVM.
+of [Quint](https://quint.sh) and TLA+ specs with [Z3](https://github.com/Z3Prover/z3), without a JVM.
 
 > [!IMPORTANT]
 > rapalache is young and covers only a part of Apalache. It is an independent project, not made or endorsed by the
-> authors of Apalache. For serious work, use Apalache.
-
-The goal is symbolic checking for [Quint](https://quint.sh) specs without Java. rapalache is not there yet: it
-reads the intermediate representation (IR) that Apalache writes after its type checker, so **Java is still needed to prepare
-the input**, but not to check it.
+> authors of Apalache or Quint. For serious work, use Apalache.
 
 ## Use
+
+With [Quint](https://quint.sh) installed (`npm i -g @informalsystems/quint`), no Java is needed:
+
+```
+rapalache check --invariant=safety --max-steps=10 spec.qnt
+```
+
+For TLA+, rapalache reads the intermediate representation (IR) that Apalache writes after its type checker, so Java is still
+needed to prepare the input, but not to check it:
 
 ```
 apalache-mc typecheck --output=spec.json Spec.tla
@@ -35,24 +40,29 @@ Z3 of your system, or the one in the directory `Z3_LIBRARY_PATH_OVERRIDE`.
 
 | | |
 |---|---|
-| Values | Booleans, integers, strings, uninterpreted types, tuples, records, finite sets, nested in any way |
+| Values | Booleans, integers, strings, uninterpreted types, tuples, records, finite sets, functions (maps), sequences (lists), variants (sum types), nested in any way |
 | Sets | all operators of TLA+ on finite sets, `SUBSET`, `UNION`, `Cardinality`, `a..b`; `Int` and `Nat` where a witness or a membership test is enough |
+| Functions, sequences | `[x \in S \|-> e]`, `[S -> T]`, `EXCEPT`, `DOMAIN`, `SetAsFun`, the operators of `Sequences`, folds, `MkSeq`, `Repeat` |
 | Logic | quantifiers over sets, `CHOOSE`, `IF`, `CASE`, `LET`, operators with parameters, higher-order operators |
 | Actions | `x' = e`, `x' \in S`, `UNCHANGED`, disjunctions, quantifiers, `IF` and `CASE` over actions |
 | Checks | state invariants, action invariants, deadlocks, `--cinit`, `ASSUME` |
 
-**Not yet:** functions, sequences, variants, folds, recursive operators, temporal properties, trace invariants, `--view`,
-TLC configuration files, simulation, and reading TLA+ or Quint without Apalache. rapalache refuses a spec that needs one of these.
+**Not yet:** `a..b` where a or b depends on the state, `Gen` (`apalache::generate`), recursive operators, temporal properties,
+trace invariants, inductive invariants in one command, `--view`, TLC configuration files, simulation, and reading TLA+ without Apalache.
+rapalache refuses a spec that needs one of these.
+
+As in Apalache, `f[x]` for an x outside of the domain can be any value, and so can `Head(<<>>)`. It is not reported as an error by itself,
+while `quint run` stops there. A fold over a set takes the elements in one order only.
 
 ## How it is tested
 
 The original is the referee: expected results come from Apalache, never from rapalache.
 
 - `tests/apalache` has the integration tests of Apalache that need only the features above, with the results that Apalache documents.
+- `tests/quint` has examples of Quint. Each Boolean value that they define is checked as an invariant, with the results of Apalache 0.62.3.
 - `tests/fuzz/fuzz.py` makes random specs, and compares the result with a simple explicit-state search, which knows nothing about SMT.
   It also replays each counterexample, and checks that it is a shortest one. With `--apalache=path/to/apalache-mc`, it compares with Apalache as well.
 - `tests/specs` has specs for mistakes that the random ones did not notice when we put them into the code on purpose.
-
 - `tests/mutants.py` puts mistakes into a copy of the code, and checks that the tests or the random specs notice each of them.
 
 `scripts/verify.sh` runs the tests and 3000 random specs, and with `--mutants` also the mutants.
@@ -61,6 +71,7 @@ The original is the referee: expected results come from Apalache, never from rap
 
 - Conjuncts can come in any order: `x = y' /\ y' = 1` is fine, while Apalache wants the assignment to `y'` first.
 - Disjuncts are split in more cases, so that some specs work for which Apalache reports a missing assignment.
+- Sets of functions can be expanded, up to 5000 functions.
 - Powersets can be compared, and stored in variables.
 - `\div` and `%` are the Euclidean ones of SMT-LIB, **as in Apalache**. For a negative divisor, they differ from those of TLA+.
 
@@ -72,6 +83,7 @@ a set is a list of cells that can be its elements, each with a condition for bei
 | File | Its job | In Apalache |
 |---|---|---|
 | `src/ir.rs` | reads the IR | `tlair`, `tla-io` |
+| `src/quint.rs` | reads the output of `quint compile` | `Quint.scala` in `tla-io` |
 | `src/prep.rs` | applies operators, moves primes to variables | `tla-pp` |
 | `src/trans.rs` | finds the assignments and splits actions into transitions | `tla-assignments` |
 | `src/engine.rs` | translates to SMT | `tla-bmcmt`: `rules`, `CherryPick`, `LazyEquality`, `Arena` |

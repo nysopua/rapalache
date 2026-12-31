@@ -1,0 +1,70 @@
+# The exit code of Apalache 0.62.3 for the output of `quint compile` 0.35.1, the spec, and the options
+0 two_phase_commit --no-deadlock --length=3
+0 two_phase_commit --no-deadlock --length=3 --inv=two_phase_commit_3::two_phase_commit::stageDomain
+0 two_phase_commit --no-deadlock --length=3 --inv=two_phase_commit_3::two_phase_commit::votesSubset
+0 two_phase_commit --no-deadlock --length=3 --inv=two_phase_commit_3::two_phase_commit::votesSent
+0 two_phase_commit --no-deadlock --length=3 --inv=two_phase_commit_3::two_phase_commit::sentNotWorking
+0 two_phase_commit --no-deadlock --length=3 --inv=two_phase_commit_3::two_phase_commit::commitMsg
+0 two_phase_commit --no-deadlock --length=3 --inv=two_phase_commit_3::two_phase_commit::abortMsg
+0 two_phase_commit --no-deadlock --length=3 --inv=two_phase_commit_3::two_phase_commit::commitHasAllVotes
+0 two_phase_commit --no-deadlock --length=3 --inv=two_phase_commit_3::two_phase_commit::committedNeedsMsg
+0 two_phase_commit --no-deadlock --length=3 --inv=two_phase_commit_3::two_phase_commit::abortedPrepared
+0 LamportMutex --no-deadlock --length=3
+0 mutex --no-deadlock --length=3
+0 mutex --no-deadlock --length=3 --inv=typeOK
+0 teaching --no-deadlock --length=3
+0 two_layered_cache --no-deadlock --length=3
+0 DiningPhilosophers5 --no-deadlock --length=3
+0 ReadersWriters --no-deadlock --length=3
+0 Paxos --no-deadlock --length=3
+0 clockSync6 --no-deadlock --length=3
+0 reliablebc --no-deadlock --length=3
+0 ewd426_3 --no-deadlock --length=3
+0 ewd426 --no-deadlock --length=3
+0 ewd426_4 --no-deadlock --length=3
+0 ewd840 --no-deadlock --length=3
+12 ewd840 --no-deadlock --length=3 --inv=ewd840_3::ewd840::terminationDetected
+0 ewd840 --no-deadlock --length=3 --inv=ewd840_3::ewd840::TypeOK
+0 ewd840 --no-deadlock --length=3 --inv=ewd840_3::ewd840::Inv
+0 BinSearch --no-deadlock --length=3
+12 BinSearch --no-deadlock --length=3 --inv=BinSearch10::BinSearch::ReturnValueIsCorrect
+0 BinSearch --no-deadlock --length=3 --inv=BinSearch10::BinSearch::InputIsSorted
+0 defaultOpNames --no-deadlock --length=3
+0 coin --no-deadlock --length=3
+12 coin --no-deadlock --length=3 --inv=totalSupplyDoesNotOverflowInv
+0 hello --no-deadlock --length=3
+0 kettle --no-deadlock --length=3
+0 kettle --no-deadlock --length=3 --inv=isThisMyFirstDefinition
+0 gradualPonzi --no-deadlock --length=3
+12 gradualPonzi --no-deadlock --length=3 --inv=noBrokeInv
+0 simplePonzi --no-deadlock --length=3
+0 prisoners --no-deadlock --length=3
+0 river --no-deadlock --length=3
+0 denomTrace --no-deadlock --length=3
+0 bankTest --no-deadlock --length=3
+12 bankTest --no-deadlock --length=3 --inv=totalSupplyInv
+0 utxo --no-deadlock --length=3
+0 records --no-deadlock --length=3
+0 strongFairness --no-deadlock --length=3
+0 integers --no-deadlock --length=3
+0 option --no-deadlock --length=3
+0 weakFairness --no-deadlock --length=3
+12 weakFairness --no-deadlock --length=3 --inv=vars
+0 importFrom --no-deadlock --length=3
+0 counters --no-deadlock --length=3
+0 lists --no-deadlock --length=3
+0 imports --no-deadlock --length=3
+0 imports --no-deadlock --length=3 --inv=test_exported1
+0 imports --no-deadlock --length=3 --inv=test_exported2
+0 sets --no-deadlock --length=3
+0 instancesFrom --no-deadlock --length=3
+0 instancesFrom --no-deadlock --length=3 --inv=MyY
+0 maps --no-deadlock --length=3
+0 booleans --no-deadlock --length=3
+0 nondetEx --no-deadlock --length=3
+0 instances --no-deadlock --length=3
+0 instances --no-deadlock --length=3 --inv=MyY
+0 tuples --no-deadlock --length=3
+0 vote --no-deadlock --length=3
+0 play_rock_paper_scissors --no-deadlock --length=3
+0 secret_santa --no-deadlock --length=3

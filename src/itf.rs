@@ -12,6 +12,9 @@ fn to_json(v: &Value) -> J {
         Value::Tup(xs) => json!({ "#tup": xs.iter().map(to_json).collect::<Vec<_>>() }),
         Value::Rec(fs) => J::Object(fs.iter().map(|(n, x)| (n.clone(), to_json(x))).collect()),
         Value::Set(xs) => json!({ "#set": xs.iter().map(to_json).collect::<Vec<_>>() }),
+        Value::Seq(xs) => J::Array(xs.iter().map(to_json).collect()),
+        Value::Fun(ps) => json!({ "#map": ps.iter().map(|(k, x)| json!([to_json(k), to_json(x)])).collect::<Vec<_>>() }),
+        Value::Variant(tag, x) => json!({ "tag": tag, "value": to_json(x) }),
         Value::Name(n) => json!({ "#unserializable": n }),
     }
 }
@@ -43,7 +46,12 @@ fn to_tla(v: &Value) -> String {
         Value::Bool(b) => if *b { "TRUE" } else { "FALSE" }.into(),
         Value::Int(i) => i.clone(),
         Value::Str(s) => format!("\"{s}\""),
-        Value::Tup(xs) => format!("<<{}>>", all(xs)),
+        Value::Fun(ps) => {
+            let ps: Vec<_> = ps.iter().map(|(k, x)| format!("<<{}, {}>>", to_tla(k), to_tla(x))).collect();
+            format!("SetAsFun({{{}}})", ps.join(", "))
+        }
+        Value::Variant(tag, x) => format!("Variant(\"{tag}\", {})", to_tla(x)),
+        Value::Tup(xs) | Value::Seq(xs) => format!("<<{}>>", all(xs)),
         Value::Rec(fs) => {
             let fs: Vec<_> = fs.iter().map(|(n, x)| format!("{n} |-> {}", to_tla(x))).collect();
             format!("[{}]", fs.join(", "))

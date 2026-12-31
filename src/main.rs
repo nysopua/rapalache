@@ -3,18 +3,22 @@ use rapalache::{ir, itf};
 use std::process::exit;
 
 const HELP: &str = "\
-rapalache: bounded symbolic model checking of TLA+, without a JVM (an unofficial port of Apalache)
+rapalache: bounded symbolic model checking of Quint and TLA+, without a JVM (an unofficial port of Apalache)
 
-Usage: rapalache check [OPTIONS] <spec.json>
+Usage: rapalache check [OPTIONS] <FILE>
 
-The input is Apalache's intermediate representation: `apalache-mc typecheck --output=spec.json Spec.tla`
+FILE is one of
+  spec.qnt         a Quint spec. This calls `quint compile`, so `quint` has to be installed
+  spec.json        the output of `quint compile --target=json`,
+                   or of `apalache-mc typecheck --output=spec.json Spec.tla`
 
 Options:
-  --init=NAME      the initial predicate [Init]
-  --next=NAME      the transition predicate [Next]
-  --inv=A,B        invariants to check: state or action invariants
+  --init=NAME      the initial predicate or action [init for Quint, Init for TLA+]
+  --next=NAME      the transition predicate or action, also --step [step for Quint, Next for TLA+]
+  --inv=A,B        invariants to check: state or action invariants. Also --invariant
+  --main=NAME      the main module of a .qnt file [the name of the file]
   --cinit=NAME     the predicate that gives the CONSTANTS their values
-  --length=N       the maximal number of steps [10]
+  --length=N       the maximal number of steps, also --max-steps [10]
   --no-deadlock    do not report a state without a next one
   --timeout=S      a limit for each query to Z3, in seconds [none]
   --out-itf=FILE   write a counterexample in the Informal Trace Format
@@ -22,6 +26,26 @@ Options:
 
 Exit codes: 0 no error up to the length, 12 a violation or a deadlock,
 75 an unsupported feature, 124 Z3 gave no answer, 255 a mistake in the input";
+
+/// Runs `quint compile`, or the program in the environment variable QUINT.
+fn compile(file: &str, main: Option<&str>, init: Option<&str>, next: Option<&str>, inv: &[String]) -> Result<String, String> {
+    let quint = std::env::var("QUINT").unwrap_or_else(|_| "quint".into());
+    let mut c = std::process::Command::new(&quint);
+    c.args(["compile", "--target=json"]);
+    for (k, v) in [("main", main), ("init", init), ("step", next)] {
+        if let Some(v) = v {
+            c.arg(format!("--{k}={v}"));
+        }
+    }
+    if !inv.is_empty() {
+        c.arg(format!("--invariant={}", inv.iter().map(|i| format!("({i})")).collect::<Vec<_>>().join(" and ")));
+    }
+    let r = c.arg(file).output().map_err(|e| format!("Cannot run {quint}, which reads .qnt files: {e}"))?;
+    if !r.status.success() {
+        return Err(format!("{quint} compile failed:\n{}", String::from_utf8_lossy(&r.stderr).trim_end()));
+    }
+    String::from_utf8(r.stdout).map_err(|e| e.to_string())
+}
 
 fn usage(m: &str) -> ! {
     eprintln!("{m}\n\n{HELP}");
@@ -45,7 +69,7 @@ fn run() -> i32 {
         timeout: 0,
         quiet: false,
     };
-    let (mut file, mut out) = (None, None);
+    let (mut file, mut out, mut main, mut init, mut next) = (None, None, None, None, None);
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
         Some("check") => (),
@@ -64,11 +88,12 @@ fn run() -> i32 {
         let num = || v.and_then(|v| v.parse().ok()).unwrap_or_else(|| usage(&format!("{k} needs a number: {k}=N")));
         let text = || v.filter(|v| !v.is_empty()).unwrap_or_else(|| usage(&format!("{k} needs a value: {k}=..."))).to_string();
         match k {
-            "--init" => opt.init = text(),
-            "--next" => opt.next = text(),
-            "--inv" => opt.inv.extend(text().split(',').map(|s| s.trim().to_string())),
+            "--init" => init = Some(text()),
+            "--next" | "--step" => next = Some(text()),
+            "--main" => main = Some(text()),
+            "--inv" | "--invariant" => opt.inv.extend(text().split(',').map(|s| s.trim().to_string())),
             "--cinit" => opt.cinit = Some(text()),
-            "--length" => opt.length = num() as usize,
+            "--length" | "--max-steps" => opt.length = num() as usize,
             "--timeout" => opt.timeout = num(),
             "--out-itf" => out = Some(text()),
             "--no-deadlock" if matches!(v, None | Some("1" | "true")) => opt.deadlock = false,
@@ -79,13 +104,39 @@ fn run() -> i32 {
         }
     }
     let file = file.unwrap_or_else(|| usage("Expected a file."));
-    let src = match std::fs::read_to_string(&file) {
-        Ok(s) => s,
+    let qnt = file.ends_with(".qnt");
+    if main.is_some() && !qnt {
+        usage("--main is only for .qnt files.");
+    }
+    let src = if qnt {
+        compile(&file, main.as_deref(), init.as_deref(), next.as_deref(), &opt.inv)
+    } else {
+        std::fs::read_to_string(&file).map_err(|e| format!("Cannot read {file}: {e}"))
+    };
+    let module = match src.map(|s| ir::read_module(&s)) {
+        Ok(m) => m,
         Err(e) => {
-            eprintln!("Cannot read {file}: {e}");
+            eprintln!("{e}");
+            println!("The outcome is: NotChecked");
             return 255;
         }
     };
+    if module.as_ref().is_ok_and(|m| m.quint) {
+        // `quint compile` gives these names to what it was told to check.
+        opt.init = "q::init".into();
+        opt.next = "q::step".into();
+        if !qnt {
+            opt.init = init.unwrap_or(opt.init);
+            opt.next = next.unwrap_or(opt.next);
+        }
+        let compiled = module.as_ref().is_ok_and(|m| m.defs.iter().any(|d| &*d.name == "q::inv"));
+        if compiled && (qnt || opt.inv.is_empty()) {
+            opt.inv = vec!["q::inv".into()];
+        }
+    } else {
+        opt.init = init.unwrap_or(opt.init);
+        opt.next = next.unwrap_or(opt.next);
+    }
     let save = |t| {
         itf::print(t);
         if let Some(o) = &out {
@@ -95,7 +146,7 @@ fn run() -> i32 {
             }
         }
     };
-    match ir::read_module(&src).and_then(|m| check(&m, &opt)) {
+    match module.and_then(|m| check(&m, &opt)) {
         Ok(Outcome::NoError) => {
             println!("The outcome is: NoError (up to {} steps)", opt.length);
             if opt.inv.is_empty() {

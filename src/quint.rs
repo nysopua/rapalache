@@ -1,0 +1,453 @@
+//! Reads the output of `quint compile --target=json`, and expresses Quint's operators by those of TLA+.
+//! The translation is the one of Apalache (`Quint.scala`).
+
+use crate::ir::*;
+use crate::prep::{FOLD_RIGHT, UNREADABLE};
+use serde_json::Value as J;
+use std::collections::HashSet;
+use std::rc::Rc;
+
+struct Reader<'a> {
+    types: &'a J,
+    /// Names of definitions, parameters and variables. Any other name is an operator of the language.
+    known: HashSet<String>,
+}
+
+const UNIT: &str = "UNIT";
+
+fn row(j: &J) -> Option<Vec<(String, Ty)>> {
+    match j["kind"].as_str()? {
+        "empty" => Some(vec![]),
+        "row" => {
+            let mut fs = vec![];
+            for f in j["fields"].as_array()? {
+                fs.push((f["fieldName"].as_str()?.to_string(), ty(&f["fieldType"])));
+            }
+            if !j["other"].is_null() {
+                fs.extend(row(&j["other"])?);
+            }
+            Some(fs)
+        }
+        _ => None, // a row variable
+    }
+}
+
+fn ty(j: &J) -> Ty {
+    let other = || Ty::Other(j["name"].as_str().or(j["kind"].as_str()).unwrap_or("unknown").to_string());
+    match j["kind"].as_str().unwrap_or("") {
+        "int" => Ty::Int,
+        "bool" => Ty::Bool,
+        "str" => Ty::Str,
+        "set" => Ty::Set(Rc::new(ty(&j["elem"]))),
+        "list" => Ty::Seq(Rc::new(ty(&j["elem"]))),
+        "fun" => Ty::Fun(Rc::new(ty(&j["arg"])), Rc::new(ty(&j["res"]))),
+        // An uninterpreted type has a name in capitals. Its values are strings to rapalache.
+        "const" => j["name"].as_str().map_or_else(other, |n| Ty::Const(n.to_string())),
+        "tup" => match row(&j["fields"]) {
+            Some(fs) if fs.is_empty() => Ty::Rec(vec![("tag".into(), Ty::Str)]),
+            Some(fs) => Ty::Tup(fs.into_iter().map(|f| f.1).collect()),
+            None => other(),
+        },
+        "rec" | "sum" => match row(&j["fields"]) {
+            Some(mut fs) => {
+                fs.sort_by(|a, b| a.0.cmp(&b.0));
+                if j["kind"] == "rec" { Ty::Rec(fs) } else { Ty::Variant(fs) }
+            }
+            None => other(),
+        },
+        _ => other(),
+    }
+}
+
+fn int(i: i64) -> E {
+    mk(Ty::Int, K::Int(i.to_string()))
+}
+fn string(s: &str) -> E {
+    mk(Ty::Str, K::Str(s.into()))
+}
+fn def(n: &str, params: Vec<(Rc<str>, usize)>, body: E) -> Rc<Def> {
+    Rc::new(Def { name: n.into(), params, body, recursive: false })
+}
+
+/// Quint's operators that have the same arguments as one of TLA+.
+fn same(o: &str) -> Option<&'static str> {
+    Some(match o {
+        "eq" => "EQ",
+        "neq" => "NE",
+        "iff" => "EQUIV",
+        "implies" => "IMPLIES",
+        "not" | "fail" => "NOT",
+        "and" | "actionAll" => "AND",
+        "or" | "actionAny" => "OR",
+        "iadd" => "PLUS",
+        "isub" => "MINUS",
+        "imul" => "MULT",
+        "idiv" => "DIV",
+        "imod" => "MOD",
+        "ipow" => "POW",
+        "ilt" => "LT",
+        "igt" => "GT",
+        "ilte" => "LE",
+        "igte" => "GE",
+        "iuminus" => "UNARY_MINUS",
+        "Set" => "SET_ENUM",
+        "in" => "SET_IN",
+        "notin" => "SET_NOT_IN",
+        "union" => "SET_UNION2",
+        "intersect" => "SET_INTERSECT",
+        "exclude" => "SET_MINUS",
+        "subseteq" => "SET_SUBSET_EQ",
+        "powerset" => "SET_POWERSET",
+        "flatten" => "SET_UNARY_UNION",
+        "allLists" => "Sequences!Seq",
+        "isFinite" => "FiniteSets!IsFiniteSet",
+        "size" => "FiniteSets!Cardinality",
+        "to" => "INT_RANGE",
+        "List" => "TUPLE",
+        "append" => "Sequences!Append",
+        "concat" => "Sequences!Concat",
+        "head" => "Sequences!Head",
+        "tail" => "Sequences!Tail",
+        "length" => "Sequences!Len",
+        "tuples" => "SET_TIMES",
+        "item" | "field" | "get" => "FUN_APP",
+        "keys" | "fieldNames" => "DOMAIN",
+        "Rec" => "RECORD",
+        "variant" => "Variants!Variant",
+        "setToMap" => "Apalache!SetAsFun",
+        "setOfMaps" => "FUN_SET",
+        "next" => "PRIME",
+        "orKeep" => "STUTTER",
+        "mustChange" => "NO_STUTTER",
+        "ite" => "IF_THEN_ELSE",
+        _ => return None,
+    })
+}
+
+/// Operators that take another operator for each element: (name in TLA+, does the body come first?)
+fn binder(o: &str) -> Option<(&'static str, bool)> {
+    Some(match o {
+        "exists" => ("EXISTS3", false),
+        "forall" => ("FORALL3", false),
+        "filter" => ("SET_FILTER", false),
+        "map" => ("SET_MAP", true),
+        "mapBy" => ("FUN_CTOR", true),
+        _ => return None,
+    })
+}
+
+fn is_boolean(o: &str) -> bool {
+    matches!(
+        o,
+        "EQ" | "NE" | "EQUIV" | "IMPLIES" | "NOT" | "AND" | "OR" | "LT" | "GT" | "LE" | "GE" | "SET_IN" | "SET_NOT_IN"
+            | "SET_SUBSET_EQ" | "FiniteSets!IsFiniteSet" | "EXISTS3" | "FORALL3" | "STUTTER" | "NO_STUTTER"
+    )
+}
+
+impl Reader<'_> {
+    fn id(j: &J) -> String {
+        j["id"].to_string()
+    }
+    fn type_of(&self, j: &J) -> Ty {
+        ty(&self.types[Self::id(j)]["type"])
+    }
+
+    fn param(&self, p: &J) -> Res<E> {
+        let n = match text(p, "name")? {
+            "_" => format!("_{}", Self::id(p)),
+            n => n.to_string(),
+        };
+        Ok(name(self.type_of(p), &n))
+    }
+
+    fn lambda(&self, j: &J, n: &str) -> Res<Rc<Def>> {
+        let ps = list(j, "params")?.iter().map(|p| self.param(p)).collect::<Res<Vec<_>>>()?;
+        // A parameter that is an operator itself has an operator type.
+        let arity = |p: &J| self.types[Self::id(p)]["type"]["args"].as_array().map_or(0, Vec::len);
+        let ps = ps.iter().zip(list(j, "params")?).map(|(e, p)| (e.as_name().unwrap().clone(), arity(p))).collect();
+        Ok(def(n, ps, self.ex(&j["expr"])?))
+    }
+
+    /// An argument that is an operator.
+    fn operator(&self, j: &J) -> Res<E> {
+        let t = Ty::Other("oper".into());
+        match text(j, "kind")? {
+            "lambda" => {
+                let n = format!("lambda_{}", Self::id(j));
+                Ok(mk(t.clone(), K::Let(vec![self.lambda(j, &n)?], name(t, &n))))
+            }
+            "name" if self.known.contains(text(j, "name")?) => Ok(name(t, text(j, "name")?)),
+            // An operator of the language, such as `iadd` in `fold(0, iadd)`.
+            "name" => {
+                let (o, sig) = (text(j, "name")?, &self.types[Self::id(j)]["type"]);
+                let Some(args) = sig["args"].as_array() else { return unsupported(format!("{o} as an operator")) };
+                let ps: Vec<E> = args.iter().enumerate().map(|(i, t)| name(ty(t), &format!("arg_{i}"))).collect();
+                let body = self.apply(o, ty(&sig["res"]), ps.clone())?;
+                let n = format!("lambda_{}", Self::id(j));
+                let ps = ps.iter().map(|p| (p.as_name().unwrap().clone(), 0)).collect();
+                Ok(mk(t.clone(), K::Let(vec![def(&n, ps, body)], name(t, &n))))
+            }
+            _ => unsupported("an operator that is the result of an expression"),
+        }
+    }
+
+    /// Applies an operator argument to expressions.
+    fn call(&self, f: &J, ty: Ty, args: Vec<E>) -> Res<E> {
+        let mut a = vec![self.operator(f)?];
+        a.extend(args);
+        Ok(op(ty, "OPER_APP", a))
+    }
+
+    fn ex(&self, j: &J) -> Res<E> {
+        match text(j, "kind")? {
+            "bool" => Ok(boolean(j["value"].as_bool().unwrap_or(false))),
+            "int" => Ok(mk(Ty::Int, K::Int(j["value"].to_string()))),
+            "str" => Ok(string(text(j, "value")?)),
+            "name" => {
+                let n = text(j, "name")?;
+                Ok(match n {
+                    _ if self.known.contains(n) => name(self.type_of(j), n),
+                    "Bool" => mk(Ty::Set(Rc::new(Ty::Bool)), K::BoolSet),
+                    "Int" => mk(Ty::Set(Rc::new(Ty::Int)), K::IntSet),
+                    "Nat" => mk(Ty::Set(Rc::new(Ty::Int)), K::NatSet),
+                    _ => return unsupported(format!("the name {n}")),
+                })
+            }
+            "let" => {
+                let d = &j["opdef"];
+                let n = text(d, "name")?;
+                if d["qualifier"] == "nondet" {
+                    let e = &d["expr"];
+                    if e["opcode"] != "oneOf" {
+                        return unsupported(format!("nondet {n} without oneOf"));
+                    }
+                    let set = self.ex(&list(e, "args")?[0])?;
+                    return Ok(op(Ty::Bool, "EXISTS3", vec![name(self.type_of(e), n), set, self.ex(&j["expr"])?]));
+                }
+                Ok(mk(self.type_of(j), K::Let(vec![self.def(d)?], self.ex(&j["expr"])?)))
+            }
+            "app" => self.app(j),
+            "lambda" => unsupported("an operator as a value"),
+            o => unsupported(format!("Quint expressions of kind {o}")),
+        }
+    }
+
+    fn def(&self, d: &J) -> Res<Rc<Def>> {
+        let (n, e) = (text(d, "name")?, &d["expr"]);
+        if e["kind"] == "lambda" {
+            self.lambda(e, n)
+        } else {
+            Ok(def(n, vec![], self.ex(e)?))
+        }
+    }
+
+    fn app(&self, j: &J) -> Res<E> {
+        let (o, args, t) = (text(j, "opcode")?, list(j, "args")?, self.type_of(j));
+        if self.known.contains(o) {
+            let f = name(Ty::Other("oper".into()), o);
+            let mut a = vec![f];
+            for x in args {
+                // Only an operator can take an operator, and its type says so.
+                let is_op = x["kind"] == "lambda" || self.types[Self::id(x)]["type"]["kind"] == "oper";
+                a.push(if is_op { self.operator(x)? } else { self.ex(x)? });
+            }
+            return Ok(op(t, "OPER_APP", a));
+        }
+        if let (Some((tla, body_first)), [set, f]) = (binder(o), &args[..]) {
+            let t = if is_boolean(tla) { Ty::Bool } else { t };
+            let (pat, body) = if f["kind"] == "lambda" {
+                let mut ps = list(f, "params")?.iter().map(|p| self.param(p)).collect::<Res<Vec<_>>>()?;
+                let pat = if ps.len() == 1 {
+                    ps.remove(0)
+                } else {
+                    op(Ty::Tup(ps.iter().map(|p| p.ty.clone()).collect()), "TUPLE", ps)
+                };
+                (pat, self.ex(&f["expr"])?)
+            } else {
+                let sig = &self.types[Self::id(f)]["type"];
+                let Some(ts) = sig["args"].as_array() else { return unsupported(format!("this argument of {o}")) };
+                let mut ps: Vec<E> =
+                    ts.iter().enumerate().map(|(i, t)| name(ty(t), &format!("arg_{}_{i}", Self::id(f)))).collect();
+                let body = self.call(f, ty(&sig["res"]), ps.clone())?;
+                let pat = if ps.len() == 1 {
+                    ps.remove(0)
+                } else {
+                    op(Ty::Tup(ps.iter().map(|p| p.ty.clone()).collect()), "TUPLE", ps)
+                };
+                (pat, body)
+            };
+            let set = self.ex(set)?;
+            return Ok(op(t, tla, if body_first { vec![body, pat, set] } else { vec![pat, set, body] }));
+        }
+        match (o, &args[..]) {
+            ("fold", [s, z, f]) => {
+                Ok(op(t, "Apalache!ApaFoldSet", vec![self.operator(f)?, self.ex(z)?, self.ex(s)?]))
+            }
+            ("foldl", [s, z, f]) => {
+                Ok(op(t, "Apalache!ApaFoldSeqLeft", vec![self.operator(f)?, self.ex(z)?, self.ex(s)?]))
+            }
+            ("foldr", [s, z, f]) => Ok(op(t, FOLD_RIGHT, vec![self.operator(f)?, self.ex(z)?, self.ex(s)?])),
+            ("select", [s, f]) => Ok(op(t, "Sequences!SelectSeq", vec![self.ex(s)?, self.operator(f)?])),
+            ("setBy", [m, k, f]) => {
+                // LET m == ... IN [m EXCEPT ![k] = f(m[k])]
+                let (m, k) = (self.ex(m)?, self.ex(k)?);
+                let v = if let Ty::Fun(_, v) = &t { (**v).clone() } else { Ty::Other("value".into()) };
+                let n = format!("map_{}", Self::id(j));
+                let m2 = name(t.clone(), &n);
+                let new = self.call(f, v.clone(), vec![op(v, "FUN_APP", vec![m2.clone(), k.clone()])])?;
+                let path = op(Ty::Tup(vec![k.ty.clone()]), "TUPLE", vec![k]);
+                let body = op(t.clone(), "EXCEPT", vec![m2, path, new]);
+                Ok(mk(t, K::Let(vec![def(&n, vec![], m)], body)))
+            }
+            ("matchVariant", [v, cases @ ..]) => {
+                let v = self.ex(v)?;
+                let n = format!("match_{}", Self::id(j));
+                let x = name(v.ty.clone(), &n);
+                let (mut arms, mut other) = (vec![], None);
+                for c in cases.chunks(2) {
+                    let tag = text(&c[0], "value")?;
+                    if tag == "_" {
+                        let any = op(Ty::Set(Rc::new(Ty::Int)), "SET_ENUM", vec![]);
+                        other = Some(self.call(&c[1], t.clone(), vec![any])?);
+                        break;
+                    }
+                    let vt = match &v.ty {
+                        Ty::Variant(o) => o.iter().find(|o| o.0 == tag).map(|o| o.1.clone()),
+                        _ => None,
+                    };
+                    let value = op(
+                        vt.unwrap_or(Ty::Other("value".into())),
+                        "Variants!VariantGetUnsafe",
+                        vec![string(tag), x.clone()],
+                    );
+                    let is = op(Ty::Str, "Variants!VariantTag", vec![x.clone()]);
+                    arms.push(op(Ty::Bool, "EQ", vec![is, string(tag)]));
+                    arms.push(self.call(&c[1], t.clone(), vec![value])?);
+                }
+                let body = match other {
+                    Some(e) if arms.is_empty() => e,
+                    Some(e) => {
+                        arms.insert(0, e);
+                        op(t.clone(), "CASE_OTHER", arms)
+                    }
+                    None => op(t.clone(), "CASE", arms),
+                };
+                Ok(mk(t, K::Let(vec![def(&n, vec![], v)], body)))
+            }
+            _ => {
+                let a = args.iter().map(|x| self.ex(x)).collect::<Res<Vec<_>>>()?;
+                self.apply(o, t, a)
+            }
+        }
+    }
+
+    /// An operator of the language whose arguments are all values.
+    fn apply(&self, o: &str, t: Ty, mut a: Vec<E>) -> Res<E> {
+        if o == "Tup" && a.is_empty() {
+            return Ok(op(t, "RECORD", vec![string("tag"), string(UNIT)]));
+        }
+        if let Some(tla) = same(o) {
+            return Ok(op(if is_boolean(tla) { Ty::Bool } else { t }, tla, a));
+        }
+        let plus1 = |x: &E| match &x.k {
+            K::Int(s) if s.parse::<i32>().is_ok() => int(s.parse::<i64>().unwrap() + 1),
+            _ => op(Ty::Int, "PLUS", vec![x.clone(), int(1)]),
+        };
+        let except = |f: &E, k: E, v: &E| {
+            op(t.clone(), "EXCEPT", vec![f.clone(), op(Ty::Tup(vec![k.ty.clone()]), "TUPLE", vec![k]), v.clone()])
+        };
+        Ok(match (o, &a[..]) {
+            ("Tup", _) => op(t, "TUPLE", a),
+            ("contains", [s, x]) => op(Ty::Bool, "SET_IN", vec![x.clone(), s.clone()]),
+            ("assign", [x, v]) => {
+                op(Ty::Bool, "Apalache!:=", vec![op(x.ty.clone(), "PRIME", vec![x.clone()]), v.clone()])
+            }
+            ("assert", [x]) => x.clone(),
+            ("q::debug", [_, x]) => x.clone(),
+            ("chooseSome" | "getOnlyElement", [s]) => {
+                op(t.clone(), "CHOOSE3", vec![name(t, "some"), s.clone(), boolean(true)])
+            }
+            ("nth", [s, i]) => op(t, "FUN_APP", vec![s.clone(), plus1(i)]),
+            ("replaceAt", [s, i, x]) => except(s, plus1(i), x),
+            ("slice", [s, i, j]) => op(t, "Sequences!SubSeq", vec![s.clone(), plus1(i), j.clone()]),
+            ("with" | "set", [f, k, v]) => except(f, k.clone(), v),
+            ("indices", [s]) => {
+                let i = name(Ty::Int, "index");
+                let dom = op(t.clone(), "DOMAIN", vec![s.clone()]);
+                op(t, "SET_MAP", vec![op(Ty::Int, "MINUS", vec![i.clone(), int(1)]), i, dom])
+            }
+            ("range", [lo, hi]) => {
+                // MkSeq(hi - lo, LAMBDA i: lo + i - 1)
+                let i = name(Ty::Int, "index");
+                let x = op(Ty::Int, "MINUS", vec![op(Ty::Int, "PLUS", vec![lo.clone(), i]), int(1)]);
+                let oper = Ty::Other("oper".into());
+                let f = mk(oper.clone(), K::Let(vec![def("at", vec![("index".into(), 0)], x)], name(oper, "at")));
+                op(t, "Apalache!MkSeq", vec![op(Ty::Int, "MINUS", vec![hi.clone(), lo.clone()]), f])
+            }
+            ("Map", _) => {
+                let pairs = match &t {
+                    Ty::Fun(k, v) => Ty::Set(Rc::new(Ty::Tup(vec![(**k).clone(), (**v).clone()]))),
+                    _ => Ty::Other("pairs".into()),
+                };
+                op(t, "Apalache!SetAsFun", vec![op(pairs, "SET_ENUM", std::mem::take(&mut a))])
+            }
+            ("put", [m, k, v]) => op(t, "rapalache!Put", vec![m.clone(), k.clone(), v.clone()]),
+            _ => return unsupported(format!("the Quint operator {o}")),
+        })
+    }
+}
+
+/// All names that the module introduces itself.
+fn names(j: &J, out: &mut HashSet<String>) {
+    match j {
+        J::Array(a) => a.iter().for_each(|x| names(x, out)),
+        J::Object(o) => {
+            let introduces = o.contains_key("qualifier") || matches!(j["kind"].as_str(), Some("var" | "const" | "assume"));
+            if introduces {
+                if let Some(n) = j["name"].as_str() {
+                    out.insert(n.to_string());
+                }
+            }
+            for p in j["params"].as_array().into_iter().flatten() {
+                if let Some(n) = p["name"].as_str() {
+                    out.insert(n.to_string());
+                }
+            }
+            o.values().for_each(|x| names(x, out));
+        }
+        _ => (),
+    }
+}
+
+pub fn module(j: &J) -> Res<Module> {
+    if j["errors"].as_array().is_some_and(|e| !e.is_empty()) {
+        return input("Quint found mistakes in the spec");
+    }
+    let main = text(j, "main")?;
+    let Some(m) = list(j, "modules")?.iter().find(|m| m["name"] == main) else {
+        return input(format!("the JSON has no module {main}"));
+    };
+    let mut known = HashSet::new();
+    names(&m["declarations"], &mut known);
+    let r = Reader { types: &j["types"], known };
+    if r.known.contains("q::temporalProps") {
+        return unsupported("temporal properties");
+    }
+    let mut out = Module { quint: true, ..Module::default() };
+    for d in list(m, "declarations")? {
+        match text(d, "kind")? {
+            "var" => out.vars.push(text(d, "name")?.into()),
+            "const" => out.consts.push(text(d, "name")?.into()),
+            "def" if d["qualifier"] == "run" => (),
+            "def" => out.defs.push(match r.def(d) {
+                Ok(x) => x,
+                // Only a definition that is used has to be readable.
+                Err(e) => def(text(d, "name")?, vec![], op(Ty::Bool, UNREADABLE, vec![string(&e.to_string())])),
+            }),
+            "assume" => out.assumes.push(r.ex(&d["assumption"])?),
+            "typedef" => (),
+            o => return unsupported(format!("Quint declarations of kind {o}")),
+        }
+    }
+    Ok(out)
+}

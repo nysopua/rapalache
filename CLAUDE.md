@@ -9,3 +9,11 @@ An unofficial port of Apalache to Rust. The goal is symbolic checking of Quint s
 - Keep LICENSE and NOTICE. Do not suggest that this is an official project of Apalache.
 - Commits use the author `nysopua <nysopua@gmail.com>`.
 - Push to `main`, without a pull request, unless asked.
+
+## How we work
+
+- Tasks here are goals, not steps. Decide the details, go on until `verify` passes, and ask only about the scope or about what cannot be undone.
+- A mistake that a check did not notice is worth two changes: the fix, and a spec, a fuzz operator or a mutant that would have noticed it.
+  If a rule would have prevented it, add it to this file.
+- Commit only if `scripts/verify.sh` succeeded in the same command (`scripts/verify.sh && git commit ...`). It was once forgotten, and a red commit was pushed.
+- When asking a person, say where the work stands, why the decision is needed now, and what depends on it.

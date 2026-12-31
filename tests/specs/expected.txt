@@ -6,3 +6,20 @@
 0 Guards --length=2 --inv=EquivOk
 0 Guards --length=2 --inv=ModOk
 0 Tickets --length=6 --inv=Mutex
+0 Maps --no-deadlock --length=3 --inv=OneStep
+0 Maps --no-deadlock --length=3 --inv=MergeOk
+0 Maps --no-deadlock --length=3 --inv=DomOk
+0 Maps --no-deadlock --length=3 --inv=ChooseOk
+0 Maps --no-deadlock --length=3 --inv=SeqOk
+0 Maps --no-deadlock --length=3 --inv=SliceOk
+0 Maps --no-deadlock --length=3 --inv=CatOk
+0 Maps --no-deadlock --length=3 --inv=SumOk
+0 Maps --no-deadlock --length=3 --inv=VarOk
+12 Maps --no-deadlock --length=3 --inv=OneBad
+12 Maps --no-deadlock --length=3 --inv=DomBad
+12 Maps --no-deadlock --length=3 --inv=AllFive
+12 Maps --no-deadlock --length=3 --inv=MergeBad
+12 Maps --no-deadlock --length=3 --inv=SeqBad
+12 Maps --no-deadlock --length=3 --inv=VarBad
+0 Maps --no-deadlock --length=3 --inv=ChooseSome
+0 Maps --no-deadlock --length=3 --inv=AppendOk

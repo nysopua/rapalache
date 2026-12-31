@@ -5,4 +5,5 @@ pub mod engine;
 pub mod ir;
 pub mod itf;
 pub mod prep;
+pub mod quint;
 pub mod trans;

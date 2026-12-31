@@ -31,6 +31,12 @@ fn same_results_as_apalache() {
     compare("apalache", 80);
 }
 
+/// The examples of Quint, compiled by `quint`.
+#[test]
+fn same_results_as_apalache_for_quint() {
+    compare("quint", 50);
+}
+
 /// Our own specs, for mistakes that the others do not notice.
 #[test]
 fn own_specs() {

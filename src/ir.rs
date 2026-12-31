@@ -43,7 +43,11 @@ pub enum Ty {
     Tup(Vec<Ty>),
     /// A record whose fields are all known, sorted by name.
     Rec(Vec<(String, Ty)>),
-    /// Anything else, as it was written: functions, sequences, variants, type variables, ...
+    Fun(Rc<Ty>, Rc<Ty>),
+    Seq(Rc<Ty>),
+    /// A sum type: each tag with the type of its value.
+    Variant(Vec<(String, Ty)>),
+    /// Anything else, as it was written: operators, type variables, open rows, ...
     Other(String),
 }
 
@@ -84,6 +88,8 @@ pub struct Module {
     pub consts: Vec<Rc<str>>,
     pub defs: Vec<Rc<Def>>,
     pub assumes: Vec<E>,
+    /// From `quint compile`, so that the names to check are `q::init`, `q::step` and `q::inv`.
+    pub quint: bool,
 }
 
 pub fn mk(ty: Ty, k: K) -> E {
@@ -176,6 +182,33 @@ impl TyParser<'_> {
         Some(Ty::Rec(fs))
     }
     fn ty(&mut self) -> Option<Ty> {
+        let t = self.part()?;
+        if self.eat("->") {
+            return Some(Ty::Fun(Rc::new(t), Rc::new(self.ty()?)));
+        }
+        Some(t)
+    }
+    /// `A(Int) | B({ x: Int })`, after the name of the first tag.
+    fn variant(&mut self, tag: String) -> Option<Ty> {
+        let mut opts = vec![];
+        let mut tag = tag;
+        loop {
+            if !self.eat("(") {
+                return None;
+            }
+            opts.push((tag, self.ty()?));
+            if !self.eat(")") {
+                return None;
+            }
+            if !self.eat("|") {
+                break;
+            }
+            tag = self.ident()?;
+        }
+        opts.sort_by(|a, b| a.0.cmp(&b.0));
+        Some(Ty::Variant(opts))
+    }
+    fn part(&mut self) -> Option<Ty> {
         if self.eat("<<") {
             let mut ts = vec![];
             if !self.eat(">>") {
@@ -212,6 +245,20 @@ impl TyParser<'_> {
                 let t = self.ty()?;
                 self.eat(")").then(|| Ty::Set(Rc::new(t)))
             }
+            "Seq" => {
+                if !self.eat("(") {
+                    return None;
+                }
+                let t = self.ty()?;
+                self.eat(")").then(|| Ty::Seq(Rc::new(t)))
+            }
+            n if {
+                self.ws();
+                self.s.get(self.i) == Some(&b'(')
+            } =>
+            {
+                self.variant(n.to_string())
+            }
             n if n.len() > 1 && n.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_') => {
                 Some(Ty::Const(n.to_string()))
             }
@@ -222,13 +269,13 @@ impl TyParser<'_> {
 
 // ---------------------------------------------------------------- JSON
 
-fn text<'a>(j: &'a J, key: &str) -> Res<&'a str> {
+pub fn text<'a>(j: &'a J, key: &str) -> Res<&'a str> {
     match j[key].as_str() {
         Some(s) => Ok(s),
         None => input(format!("the JSON has no text field `{key}` where one is needed")),
     }
 }
-fn list<'a>(j: &'a J, key: &str) -> Res<&'a Vec<J>> {
+pub fn list<'a>(j: &'a J, key: &str) -> Res<&'a Vec<J>> {
     match j[key].as_array() {
         Some(s) => Ok(s),
         None => input(format!("the JSON has no list `{key}` where one is needed")),
@@ -285,6 +332,7 @@ fn read_def(j: &J) -> Res<Rc<Def>> {
     }))
 }
 
+/// Reads the IR of Apalache, or the output of `quint compile --target=json`.
 pub fn read_module(src: &str) -> Res<Module> {
     let mut de = serde_json::Deserializer::from_str(src);
     de.disable_recursion_limit();
@@ -292,8 +340,11 @@ pub fn read_module(src: &str) -> Res<Module> {
         Ok(j) => j,
         Err(e) => return input(format!("cannot read the JSON: {e}")),
     };
+    if j["stage"].is_string() && j["types"].is_object() {
+        return crate::quint::module(&j);
+    }
     if j["name"].as_str() != Some("ApalacheIR") {
-        return input("this is not the JSON of Apalache's intermediate representation (`apalache-mc typecheck --output=spec.json`)");
+        return input("expected the output of `quint compile --target=json` or of `apalache-mc typecheck --output=spec.json`");
     }
     let [m] = list(&j, "modules")?.as_slice() else {
         return input("expected exactly one module");

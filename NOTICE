@@ -8,7 +8,11 @@ changed: rewritten in Rust, with SMT terms in place of constants for intermediat
 The specs in tests/apalache were made from those in test/tla of Apalache, with `apalache-mc typecheck`,
 and expected.txt from its test/tla/cli-integration-tests.md.
 
-rapalache is not affiliated with or endorsed by the authors of Apalache.
+The specs in tests/quint were made from the examples of Quint (https://github.com/quint-co/quint, Apache License,
+Version 2.0) with `quint compile`, and shortened: positions, comments and unused types were removed. src/quint.rs follows
+Quint.scala of Apalache.
+
+rapalache is not affiliated with or endorsed by the authors of Apalache or Quint.
 
 ------------------------------------------------------------------------
 The NOTICE of Apalache:
