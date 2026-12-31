@@ -271,6 +271,30 @@ const MUTANTS: &[Mutant] = &[
         old: r#"let n = ite_int(&self.compare("LT", &all, &n), &all, &n);"#,
         new: r#"let n = { let _ = n; all };"#,
     },
+    Mutant {
+        name: "only the first module counts",
+        file: "main",
+        old: "codes.contains(c)",
+        new: "codes.first() == Some(c)",
+    },
+    Mutant {
+        name: "stop after a module without an error",
+        file: "modules",
+        old: "if stop {",
+        new: "if stop || true {",
+    },
+    Mutant {
+        name: "leave out a module that has no such invariant",
+        file: "modules",
+        old: r#"e.contains(&format!("[QNT404] Name '{x}' not found"))"#,
+        new: r#"e.contains("[QNT404] Name") && !x.is_empty()"#,
+    },
+    Mutant {
+        name: "check the modules of other files",
+        file: "modules",
+        old: "&& real(source) == real(file)",
+        new: "",
+    },
 ];
 
 const FAST: [&str; 5] = ["--release", "--config", "profile.release.debug=0", "--config", "profile.release.opt-level=1"];

@@ -1,0 +1,76 @@
+//! Which modules of a .qnt file are checked. A program that repeats what `quint` said stands in for it, so that this
+//! needs no `quint`. Apalache 0.62.3 gives the same exit code for each single module (with --length=3):
+//! 0 for `far` and `last`, also with the invariant `small`, but 12 for `near` with it; 0 for `good`, 12 for `late`
+//! (a deadlock); 0 for `machine`, but 12 with the invariant `zero`. rapalache does not support `broke`.
+
+use std::process::Command;
+
+fn run(args: &str) -> (i32, String, String) {
+    let dir = format!("{}/tests/modules", env!("CARGO_MANIFEST_DIR"));
+    let (file, options) = args.split_once(' ').unwrap_or((args, ""));
+    let r = Command::new(env!("CARGO_BIN_EXE_rapalache"))
+        .env("QUINT", format!("{dir}/quint"))
+        .args(["check", "--quiet", "--length=3"])
+        .args(options.split_whitespace())
+        .arg(format!("{dir}/{file}.qnt"))
+        .output()
+        .unwrap();
+    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    (r.status.code().unwrap(), text(&r.stdout), text(&r.stderr))
+}
+
+fn has(text: &str, lines: &[&str]) {
+    for l in lines {
+        assert!(text.lines().any(|x| x == *l), "no line {l:?} in\n{text}");
+    }
+}
+
+#[test]
+fn all_modules_that_can_be_checked() {
+    let (code, out, err) = run("several");
+    assert_eq!(code, 0, "{out}{err}");
+    let checked = ["far", "near", "last"].map(|m| format!("== module {m}, --init=init --step=step"));
+    has(&out, &checked.each_ref().map(|s| &**s));
+    has(&out, &["The outcome is: NoError (in all 3 modules)"]);
+    has(&err, &["Not checked: module several, no value for the constants N"]);
+    has(&err, &["Not checked: module library, quint finds no init and no Init"]);
+    // They are in a file that this one imports.
+    assert!(!(out + &err).contains("broke"));
+}
+
+#[test]
+fn a_violation_in_any_module_counts() {
+    let (code, out, err) = run("several --inv=small");
+    assert_eq!(code, 12, "{out}{err}");
+    has(&err, &["Not checked: module last, because of the error before"]);
+    assert!(out.ends_with("The outcome is: Error (in the last of these modules)\n"), "{out}");
+}
+
+#[test]
+fn a_module_that_cannot_be_checked_is_not_ok() {
+    // One module is fine, one is not supported, and one has a deadlock.
+    assert_eq!(run("broken").0, 12);
+    assert_eq!(run("broken --no-deadlock").0, 75);
+    assert_eq!(run("broken --main=good").0, 0);
+    // Only the first one has this invariant.
+    let (code, out, err) = run("broken --no-deadlock --inv=zero");
+    assert_eq!(code, 255, "{out}{err}");
+}
+
+#[test]
+fn init_and_next_if_there_is_no_step() {
+    let (code, out, err) = run("first");
+    assert_eq!(code, 0, "{out}{err}");
+    has(&out, &["Checking module machine with --init=Init --step=Next"]);
+    assert_eq!(run("first --main=machine").0, 0);
+    assert_eq!(run("first --inv=zero").0, 12);
+}
+
+/// With `--main`, nothing else is checked instead.
+#[test]
+fn only_the_module_of_main() {
+    assert_eq!(run("first --main=lib").0, 255);
+    assert_eq!(run("several --main=several").0, 255);
+    assert_eq!(run("several --main=far --inv=small").0, 0);
+    assert_eq!(run("several --main=near --inv=small").0, 12);
+}

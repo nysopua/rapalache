@@ -1,3 +1,6 @@
+mod modules;
+
+use modules::Spec;
 use rapalache::checker::{check, Options, Outcome};
 use rapalache::{ir, itf};
 use std::process::exit;
@@ -13,10 +16,13 @@ FILE is one of
                    or of `apalache-mc typecheck --output=spec.json Spec.tla`
 
 Options:
-  --init=NAME      the initial predicate or action [init for Quint, Init for TLA+]
-  --next=NAME      the transition predicate or action, also --step [step for Quint, Next for TLA+]
+  --init=NAME      the initial predicate or action [init for Quint, Init for TLA+
+                   and for a Quint module without init or step]
+  --next=NAME      the transition predicate or action, also --step [step for Quint, Next for TLA+
+                   and for a Quint module without init or step]
   --inv=A,B        invariants to check: state or action invariants. Also --invariant
-  --main=NAME      the main module of a .qnt file [the name of the file]
+  --main=NAME      the main module of a .qnt file [the name of the file, or if there is nothing
+                   to check in it, all other modules of the file]
   --cinit=NAME     the predicate that gives the CONSTANTS their values
   --length=N       the maximal number of steps, also --max-steps [10]
   --no-deadlock    do not report a state without a next one
@@ -26,26 +32,6 @@ Options:
 
 Exit codes: 0 no error up to the length, 12 a violation or a deadlock,
 75 an unsupported feature, 124 Z3 gave no answer, 255 a mistake in the input";
-
-/// Runs `quint compile`, or the program in the environment variable QUINT.
-fn compile(file: &str, main: Option<&str>, init: Option<&str>, next: Option<&str>, inv: &[String]) -> Result<String, String> {
-    let quint = std::env::var("QUINT").unwrap_or_else(|_| "quint".into());
-    let mut c = std::process::Command::new(&quint);
-    c.args(["compile", "--target=json"]);
-    for (k, v) in [("main", main), ("init", init), ("step", next)] {
-        if let Some(v) = v {
-            c.arg(format!("--{k}={v}"));
-        }
-    }
-    if !inv.is_empty() {
-        c.arg(format!("--invariant={}", inv.iter().map(|i| format!("({i})")).collect::<Vec<_>>().join(" and ")));
-    }
-    let r = c.arg(file).output().map_err(|e| format!("Cannot run {quint}, which reads .qnt files: {e}"))?;
-    if !r.status.success() {
-        return Err(format!("{quint} compile failed:\n{}", String::from_utf8_lossy(&r.stderr).trim_end()));
-    }
-    String::from_utf8(r.stdout).map_err(|e| e.to_string())
-}
 
 fn usage(m: &str) -> ! {
     eprintln!("{m}\n\n{HELP}");
@@ -108,48 +94,42 @@ fn run() -> i32 {
     if main.is_some() && !qnt {
         usage("--main is only for .qnt files.");
     }
-    let src = if qnt {
-        compile(&file, main.as_deref(), init.as_deref(), next.as_deref(), &opt.inv)
-    } else {
-        std::fs::read_to_string(&file).map_err(|e| format!("Cannot read {file}: {e}"))
-    };
-    let module = match src.map(|s| ir::read_module(&s)) {
-        Ok(m) => m,
-        Err(e) => {
-            eprintln!("{e}");
-            println!("The outcome is: NotChecked");
-            return 255;
-        }
+    if qnt {
+        return run_qnt(&Spec { file, main, init, next }, &opt, out.as_deref());
+    }
+    let module = match std::fs::read_to_string(&file) {
+        Ok(s) => ir::read_module(&s),
+        Err(e) => return report(Err(ir::Error::Input(format!("Cannot read {file}: {e}"))), &opt, true, None),
     };
     if module.as_ref().is_ok_and(|m| m.quint) {
         // `quint compile` gives these names to what it was told to check.
         opt.init = "q::init".into();
         opt.next = "q::step".into();
-        if !qnt {
-            opt.init = init.unwrap_or(opt.init);
-            opt.next = next.unwrap_or(opt.next);
-        }
-        let compiled = module.as_ref().is_ok_and(|m| m.defs.iter().any(|d| &*d.name == "q::inv"));
-        if compiled && (qnt || opt.inv.is_empty()) {
+        if opt.inv.is_empty() && module.as_ref().is_ok_and(|m| m.defs.iter().any(|d| &*d.name == "q::inv")) {
             opt.inv = vec!["q::inv".into()];
         }
-    } else {
-        opt.init = init.unwrap_or(opt.init);
-        opt.next = next.unwrap_or(opt.next);
     }
+    opt.init = init.unwrap_or(opt.init);
+    opt.next = next.unwrap_or(opt.next);
+    let result = module.and_then(|m| check(&m, &opt));
+    report(result, &opt, !opt.inv.is_empty(), out.as_deref())
+}
+
+/// Prints the outcome for one module, and gives the exit code.
+fn report(result: Result<Outcome, ir::Error>, opt: &Options, inv: bool, out: Option<&str>) -> i32 {
     let save = |t| {
         itf::print(t);
-        if let Some(o) = &out {
+        if let Some(o) = out {
             match std::fs::write(o, format!("{:#}\n", itf::itf(t))) {
                 Ok(()) => println!("The trace is in {o}"),
                 Err(e) => eprintln!("Cannot write {o}: {e}"),
             }
         }
     };
-    match module.and_then(|m| check(&m, &opt)) {
+    match result {
         Ok(Outcome::NoError) => {
             println!("The outcome is: NoError (up to {} steps)", opt.length);
-            if opt.inv.is_empty() {
+            if !inv {
                 println!("Only deadlocks were checked, since there is no --inv.");
             }
             0
@@ -178,4 +158,44 @@ fn run() -> i32 {
             if matches!(e, ir::Error::Unsupported(_)) { 75 } else { 255 }
         }
     }
+}
+
+/// Checks a .qnt file. If there are several modules to check, it is only "no error" if all of them have none.
+fn run_qnt(spec: &Spec, opt: &Options, out: Option<&str>) -> i32 {
+    let r = match modules::check_file(spec, opt) {
+        Ok(r) => r,
+        Err(e) => return report(Err(ir::Error::Input(e)), opt, true, out),
+    };
+    // The module that was asked for says best what is wrong if nothing can be checked.
+    let nothing = r.checked.is_empty();
+    for x in &r.skipped {
+        eprintln!("Not checked: module {}, {}", x.module, x.why);
+    }
+    if nothing {
+        let first = r.skipped.into_iter().next().expect("a module is checked or skipped");
+        return report(Err(first.error), opt, true, out);
+    }
+    let several = r.checked.len() > 1;
+    let mut codes = vec![];
+    for c in r.checked {
+        if several {
+            println!("== module {}, --init={} --step={}", c.module, c.init, c.next);
+        }
+        codes.push(report(c.result, opt, c.inv, out));
+    }
+    for m in r.left {
+        eprintln!("Not checked: module {m}, because of the error before");
+    }
+    // An error that was found counts, even if another module could not be checked.
+    let worst = [12, 255, 75, 124].into_iter().find(|c| codes.contains(c)).unwrap_or(0);
+    if several {
+        let text = match worst {
+            0 => format!("NoError (in all {} modules)", codes.len()),
+            12 => "Error (in the last of these modules)".into(),
+            124 => "Unknown (Z3 gave no answer for some of these modules)".into(),
+            _ => "NotChecked (some of these modules cannot be checked)".into(),
+        };
+        println!("== together\nThe outcome is: {text}");
+    }
+    worst
 }

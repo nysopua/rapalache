@@ -10,6 +10,7 @@ use std::rc::Rc;
 use z3::ast::{Bool, Int};
 use z3::{Model, Params, SatResult, Solver};
 
+#[derive(Clone)]
 pub struct Options {
     pub init: String,
     pub next: String,
