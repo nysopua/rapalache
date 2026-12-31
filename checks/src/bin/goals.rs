@@ -44,7 +44,7 @@ fn same_as_exit(wrong: u64, code: Option<i32>) -> Result<(), String> {
 fn read_fuzz(line: &str, code: Option<i32>, count: u64) -> Result<(u64, u64), String> {
     let wrong = number(line, "differences")?;
     same_as_exit(wrong, code)?;
-    let answers = ["ok", "empty", "violation", "deadlock", "not at the start", "not kept", "not implied"];
+    let answers = ["ok", "empty", "violation", "deadlock", "reached", "not reached", "not at the start", "not kept", "not implied"];
     let compared = numbers(line).iter().filter(|(_, w)| answers.contains(&w.trim_end_matches(" by induction"))).map(|(n, _)| n).sum();
     if compared == 0 || compared * 10 < count * 9 {
         return Err(format!("only {compared} of {count} specs were compared: {line}"));

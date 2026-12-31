@@ -275,9 +275,8 @@ const MUTANTS: &[Mutant] = &[
         name: "a value without limits is not noted",
         file: "engine",
         old: r#"        if self.has_elements(r) {
-            self.note(when);
-        }"#,
-        new: r#"        let _ = when;"#,
+            self.note(when);"#,
+        new: "        if self.has_elements(r) {",
     },
     Mutant {
         name: "only the first use of f[x] is noted",
@@ -417,6 +416,97 @@ const MUTANTS: &[Mutant] = &[
         file: "modules",
         old: "(None, [only]) => Some(only.clone()),",
         new: "(None, [_]) => Some(stem.into()),",
+    },
+    Mutant {
+        name: "an observation is an invariant",
+        file: "checker",
+        old: r#"e = op(Ty::Bool, "NOT", vec![e]);"#,
+        new: "",
+    },
+    Mutant {
+        name: "a deadlock in the search for an observation",
+        file: "checker",
+        old: "if !self.opt.deadlock || observe {",
+        new: "if !self.opt.deadlock {",
+    },
+    Mutant {
+        name: "an observation without a first state",
+        file: "checker",
+        old: "step == 0 && (self.opt.deadlock || observe)",
+        new: "step == 0 && self.opt.deadlock && !observe",
+    },
+    Mutant {
+        name: "the name of another observation",
+        file: "checker",
+        old: "Outcome::Observed(*t, i)",
+        new: "Outcome::Observed(*t, i * 0)",
+    },
+    Mutant {
+        name: "an observation has to be in all modules",
+        file: "main",
+        old: "&[0, 255, 75, 124, NOT_REACHED]",
+        new: "&[NOT_REACHED, 255, 75, 124, 0]",
+    },
+    Mutant {
+        name: "a module without the observation is a mistake",
+        file: "modules",
+        old: "if let Some(x) = no_observation(&e) {",
+        new: "if let Some(x) = no_observation(&e).filter(|_| false) {",
+    },
+    Mutant {
+        name: "an observation with a value that is not specified",
+        file: "checker",
+        old: "check_once(m, opt, false, true)",
+        new: "check_once(m, opt, false, false)",
+    },
+    Mutant {
+        name: "an observation after a step that is not specified",
+        file: "checker",
+        old: r#"// So the states never depend on such a value.
+                cond = and([cond, not(&std::mem::replace(&mut vague, Bool::from_bool(false)))]);"#,
+        new: "vague = Bool::from_bool(false);",
+    },
+    Mutant {
+        name: "no guess for a CHOOSE with several candidates, for an observation",
+        file: "engine",
+        old: "self.guess(or(others));",
+        new: "let _ = others;",
+    },
+    Mutant {
+        name: "no guess for a CASE without an arm that fits, for an observation",
+        file: "engine",
+        old: "self.guess(not(&or(gs)));",
+        new: "",
+    },
+    Mutant {
+        name: "no guess for a CASE with arms that overlap, for an observation",
+        file: "engine",
+        old: "self.guess(and([g.clone(), or(gs[..i].iter().cloned())]));",
+        new: "let _ = (i, g);",
+    },
+    Mutant {
+        name: "no guess for an action CASE with arms that overlap, for an observation",
+        file: "trans",
+        old: "and(vec![p[0].clone(), one_arm(a), p[1].clone()])",
+        new: "and(p.to_vec())",
+    },
+    Mutant {
+        name: "the main module has only some of the observations",
+        file: "modules",
+        old: "if found || opt.observe.is_empty() {",
+        new: "if true {",
+    },
+    Mutant {
+        name: "an observation is not looked for where another one is missing",
+        file: "modules",
+        old: "if !no.is_empty() && !yes.is_empty() {",
+        new: "if false {",
+    },
+    Mutant {
+        name: "an observation that no module has is not reached",
+        file: "main",
+        old: "if worst == NOT_REACHED && !nowhere.is_empty() {",
+        new: "if false {",
     },
     Mutant {
         name: "an inductive invariant need not hold at the start",
