@@ -75,10 +75,11 @@ The original is the referee: expected results come from Apalache, never from rap
 - Powersets can be compared, and stored in variables.
 - `\div` and `%` are the Euclidean ones of SMT-LIB, **as in Apalache**. For a negative divisor, they differ from those of TLA+.
 
-Two results differ from **Apalache 0.62.3**, since it seems to be wrong there. The random specs found both, and the explicit search agrees with rapalache:
+Two results differ from **Apalache 0.62.3**, which is wrong there. The random specs found both, and the explicit search agrees with rapalache:
 
-- With `S == {Variant("A", FALSE), Variant("B", x)}`, it reports no error for the invariant `Cardinality(VariantFilter("A", S)) > 100`.
-- It computes `(-2) % (-3)` as -2, but `x % (-3)` for x = -2 as 1. Its development version gives 1 for both, as rapalache does.
+- `VariantFilter` can make the constraints contradictory, so that violations are missed. It happens if the value of a variant is the constant
+  `FALSE`, `0` or `"None"`, and the set also has a variant with another tag. Quint does not use this operator.
+- It computes `(-2) % (-3)` as -2, but `x % (-3)` for x = -2 as 1. The source of its development version gives 1 for both, as rapalache does.
 
 ## How it works
 
