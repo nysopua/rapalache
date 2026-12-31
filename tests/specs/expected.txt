@@ -116,6 +116,28 @@
 75 Outside --length=2 --next=TakeBig
 # Here it reports one as well, but the tag C allows a step
 0 Outside --length=2 --next=Tagged
+# Inductive invariants. Apalache 0.62.3 has no option for them, so these are its results for the three questions that `quint verify` asks:
+# --inv=Ind --length=0, --init=Ind --inv=Ind --length=1, and --init=Ind --inv=Inv, with --length=1 for an action invariant
+0 Induction --inductive-invariant=Ind
+0 Induction --inductive-invariant=Ind --inv=Inv
+0 Induction --inductive-invariant=Ind --inv=Inv,Grows
+12 Induction --inductive-invariant=Ind --inv=Far
+12 Induction --inductive-invariant=Ind --inv=Inv,Far
+12 Induction --inductive-invariant=Types --inv=Grows
+12 Induction --inductive-invariant=Types --inv=Inv
+12 Induction --inductive-invariant=Loose --inv=Inv
+12 Induction --inductive-invariant=Four
+12 Induction --inductive-invariant=Later --inv=Inv
+12 Induction --inductive-invariant=Ind --next=Stuck
+0 Induction --inductive-invariant=Ind --next=Stuck --no-deadlock
+255 Induction --inductive-invariant=Relation --inv=Inv
+# Without a first state, everything would hold. Apalache reports a deadlock
+255 Induction --inductive-invariant=Ind --init=Never --no-deadlock
+# Apalache takes it as an action at the start, and skips it there
+255 Induction --inductive-invariant=Primed
+255 Induction --inductive-invariant=Primed --no-deadlock
+# Two choices from the same set
+0 Induction --next=Same --inv=Zero --no-deadlock
 # Apalache 0.62.3 refuses this --cinit, since it gives a value to N in two places. TLA+ allows N = 2, M = 3, and never M /= N + 1
 12 Cases --length=1 --cinit=CInit --inv=Bad
 0 Cases --length=1 --cinit=CInit --inv=Ok

@@ -94,3 +94,32 @@ fn only_the_module_of_main() {
     assert_eq!(run("several --main=far --inv=small").0, 0);
     assert_eq!(run("several --main=near --inv=small").0, 12);
 }
+
+/// Apalache gives 0, 0, 0 for the three questions about `Even`, 0, 0, 12 for `Even` with `small` and for `Any`, and 0, 12
+/// for `Three`.
+#[test]
+fn an_inductive_invariant() {
+    // `notThree` is declared with `invariant`, so it is checked without being named.
+    let (code, out, err) = run("induct --inductive-invariant=Even");
+    assert_eq!(code, 0, "{out}{err}");
+    has(&out, &["The outcome is: NoError (in any number of steps, since Even is an inductive invariant)"]);
+    for (options, why) in [
+        ("--inductive-invariant=Even --inv=small", "does not follow"),
+        ("--inductive-invariant=Any", "does not follow"),
+        ("--inductive-invariant=Three", "a step breaks"),
+    ] {
+        let (code, out, err) = run(&format!("induct {options}"));
+        assert_eq!(code, 12, "{options}: {out}{err}");
+        assert!(out.lines().last().unwrap().contains(why), "{options}: {out}");
+    }
+    let (code, out, err) = run("induct --inductive-invariant=Nope");
+    assert_eq!(code, 255, "{out}{err}");
+    assert!(err.contains("Name 'Nope' not found"), "{err}");
+}
+
+/// Apalache gives 0 for each of the three questions.
+#[test]
+fn an_inductive_invariant_of_an_instance() {
+    let (code, out, err) = run("instance --inductive-invariant=Good --inv=safe");
+    assert_eq!(code, 0, "{out}{err}");
+}

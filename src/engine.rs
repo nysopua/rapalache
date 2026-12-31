@@ -78,6 +78,21 @@ pub fn bind_defs(env: &Env, defs: &[Rc<Def>]) -> Env {
     env
 }
 
+/// The expression of a LET definition, and what it can see.
+fn definition(env: &Env, name: &str) -> Option<(E, Env)> {
+    let mut e = env;
+    while let Some(b) = e {
+        if &*b.name == name {
+            return match &b.slot {
+                Slot::Lazy(x, env, _) => Some((x.clone(), env.clone())),
+                Slot::Cell(..) => None,
+            };
+        }
+        e = &b.next;
+    }
+    None
+}
+
 /// How many elements of `Engine::pool` there are for each type. More of them find more violations, but take more time.
 const POOL: usize = 2;
 const MAX_POWERSET: usize = 12;
@@ -1313,6 +1328,11 @@ impl Engine {
         if let K::Let(ds, b) = &set.k {
             return self.pick(b, &bind_defs(env, ds));
         }
+        if let Some((e, env)) = set.as_name().and_then(|n| definition(env, n)) {
+            if is_lazy(&e) && is_specified(&e) {
+                return self.pick(&e, &env);
+            }
+        }
         match set.as_op() {
             Some(("constant", [s])) if is_lazy(s) => self.pick(s, env),
             // An element of { e: x \in S } is e for some x.
@@ -2371,6 +2391,24 @@ fn is_lazy(e: &E) -> bool {
         K::Op(o, a) if &**o == "SET_MAP" => a[1..].chunks(2).any(|p| is_lazy(&p[1])),
         K::Op(o, _) => ops.contains(&&**o),
         _ => false,
+    }
+}
+
+/// Does TLA+ specify the value of `e`, so that two translations of it have the same one? This can say no too often.
+fn is_specified(e: &E) -> bool {
+    match &e.k {
+        K::Op(o, a) => {
+            let ok = match &**o {
+                "FUN_APP" => matches!(a[0].ty, Ty::Tup(_) | Ty::Rec(_)),
+                "EQ" | "NE" | "AND" | "OR" | "NOT" | "LT" | "LE" | "GT" | "GE" | "PLUS" | "MINUS" | "SET_IN" | "SET_NOT_IN"
+                | "TUPLE" | "RECORD" | "SET_ENUM" | "SET_MAP" | "SET_FILTER" | "SET_TIMES" | "SET_UNION2" | "RECORD_SET"
+                | "FUN_SET" | "INT_RANGE" | "SET_POWERSET" | "Variants!Variant" | "constant" => true,
+                _ => false,
+            };
+            ok && a.iter().all(is_specified)
+        }
+        K::Let(ds, b) => is_specified(b) && ds.iter().all(|d| is_specified(&d.body)),
+        _ => true,
     }
 }
 

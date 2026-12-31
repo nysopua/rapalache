@@ -418,6 +418,62 @@ const MUTANTS: &[Mutant] = &[
         old: "(None, [only]) => Some(only.clone()),",
         new: "(None, [_]) => Some(stem.into()),",
     },
+    Mutant {
+        name: "an inductive invariant need not hold at the start",
+        file: "checker",
+        old: r#"Outcome::Violation(t, _) => return Ok(Outcome::Violation(t, "the inductive invariant does not hold at the start".into())),"#,
+        new: "Outcome::Violation(..) => (),",
+    },
+    Mutant {
+        name: "an inductive invariant without a first state",
+        file: "checker",
+        old: "length: 0, deadlock: true,",
+        new: "length: 0,",
+    },
+    Mutant {
+        name: "only the first step has to keep the inductive invariant",
+        file: "checker",
+        old: "init: name.to_string(), ..base",
+        new: "..base",
+    },
+    Mutant {
+        name: "no step has to keep the inductive invariant",
+        file: "checker",
+        old: "length: 1, ..start.clone()",
+        new: "length: 0, ..start.clone()",
+    },
+    Mutant {
+        name: "an inductive invariant with primes",
+        file: "checker",
+        old: r#"if has_prime(&body) {
+        return input"#,
+        new: r#"if false {
+        return input"#,
+    },
+    Mutant {
+        name: "the inductive invariant need not imply the others",
+        file: "checker",
+        old: "if !opt.inv.is_empty() {",
+        new: "if false {",
+    },
+    Mutant {
+        name: "action invariants do not follow from the inductive one",
+        file: "checker",
+        old: "length: action as usize",
+        new: "length: { let _ = action; 0 }",
+    },
+    Mutant {
+        name: "two choices from a set that TLA+ does not specify",
+        file: "engine",
+        old: "is_lazy(&e) && is_specified(&e)",
+        new: "is_lazy(&e) && (is_specified(&e) || true)",
+    },
+    Mutant {
+        name: "the inductive invariant instead of the others",
+        file: "modules",
+        old: "let (mut m, other) = (ir::read_module(json)?,",
+        new: "let (mut m, other) = (ir::read_module(other)?,",
+    },
 ];
 
 const FAST: [&str; 5] = ["--release", "--config", "profile.release.debug=0", "--config", "profile.release.opt-level=1"];

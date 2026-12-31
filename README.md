@@ -19,6 +19,16 @@ Without `--main`, this checks the only module of the file, or the one with the n
 values for constants, all other modules of the file that have them are checked, and there is only no error if none of them has one.
 The output says which modules were checked, and which not. With `--inv`, each of them needs this invariant. Otherwise use `--main`.
 
+This finds no error that needs more than `--max-steps` steps. An inductive invariant shows that there is none in any number of steps:
+
+```
+rapalache check --inductive-invariant=ind --invariant=safety spec.qnt
+```
+
+It asks the three questions of `quint verify`: does `ind` hold at the start, does each step from a state with `ind` keep it, and does `ind` imply
+`safety`? `ind` has to say first which values each variable can have, such as `x.in(Int)`. A violation can start in a state that no execution
+reaches. Then `ind` has to say more. Deadlocks are only reported if no state with `ind` has a next one.
+
 For TLA+, rapalache reads the intermediate representation (IR) that Apalache writes after its type checker, so Java is still
 needed to prepare the input, but not to check it:
 
@@ -52,10 +62,10 @@ Z3 of your system, or the one in the directory `Z3_LIBRARY_PATH_OVERRIDE`.
 | Functions, sequences | `[x \in S \|-> e]`, `[S -> T]`, `EXCEPT`, `DOMAIN`, `SetAsFun`, the operators of `Sequences`, folds, `MkSeq`, `Repeat` |
 | Logic | quantifiers over sets, `CHOOSE`, `IF`, `CASE`, `LET`, operators with parameters, higher-order operators |
 | Actions | `x' = e`, `x' \in S`, `UNCHANGED`, disjunctions, quantifiers, `IF` and `CASE` over actions |
-| Checks | state invariants, action invariants, deadlocks, `--cinit`, `ASSUME` |
+| Checks | state invariants, action invariants, inductive invariants, deadlocks, `--cinit`, `ASSUME` |
 
 **Not yet:** the elements of `a..b` if nothing limits a or b (as for `n \in Int`), `Gen` (`apalache::generate`), recursive operators, temporal properties,
-trace invariants, inductive invariants in one command, `--view`, TLC configuration files, simulation, and reading TLA+ without Apalache.
+trace invariants, `--view`, TLC configuration files, simulation, and reading TLA+ without Apalache.
 rapalache refuses a spec that needs one of these.
 
 `f[x]` for an x outside of the domain can be any value, and so can `Head(<<>>)`, a `CHOOSE` without a witness, and
@@ -70,6 +80,7 @@ Three limits, all as in Apalache:
 - A `CASE` for which no condition holds has the value of its last arm, `Tail(<<>>)` is `<<>>`, and `SubSeq` takes only the places that the sequence has.
   TLA+ allows other values, so a violation that needs them is missed.
 - `f[x]` and `f[y]` can differ if x and y are equal and outside of the domain. So a violation can be reported that is none.
+  This is more likely for an inductive invariant with such a value: a step can seem to break it that changes nothing. A condition before `f[x]` avoids this.
 
 ## How it is tested
 
@@ -80,7 +91,8 @@ The original is the referee: expected results come from Apalache, never from rap
 - `tests/modules` has files with several modules, and what `quint` says about them. The results for each module come from Apalache 0.62.3.
 - `checks/src/bin/fuzz` makes random specs, and compares the result with a simple explicit-state search, which knows nothing about SMT.
   It also replays each counterexample, and checks that it is a shortest one. Some specs use values that TLA+ does not specify.
-  There, the search takes one of the meanings that TLA+ allows, and rapalache must not miss an error in it. With `--apalache=path/to/apalache-mc`, it compares with Apalache as well.
+  There, the search takes one of the meanings that TLA+ allows, and rapalache must not miss an error in it.
+  One in five has an inductive invariant, for which the search tries every state that satisfies it. With `--apalache=path/to/apalache-mc`, it compares with Apalache as well.
 - `tests/specs` has specs for mistakes that the random ones did not notice when we put them into the code on purpose.
 - `checks/src/bin/mutants.rs` puts mistakes into a copy of the code, and checks that the tests or the random specs notice each of them.
 
