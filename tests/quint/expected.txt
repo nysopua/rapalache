@@ -68,3 +68,10 @@
 0 vote --no-deadlock --length=3
 0 play_rock_paper_scissors --no-deadlock --length=3
 0 secret_santa --no-deadlock --length=3
+# Inductive invariants, compiled as q::inv. The three questions of `quint verify` have these answers from Apalache 0.62.3 (see ../specs/expected.txt)
+0 mutexInd --inductive-invariant=q::inv
+0 teachingInd --inductive-invariant=q::inv
+12 teachingBadInd --inductive-invariant=q::inv
+0 ewd840Ind --inductive-invariant=q::inv
+0 reliablebcInd --inductive-invariant=q::inv
+0 bakeryInd --inductive-invariant=q::inv

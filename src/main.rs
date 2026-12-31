@@ -21,6 +21,10 @@ Options:
   --next=NAME      the transition predicate or action, also --step [step for Quint, Next for TLA+
                    and for a Quint module without init or step]
   --inv=A,B        invariants to check: state or action invariants. Also --invariant
+  --inductive-invariant=NAME
+                   a state invariant that shows that no number of steps leads to a violation:
+                   it holds at the start, each step keeps it, and it implies the invariants of --inv.
+                   It has to say first which values each variable can have. --length does not matter then
   --main=NAME      the main module of a .qnt file [the name of the file, or if there is nothing
                    to check in it, all other modules of the file]
   --cinit=NAME     the predicate that gives the CONSTANTS their values
@@ -49,6 +53,7 @@ fn run() -> i32 {
         init: "Init".into(),
         next: "Next".into(),
         inv: vec![],
+        inductive: None,
         cinit: None,
         length: 10,
         deadlock: true,
@@ -78,6 +83,7 @@ fn run() -> i32 {
             "--next" | "--step" => next = Some(text()),
             "--main" => main = Some(text()),
             "--inv" | "--invariant" => opt.inv.extend(text().split(',').map(|s| s.trim().to_string())),
+            "--inductive-invariant" => opt.inductive = Some(text()),
             "--cinit" => opt.cinit = Some(text()),
             "--length" | "--max-steps" => opt.length = num() as usize,
             "--timeout" => opt.timeout = num(),
@@ -138,9 +144,19 @@ fn report(result: Result<Outcome, ir::Error>, opt: &Options, inv: bool, out: Opt
             println!("The outcome is: NoError (no execution has more than {n} steps)");
             0
         }
-        Ok(Outcome::Violation(t, inv)) => {
+        Ok(Outcome::Inductive) => {
+            let name = opt.inductive.as_deref().unwrap_or_default();
+            println!("The outcome is: NoError (in any number of steps, since {name} is an inductive invariant)");
+            if inv {
+                println!("The other invariants follow from it. Deadlocks were not checked.");
+            } else {
+                println!("Nothing else was checked, since there is no --inv.");
+            }
+            0
+        }
+        Ok(Outcome::Violation(t, what)) => {
             save(&t);
-            println!("The outcome is: Error ({inv} is violated)");
+            println!("The outcome is: Error ({what})");
             12
         }
         Ok(Outcome::Deadlock(t)) => {

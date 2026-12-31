@@ -15,6 +15,8 @@ pub struct Options {
     pub init: String,
     pub next: String,
     pub inv: Vec<String>,
+    /// Shows `inv` for executions of any length, with the help of this invariant. Then `length` does not matter.
+    pub inductive: Option<String>,
     pub cinit: Option<String>,
     pub length: usize,
     pub deadlock: bool,
@@ -28,6 +30,9 @@ pub enum Outcome {
     NoError,
     /// Like NoError, but no execution has `length` steps. The number is that of the longest one.
     TooShort(usize),
+    /// `Options::inductive` is an inductive invariant, and implies all of `inv`. So they hold in any number of steps.
+    Inductive,
+    /// The text says what is violated.
     Violation(Trace, String),
     Deadlock(Trace),
     /// Z3 gave up, so there may be an error.
@@ -58,6 +63,8 @@ pub enum Value {
 
 struct Run<'a> {
     opt: &'a Options,
+    /// The invariants are known to hold in the first state, because `init` is one of them.
+    assumed: bool,
     e: Engine,
     solver: Solver,
     path: Vec<State>,
@@ -88,6 +95,76 @@ enum Query {
 }
 
 pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
+    match &opt.inductive {
+        Some(i) => check_inductive(m, opt, i),
+        None => check_bounded(m, opt, false),
+    }
+}
+
+/// The three questions of `quint verify --inductive-invariant`. Together, they are a proof by induction.
+fn check_inductive(m: &Module, opt: &Options, name: &str) -> Res<Outcome> {
+    let mut prep = Prep::new(m);
+    // At the first state, invariants with primes are not checked, so this would look like a proof.
+    let body = prep.operator(name)?;
+    if has_prime(&body) {
+        return input(format!("the inductive invariant {name} mentions the next state"));
+    }
+    let mut action = false;
+    for i in &opt.inv {
+        let body = prep.operator(i)?;
+        action |= has_prime(&body);
+    }
+    let log = |s: &str| {
+        if !opt.quiet {
+            println!("{s}");
+        }
+    };
+    let base = Options { inductive: None, inv: vec![name.to_string()], ..opt.clone() };
+
+    log("Does the inductive invariant hold at the start?");
+    // With `deadlock`, it is a mistake if there is no first state. Otherwise everything would hold.
+    let r = check_bounded(m, &Options { length: 0, deadlock: true, ..base.clone() }, false)?;
+    match r {
+        Outcome::NoError | Outcome::TooShort(_) => (),
+        Outcome::Violation(t, _) => return Ok(Outcome::Violation(t, "the inductive invariant does not hold at the start".into())),
+        r => return Ok(r),
+    }
+
+    let from = |e| match e {
+        Error::Input(e) => Error::Input(format!(
+            "{e}\nAn inductive invariant has to say first which values each variable can have, \
+             such as x \\in S (in Quint: x.in(S))"
+        )),
+        e => e,
+    };
+    let start = Options { init: name.to_string(), ..base };
+    log("Does each step keep the inductive invariant?");
+    match check_bounded(m, &Options { length: 1, ..start.clone() }, true).map_err(from)? {
+        Outcome::NoError | Outcome::TooShort(_) => (),
+        Outcome::Violation(t, _) => {
+            let why = "a step breaks the inductive invariant. Maybe no execution reaches the state before it";
+            return Ok(Outcome::Violation(t, why.into()));
+        }
+        r => return Ok(r),
+    }
+
+    if !opt.inv.is_empty() {
+        log("Does the inductive invariant imply the others?");
+        let start = Options { inv: opt.inv.clone(), length: action as usize, ..start };
+        match check_bounded(m, &start, false).map_err(from)? {
+            Outcome::NoError | Outcome::TooShort(_) => (),
+            Outcome::Violation(t, i) => {
+                let why = format!("{i}, and does not follow from the inductive invariant. Maybe no execution reaches this state");
+                return Ok(Outcome::Violation(t, why));
+            }
+            r => return Ok(r),
+        }
+    }
+    Ok(Outcome::Inductive)
+}
+
+/// Checks all executions of up to `length` steps.
+fn check_bounded(m: &Module, opt: &Options, assumed: bool) -> Res<Outcome> {
     let mut prep = Prep::new(m);
     let cinit = match &opt.cinit {
         Some(c) => {
@@ -125,7 +202,7 @@ pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
     }
     p.set_u32("random_seed", 0);
     solver.set_params(&p).map_err(|e| Error::Input(format!("Z3 refuses its parameters: {e:?}")))?;
-    let mut r = Run { opt, e: Engine::default(), solver, path: vec![], vars: m.vars.clone(), consts: m.consts.clone(), vague_states: None, vague_inv: None };
+    let mut r = Run { opt, assumed, e: Engine::default(), solver, path: vec![], vars: m.vars.clone(), consts: m.consts.clone(), vague_states: None, vague_inv: None };
     r.e.variants = m.variants();
 
     let result = r.search(cinit, &assumes, &init, &next, &invs);
@@ -133,7 +210,7 @@ pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
     let vague = match &result {
         Ok(Outcome::Violation(..) | Outcome::Unknown(_)) | Err(Error::Unsupported(_)) => None,
         Ok(Outcome::Deadlock(_)) | Err(_) => r.vague_states,
-        Ok(Outcome::NoError | Outcome::TooShort(_)) => r.vague_states.or(r.vague_inv),
+        Ok(Outcome::NoError | Outcome::TooShort(_) | Outcome::Inductive) => r.vague_states.or(r.vague_inv),
     };
     match vague {
         Some(place) => unsupported(format!(
@@ -198,7 +275,8 @@ impl Run<'_> {
         for step in 0..=self.opt.length {
             let ts = if step == 0 { init } else { next };
             self.e.next = State::new();
-            let on = match self.enabled(ts, false, invs)? {
+            let known = step == 0 && self.assumed;
+            let on = match self.enabled(ts, false, if known { &[] } else { invs })? {
                 Ok(x) => x,
                 Err(o) => return Ok(o),
             };
@@ -428,7 +506,7 @@ impl Run<'_> {
             }
             Query::Yes(t) => {
                 self.log(|| format!("State {step}: conjunct {i} of the invariants is violated after transition {no}"));
-                Ok(Err(Outcome::Violation(*t, inv.name.clone())))
+                Ok(Err(Outcome::Violation(*t, format!("{} is violated", inv.name))))
             }
             Query::Unknown(w) => Ok(Err(Outcome::Unknown(w))),
         }
