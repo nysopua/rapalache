@@ -118,6 +118,12 @@ fn tail(s: &[u8]) -> String {
 /// The kind of result for a seed, and the difference if there is one.
 fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
     let mut spec = gen::Gen::new(seed, o.apalache.is_none()).spec();
+    // Some specs look for an observation. A state satisfies it if it violates the invariant that is its negation.
+    // Not `seed % 4`, which decides about the values that TLA+ does not specify: both have to come together, too.
+    let obs = (seed / 4 % 4 == 3).then(|| spec.inv.clone());
+    if let Some(e) = &obs {
+        spec.inv = ir::op(&ir::Ty::Bool, "NOT", vec![e.clone()]);
+    }
     // Most specs do not need a meaning for the values that TLA+ does not specify, and then the result must be the same.
     let outside = spec.outside.take();
     let want = match search::search(&spec, o.length) {
@@ -129,16 +135,19 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
         x => x,
     };
     let want = match want {
+        // After a deadlock, there is nothing more to observe.
+        Ok(Answer::Deadlock(_)) if obs.is_some() => Answer::Ok,
         Ok(x) => x,
         Err(Stop::TooLarge) => return ("too large".into(), None),
         Err(Stop::Unspecified | Stop::Outside) => return ("unspecified".into(), None),
     };
-    let json = ir::module(&spec).to_string();
+    let json = ir::module(&spec, obs.as_ref()).to_string();
     let (file, itf) = (dir.join(format!("{seed}.json")), dir.join(format!("{seed}.itf.json")));
     std::fs::write(&file, &json).unwrap();
-    let args = ["--inv=Inv".to_string(), format!("--length={}", o.length), file.display().to_string()];
+    let args = [format!("--length={}", o.length), file.display().to_string()];
     let mut c = Command::new(&o.bin);
     c.args(["check", "--quiet", "--timeout=20"]).arg(format!("--out-itf={}", itf.display())).args(&args);
+    c.arg(if obs.is_some() { "--observation=Obs" } else { "--inv=Inv" });
     let Some(q) = run(&mut c, Duration::from_secs(60)) else { return ("timeout".into(), None) };
 
     let kind = match want {
@@ -147,9 +156,16 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
         Answer::Violation(_) => "violation",
         Answer::Deadlock(_) => "deadlock",
     };
-    let got = match q.status.code() {
+    // The exit code of Apalache for the invariant
+    let code = match q.status.code() {
+        Some(0) if obs.is_some() => Some(12),
+        Some(1) if obs.is_some() => Some(0),
+        Some(12) if obs.is_some() => None,
+        c => c,
+    };
+    let got = match code {
         Some(0) => "ok",
-        Some(12) if String::from_utf8_lossy(&q.stdout).contains("deadlock") => "deadlock",
+        Some(12) if String::from_utf8_lossy(&q.stdout).contains("(deadlock)") => "deadlock",
         Some(12) => "violation",
         Some(75) => "unsupported",
         Some(124) => "unknown",
@@ -193,12 +209,13 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
     if let (Some(apalache), None, "ok" | "violation" | "deadlock") = (&o.apalache, &bad, got) {
         let out = dir.join(format!("{seed}.out"));
         let mut c = Command::new(apalache);
-        c.env("JVM_ARGS", "-Xmx1g").arg("check").arg(format!("--out-dir={}", out.display())).args(&args);
+        c.arg("check").arg("--inv=Inv").args(obs.is_some().then_some("--no-deadlock"));
+        c.env("JVM_ARGS", "-Xmx1g").arg(format!("--out-dir={}", out.display())).args(&args);
         let z = c.output().unwrap_or_else(|e| panic!("{apalache}: {e}"));
         // 255 is a mistake in the input for Apalache. Here, it means one of its limits, such as SUBSET S = {...}.
         if z.status.code() == Some(255) {
             result += ", refused by Apalache";
-        } else if z.status.code() != q.status.code() {
+        } else if z.status.code() != code {
             let text = String::from_utf8_lossy(&z.stdout);
             let errors: String = text.lines().filter(|l| l.contains(" E@")).collect::<Vec<_>>().join("\n");
             let (z, q) = (z.status, q.status);
@@ -211,6 +228,9 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
         std::fs::write(keep.join(format!("{seed}.json")), &json).unwrap();
     }
     let _ = (std::fs::remove_file(file), std::fs::remove_file(itf));
+    if obs.is_some() {
+        result = result.replace("violation", "reached").replace("ok", "not reached");
+    }
     (result, bad)
 }
 

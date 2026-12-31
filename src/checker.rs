@@ -15,6 +15,8 @@ pub struct Options {
     pub init: String,
     pub next: String,
     pub inv: Vec<String>,
+    /// Definitions to search for a state where one of them holds. Then nothing else is checked, so `inv` has to be empty.
+    pub observe: Vec<String>,
     pub cinit: Option<String>,
     pub length: usize,
     pub deadlock: bool,
@@ -30,6 +32,9 @@ pub enum Outcome {
     TooShort(usize),
     Violation(Trace, String),
     Deadlock(Trace),
+    /// The last state satisfies the definition with this place in `Options::observe`. If no execution of up to `length` steps
+    /// has such a state, the outcome is `NoError` or `TooShort`.
+    Observed(Trace, usize),
     /// Z3 gave up, so there may be an error.
     Unknown(String),
 }
@@ -74,6 +79,8 @@ struct Inv {
     body: E,
     vars: HashSet<Rc<str>>,
     action: bool,
+    /// It is the negation of this observation.
+    observes: Option<usize>,
 }
 
 struct Enabled {
@@ -103,18 +110,26 @@ pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
     let next = prep.operator(&opt.next)?;
     let next = transitions(&next, &m.vars, &opt.next)?;
     let assumes = m.assumes.iter().map(|a| prep.expr(a)).collect::<Res<Vec<_>>>()?;
+    if !opt.inv.is_empty() && !opt.observe.is_empty() {
+        return input("a search for an observation checks no invariants");
+    }
     let mut invs = vec![];
-    for n in &opt.inv {
-        let e = prep.operator(n)?;
+    let observe = opt.observe.iter().enumerate().map(|(i, n)| (n, Some(i)));
+    for (n, observes) in opt.inv.iter().map(|n| (n, None)).chain(observe) {
+        let mut e = prep.operator(n)?;
         if e.ty != Ty::Bool {
-            return input(format!("the invariant {n} is not Boolean"));
+            return input(format!("the {} {n} is not Boolean", if observes.is_some() { "observation" } else { "invariant" }));
+        }
+        if observes.is_some() {
+            // A state satisfies the observation if it violates this. So all that holds for invariants also holds here.
+            e = op(Ty::Bool, "NOT", vec![e]);
         }
         let mut parts = vec![];
         split_and(&e, &mut parts);
         for body in parts {
             let mut vars = HashSet::new();
             names_in(&body, &names, &mut vars);
-            invs.push(Inv { name: n.clone(), action: has_prime(&body), body, vars });
+            invs.push(Inv { name: n.clone(), action: has_prime(&body), body, vars, observes });
         }
     }
 
@@ -131,7 +146,7 @@ pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
     let result = r.search(cinit, &assumes, &init, &next, &invs);
     // A violation is real (see `Engine::cut`), but without one, there can be others that need the values that are missing.
     let vague = match &result {
-        Ok(Outcome::Violation(..) | Outcome::Unknown(_)) | Err(Error::Unsupported(_)) => None,
+        Ok(Outcome::Violation(..) | Outcome::Observed(..) | Outcome::Unknown(_)) | Err(Error::Unsupported(_)) => None,
         Ok(Outcome::Deadlock(_)) | Err(_) => r.vague_states,
         Ok(Outcome::NoError | Outcome::TooShort(_)) => r.vague_states.or(r.vague_inv),
     };
@@ -204,11 +219,13 @@ impl Run<'_> {
             };
             self.log(|| format!("Step {step}: {} of {} transition(s) enabled", on.len(), ts.len()));
             if on.is_empty() {
-                if !self.opt.deadlock {
-                    return Ok(Outcome::TooShort(step.saturating_sub(1)));
-                }
-                if step == 0 {
+                let observe = !self.opt.observe.is_empty();
+                if step == 0 && (self.opt.deadlock || observe) {
                     return input(format!("{} allows no state", self.opt.init));
+                }
+                // After a deadlock, there is nothing more to observe.
+                if !self.opt.deadlock || observe {
+                    return Ok(Outcome::TooShort(step.saturating_sub(1)));
                 }
                 return match self.ask(&Bool::from_bool(true), None) {
                     Query::Yes(t) => Ok(Outcome::Deadlock(*t)),
@@ -424,9 +441,13 @@ impl Run<'_> {
             Query::No => {
                 // If only `cut` rules a violation out, the invariant or an earlier state is vague there.
                 let vague = and([cond.clone(), vague]);
-                Ok(self.note(&vague, false, || format!("the invariant {} after step {step}", inv.name)))
+                let kind = if inv.observes.is_some() { "observation" } else { "invariant" };
+                Ok(self.note(&vague, false, || format!("the {kind} {} after step {step}", inv.name)))
             }
             Query::Yes(t) => {
+                if let Some(i) = inv.observes {
+                    return Ok(Err(Outcome::Observed(*t, i)));
+                }
                 self.log(|| format!("State {step}: conjunct {i} of the invariants is violated after transition {no}"));
                 Ok(Err(Outcome::Violation(*t, inv.name.clone())))
             }

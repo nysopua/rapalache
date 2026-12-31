@@ -142,9 +142,10 @@ fn decl(n: &str, body: &Ex, lets: &mut Vec<String>) -> J {
     node(&format!("(() => {})", show(&body.ty)), "TlaOperDecl", j)
 }
 
-pub fn module(s: &Spec) -> J {
+/// `obs` is one more definition, for a search for an observation.
+pub fn module(s: &Spec, obs: Option<&Ex>) -> J {
     let mut ds: Vec<J> = s.vars.iter().map(|(n, t)| node(&show(t), "TlaVarDecl", json!({"name": n}))).collect();
-    for (n, e) in [("Init", &s.init), ("Next", &s.next), ("Inv", &s.inv)] {
+    for (n, e) in [("Init", &s.init), ("Next", &s.next), ("Inv", &s.inv)].into_iter().chain(obs.map(|e| ("Obs", e))) {
         ds.push(decl(n, e, &mut vec![]));
     }
     json!({"name": "ApalacheIR", "version": "1.0", "description": "https://apalache-mc.org/docs/adr/005adr-json.html",

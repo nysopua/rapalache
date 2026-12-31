@@ -21,6 +21,9 @@ Options:
   --next=NAME      the transition predicate or action, also --step [step for Quint, Next for TLA+
                    and for a Quint module without init or step]
   --inv=A,B        invariants to check: state or action invariants. Also --invariant
+  --observation=O  search for a state where O holds, instead of checking invariants and deadlocks.
+                   O is a definition, or for a .qnt file any expression. Can be given several times,
+                   and then the search ends at the first one that it reaches
   --main=NAME      the main module of a .qnt file [the name of the file, or if there is nothing
                    to check in it, all other modules of the file]
   --cinit=NAME     the predicate that gives the CONSTANTS their values
@@ -31,7 +34,11 @@ Options:
   --quiet          print only the outcome
 
 Exit codes: 0 no error up to the length, 12 a violation or a deadlock,
-75 an unsupported feature, 124 Z3 gave no answer, 255 a mistake in the input";
+75 an unsupported feature, 124 Z3 gave no answer, 255 a mistake in the input.
+With --observation, as for `quint verify`: 0 reached, 1 not reached up to the length";
+
+/// No observation was reached. This is a failure, as for `quint verify`.
+const NOT_REACHED: i32 = 1;
 
 fn usage(m: &str) -> ! {
     eprintln!("{m}\n\n{HELP}");
@@ -49,6 +56,7 @@ fn run() -> i32 {
         init: "Init".into(),
         next: "Next".into(),
         inv: vec![],
+        observe: vec![],
         cinit: None,
         length: 10,
         deadlock: true,
@@ -78,6 +86,7 @@ fn run() -> i32 {
             "--next" | "--step" => next = Some(text()),
             "--main" => main = Some(text()),
             "--inv" | "--invariant" => opt.inv.extend(text().split(',').map(|s| s.trim().to_string())),
+            "--observation" => opt.observe.push(text().trim().to_string()),
             "--cinit" => opt.cinit = Some(text()),
             "--length" | "--max-steps" => opt.length = num() as usize,
             "--timeout" => opt.timeout = num(),
@@ -90,6 +99,9 @@ fn run() -> i32 {
         }
     }
     let file = file.unwrap_or_else(|| usage("Expected a file."));
+    if !opt.observe.is_empty() && !opt.inv.is_empty() {
+        usage("--observation checks no invariants. Use --inv in a run of its own.");
+    }
     let qnt = file.ends_with(".qnt");
     if main.is_some() && !qnt {
         usage("--main is only for .qnt files.");
@@ -105,7 +117,7 @@ fn run() -> i32 {
         // `quint compile` gives these names to what it was told to check.
         opt.init = "q::init".into();
         opt.next = "q::step".into();
-        if opt.inv.is_empty() && module.as_ref().is_ok_and(|m| m.defs.iter().any(|d| &*d.name == "q::inv")) {
+        if opt.inv.is_empty() && opt.observe.is_empty() && module.as_ref().is_ok_and(|m| m.defs.iter().any(|d| &*d.name == "q::inv")) {
             opt.inv = vec!["q::inv".into()];
         }
     }
@@ -126,7 +138,23 @@ fn report(result: Result<Outcome, ir::Error>, opt: &Options, inv: bool, out: Opt
             }
         }
     };
+    // What was not checked, for a search that says nothing about errors.
+    let only = "Invariants and deadlocks were not checked, because of --observation.";
     match result {
+        Ok(Outcome::Observed(t, i)) => {
+            save(&t);
+            println!("The outcome is: Reached ({} holds in the last state)\n{only}", opt.observe[i]);
+            0
+        }
+        Ok(Outcome::NoError) if !opt.observe.is_empty() => {
+            println!("The outcome is: NotReached ({}, up to {} steps)\n{only}", opt.observe.join(", "), opt.length);
+            NOT_REACHED
+        }
+        Ok(Outcome::TooShort(n)) if !opt.observe.is_empty() => {
+            let names = opt.observe.join(", ");
+            println!("The outcome is: NotReached ({names}, and no execution has more than {n} steps)\n{only}");
+            NOT_REACHED
+        }
         Ok(Outcome::NoError) => {
             println!("The outcome is: NoError (up to {} steps)", opt.length);
             if !inv {
@@ -172,7 +200,9 @@ fn run_qnt(spec: &Spec, opt: &Options, out: Option<&str>) -> i32 {
     }
     if nothing {
         // The module that was asked for says best what is wrong.
-        let first = r.skipped.into_iter().next().map(|x| x.error);
+        // For an observation, it is the first module that could have been searched for it.
+        let found = r.skipped.iter().position(|x| x.error.to_string().contains("(given with --observation)"));
+        let first = r.skipped.into_iter().nth(found.unwrap_or(0)).map(|x| x.error);
         return report(Err(first.unwrap_or(ir::Error::Input("the file has no module".into()))), opt, true, out);
     }
     let several = r.checked.len() > 1;
@@ -184,12 +214,16 @@ fn run_qnt(spec: &Spec, opt: &Options, out: Option<&str>) -> i32 {
         codes.push(report(c.result, opt, c.inv, out));
     }
     for m in r.left {
-        println!("Not checked: module {m}, because of the error before");
+        let why = if opt.observe.is_empty() { "error" } else { "observation" };
+        println!("Not checked: module {m}, because of the {why} before");
     }
-    // An error that was found counts, even if another module could not be checked.
-    let worst = [12, 255, 75, 124].into_iter().find(|c| codes.contains(c)).unwrap_or(0);
+    // An error that was found counts, even if another module could not be checked. The same holds for an observation.
+    let order: &[i32] = if opt.observe.is_empty() { &[12, 255, 75, 124, 0] } else { &[0, 255, 75, 124, NOT_REACHED] };
+    let worst = *order.iter().find(|c| codes.contains(c)).expect("report() gives no other code");
     if several {
         let text = match worst {
+            0 if !opt.observe.is_empty() => "Reached (in the last of these modules)".into(),
+            NOT_REACHED => format!("NotReached (in any of the {} modules that were checked)", codes.len()),
             0 => format!("NoError (in all {} modules that were checked)", codes.len()),
             12 => "Error (in the last of these modules)".into(),
             124 => "Unknown (Z3 gave no answer for some of these modules)".into(),

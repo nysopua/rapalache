@@ -19,6 +19,16 @@ Without `--main`, this checks the only module of the file, or the one with the n
 values for constants, all other modules of the file that have them are checked, and there is only no error if none of them has one.
 The output says which modules were checked, and which not. With `--inv`, each of them needs this invariant. Otherwise use `--main`.
 
+To ask whether a state can be reached at all, search for an observation. It can be a definition or, for a `.qnt` file, any expression:
+
+```
+rapalache check --observation=solved --max-steps=20 river.qnt
+```
+
+It prints the shortest execution to such a state. As for `quint verify`, the exit code is 0 if it is reached, and 1 if no execution up to the length reaches it.
+With several `--observation`, the search ends at the first one that is reached. Invariants and deadlocks are not checked in this search, also not
+those that the module declares with `invariant`. If several modules are checked, it is enough that one of them reaches it.
+
 For TLA+, rapalache reads the intermediate representation (IR) that Apalache writes after its type checker, so Java is still
 needed to prepare the input, but not to check it:
 
@@ -28,8 +38,8 @@ rapalache check --inv=Inv --length=10 spec.json
 ```
 
 `rapalache --help` lists the options. The exit code is 0 if there is no error up to the length, 12 for a violation or a deadlock,
-75 for a feature that is not supported, 124 if Z3 gave no answer, and 255 for a mistake in the input. Only 0 means that a spec
-was checked and no error was found.
+75 for a feature that is not supported, 124 if Z3 gave no answer, and 255 for a mistake in the input. Without `--observation`,
+only 0 means that a spec was checked and no error was found.
 
 ## Build
 
@@ -49,7 +59,7 @@ Z3 of your system, or the one in the directory `Z3_LIBRARY_PATH_OVERRIDE`.
 | Functions, sequences | `[x \in S \|-> e]`, `[S -> T]`, `EXCEPT`, `DOMAIN`, `SetAsFun`, the operators of `Sequences`, folds, `MkSeq`, `Repeat` |
 | Logic | quantifiers over sets, `CHOOSE`, `IF`, `CASE`, `LET`, operators with parameters, higher-order operators |
 | Actions | `x' = e`, `x' \in S`, `UNCHANGED`, disjunctions, quantifiers, `IF` and `CASE` over actions |
-| Checks | state invariants, action invariants, deadlocks, `--cinit`, `ASSUME` |
+| Checks | state invariants, action invariants, deadlocks, observations, `--cinit`, `ASSUME` |
 
 **Not yet:** the elements of `a..b` if nothing limits a or b (as for `n \in Int`), `Gen` (`apalache::generate`), recursive operators, temporal properties,
 trace invariants, inductive invariants in one command, `--view`, TLC configuration files, simulation, and reading TLA+ without Apalache.
@@ -76,7 +86,7 @@ The original is the referee: expected results come from Apalache, never from rap
 - `tests/quint` has examples of Quint. Each Boolean value that they define is checked as an invariant, with the results of Apalache 0.62.3.
 - `tests/modules` has files with several modules, and what `quint` says about them. The results for each module come from Apalache 0.62.3.
 - `checks/src/bin/fuzz` makes random specs, and compares the result with a simple explicit-state search, which knows nothing about SMT.
-  It also replays each counterexample, and checks that it is a shortest one. Some specs use values that TLA+ does not specify.
+  It also replays each counterexample, and checks that it is a shortest one. Every fourth spec looks for an observation. Some specs use values that TLA+ does not specify.
   There, the search takes one of the meanings that TLA+ allows, and rapalache must not miss an error in it. With `--apalache=path/to/apalache-mc`, it compares with Apalache as well.
 - `tests/specs` has specs for mistakes that the random ones did not notice when we put them into the code on purpose.
 - `checks/src/bin/mutants.rs` puts mistakes into a copy of the code, and checks that the tests or the random specs notice each of them.
@@ -94,6 +104,8 @@ The original is the referee: expected results come from Apalache, never from rap
 - Sets of functions can be expanded, up to 5000 functions.
 - Powersets can be compared, and stored in variables.
 - `\div` and `%` are the Euclidean ones of SMT-LIB, **as in Apalache**. For a negative divisor, they differ from those of TLA+.
+
+`quint verify --observation` also checks the invariants, and stops at a violation. rapalache answers one question at a time, so it refuses `--observation` with `--inv`.
 
 Some results differ from **Apalache 0.62.3**, which is wrong there. The random specs found the first and the last, and the explicit search
 agrees with rapalache. The one about `f[x]` follows from the meaning of TLA+. The others are findings of the authors of Apalache and its users,

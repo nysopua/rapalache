@@ -5,9 +5,10 @@
 //! only "no error" if none of them has one.
 
 use rapalache::checker::{check, Options, Outcome};
-use rapalache::ir::{self, Error};
+use rapalache::ir::{self, Def, Error, Module};
 use std::path::Path;
 use std::process::Command;
+use std::rc::Rc;
 
 /// What the command line says about a .qnt file.
 pub struct Spec {
@@ -38,7 +39,7 @@ pub struct Skipped {
 pub struct Report {
     pub checked: Vec<Checked>,
     pub skipped: Vec<Skipped>,
-    /// Modules after a violation, which ends the search.
+    /// Modules after a violation or an observation, which ends the search.
     pub left: Vec<String>,
 }
 
@@ -58,14 +59,38 @@ fn quint(args: &[String]) -> Result<Vec<u8>, String> {
 }
 
 /// Runs `quint compile`, or the program in the environment variable QUINT.
-fn compile(s: &Spec, module: &str, init: &str, next: &str, inv: &[String]) -> Result<String, String> {
+fn compile(s: &Spec, module: &str, init: &str, next: &str, opt: &Options) -> Result<String, String> {
     let mut a = vec!["compile".to_string(), "--target=json".into()];
     a.extend([format!("--main={module}"), format!("--init={init}"), format!("--step={next}")]);
-    if !inv.is_empty() {
-        a.push(format!("--invariant={}", inv.iter().map(|i| format!("({i})")).collect::<Vec<_>>().join(" and ")));
+    let all = |xs: &[String], sep: &str| xs.iter().map(|x| format!("({x})")).collect::<Vec<_>>().join(sep);
+    if !opt.inv.is_empty() {
+        a.push(format!("--invariant={}", all(&opt.inv, " and ")));
+    }
+    if !opt.observe.is_empty() {
+        // `quint compile` has no --observation. `observations` reads this again.
+        a.push(format!("--invariant=not({})", all(&opt.observe, "),not(")));
     }
     a.push(s.file.clone());
-    String::from_utf8(quint(&a)?).map_err(|e| e.to_string())
+    let r = quint(&a);
+    let r = if opt.observe.is_empty() { r } else { r.map_err(|e| e.replace("(given with --invariant)", "(given with --observation)")) };
+    String::from_utf8(r?).map_err(|e| e.to_string())
+}
+
+/// Defines the observations that `compile` put into the invariant, as `and(not(..), not(..))`, and gives their names.
+fn observations(m: &mut Module, count: usize) -> Result<Vec<String>, Error> {
+    let inv = m.defs.iter().find(|d| &*d.name == "q::inv").map(|d| d.body.clone());
+    let parts = match inv.as_ref().and_then(|e| e.as_op()) {
+        Some(("AND", a)) => a.iter().filter_map(|x| x.as_op().filter(|(o, _)| *o == "NOT").map(|(_, x)| x[0].clone())).collect(),
+        _ => vec![],
+    };
+    if parts.len() != count {
+        return Err(Error::Input("quint compile did not keep the observations apart".into()));
+    }
+    let names: Vec<String> = (0..count).map(|i| format!("q::observation{i}")).collect();
+    for (n, body) in names.iter().zip(parts) {
+        m.defs.push(Rc::new(Def { name: n.as_str().into(), params: vec![], body, recursive: false }));
+    }
+    Ok(names)
 }
 
 /// The modules that the file itself defines, without those that it imports from other files.
@@ -114,7 +139,7 @@ fn try_module(s: &Spec, module: &str, usual: bool, opt: &Options) -> Tried {
         let checked = |inv, result| {
             Tried::Checked(Checked { module: module.into(), init: init.into(), next: next.into(), inv, result })
         };
-        let json = match compile(s, module, init, next, &opt.inv) {
+        let json = match compile(s, module, init, next, opt) {
             Ok(j) => j,
             Err(e) => {
                 let absent = [init, next].into_iter().find(|x| e.contains(&format!("[QNT404] Name '{x}' not found")));
@@ -131,22 +156,37 @@ fn try_module(s: &Spec, module: &str, usual: bool, opt: &Options) -> Tried {
                 if e.contains(&format!("module {module} does not exist")) {
                     return skipped("the file has no such module".into(), Error::Input(e));
                 }
+                // An observation is often in only one of the modules. It is enough to reach it there.
+                let name = e.split_once("[QNT404] Name '").and_then(|(_, x)| x.split_once("' not found (given with --observation)"));
+                if let Some((x, _)) = name {
+                    return skipped(format!("quint finds no {x}"), Error::Input(e));
+                }
                 return checked(true, Err(Error::Input(e)));
             }
         };
-        let m = match ir::read_module(&json) {
+        let mut m = match ir::read_module(&json) {
             Ok(m) => m,
             Err(e) => return checked(true, Err(e)),
         };
         // `quint compile` gives these names to what it was told to check.
         let mut o = Options { init: "q::init".into(), next: "q::step".into(), inv: vec![], ..opt.clone() };
-        if m.defs.iter().any(|d| &*d.name == "q::inv") {
+        if !opt.observe.is_empty() {
+            o.observe = match observations(&mut m, opt.observe.len()) {
+                Ok(names) => names,
+                Err(e) => return checked(true, Err(e)),
+            };
+        } else if m.defs.iter().any(|d| &*d.name == "q::inv") {
             o.inv = vec!["q::inv".into()];
         }
         if !usual || !missing.is_empty() {
             println!("Checking module {module} with --init={init} --step={next}");
         }
-        return match check(&m, &o) {
+        let result = check(&m, &o).map_err(|e| match e {
+            // The names that the person gave are clearer than those from `observations`.
+            Error::Unsupported(e) => Error::Unsupported(o.observe.iter().zip(&opt.observe).rev().fold(e, |e, (n, x)| e.replace(n, x))),
+            e => e,
+        });
+        return match result {
             Err(e @ Error::Input(_)) if !m.consts.is_empty() && opt.cinit.is_none() => {
                 // Without a constant in what is checked, or in an ASSUME, the mistake is another one.
                 let used = m.constants_of(&["q::init", "q::step", "q::inv"]);
@@ -190,7 +230,7 @@ pub fn check_file(s: &Spec, opt: &Options) -> Result<Report, String> {
         match try_module(s, &m, false, opt) {
             Tried::Skipped(x) => r.skipped.push(x),
             Tried::Checked(c) => {
-                let stop = matches!(c.result, Ok(Outcome::Violation(..) | Outcome::Deadlock(_)));
+                let stop = matches!(c.result, Ok(Outcome::Violation(..) | Outcome::Deadlock(_) | Outcome::Observed(..)));
                 r.checked.push(c);
                 if stop {
                     break;

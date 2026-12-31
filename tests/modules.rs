@@ -94,3 +94,49 @@ fn only_the_module_of_main() {
     assert_eq!(run("several --main=far --inv=small").0, 0);
     assert_eq!(run("several --main=near --inv=small").0, 12);
 }
+
+/// Apalache gives 12 for `grows` with the invariant `not(high)`, and 0 for `still` and `stuck` (with --no-deadlock).
+#[test]
+fn an_observation_in_any_module_is_enough() {
+    let (code, out, err) = run("observe --observation=high");
+    assert_eq!(code, 0, "{out}{err}");
+    has(&out, &["The outcome is: NotReached (high, up to 3 steps)", "The outcome is: Reached (high holds in the last state)"]);
+    has(&out, &["Not checked: module other, quint finds no high", "Not checked: module last, because of the observation before"]);
+    assert!(out.ends_with("The outcome is: Reached (in the last of these modules)\n"), "{out}");
+}
+
+#[test]
+fn not_reached_is_not_ok() {
+    let (code, out, err) = run("observe --observation=huge");
+    assert_eq!(code, 1, "{out}{err}");
+    assert!(out.ends_with("The outcome is: NotReached (in any of the 3 modules that were checked)\n"), "{out}");
+    assert_eq!(run("observe --observation=high --main=still").0, 1);
+    assert_eq!(run("observe --observation=high --main=grows").0, 0);
+    // It is first reached in the state after step 2.
+    assert_eq!(run("observe --observation=high --main=grows --length=2").0, 0);
+    assert_eq!(run("observe --observation=high --main=grows --length=1").0, 1);
+}
+
+/// The end of all executions is no error here, and then the answer holds for any number of steps.
+#[test]
+fn a_deadlock_ends_the_search_for_an_observation() {
+    let (code, out, err) = run("observe --observation=high --main=stuck");
+    assert_eq!(code, 1, "{out}{err}");
+    has(&out, &["The outcome is: NotReached (high, and no execution has more than 1 steps)"]);
+}
+
+#[test]
+fn an_observation_that_is_not_there_is_a_mistake() {
+    let (code, out, err) = run("observe --observation=nope");
+    assert_eq!(code, 255, "{out}{err}");
+    assert!(err.contains("Name 'nope' not found (given with --observation)"), "{err}");
+    assert_eq!(run("observe --observation=high --main=other").0, 255);
+    assert_eq!(run("observe --observation=high --inv=zero").0, 255);
+}
+
+#[test]
+fn the_first_of_several_observations() {
+    let (code, out, err) = run("observe --observation=huge --observation=zero --main=still");
+    assert_eq!(code, 0, "{out}{err}");
+    has(&out, &["The outcome is: Reached (zero holds in the last state)"]);
+}

@@ -400,6 +400,42 @@ const MUTANTS: &[Mutant] = &[
         old: "(None, [only]) => Some(only.clone()),",
         new: "(None, [_]) => Some(stem.into()),",
     },
+    Mutant {
+        name: "an observation is an invariant",
+        file: "checker",
+        old: r#"e = op(Ty::Bool, "NOT", vec![e]);"#,
+        new: "",
+    },
+    Mutant {
+        name: "a deadlock in the search for an observation",
+        file: "checker",
+        old: "if !self.opt.deadlock || observe {",
+        new: "if !self.opt.deadlock {",
+    },
+    Mutant {
+        name: "an observation without a first state",
+        file: "checker",
+        old: "step == 0 && (self.opt.deadlock || observe)",
+        new: "step == 0 && self.opt.deadlock && !observe",
+    },
+    Mutant {
+        name: "the name of another observation",
+        file: "checker",
+        old: "Outcome::Observed(*t, i)",
+        new: "Outcome::Observed(*t, i * 0)",
+    },
+    Mutant {
+        name: "an observation has to be in all modules",
+        file: "main",
+        old: "&[0, 255, 75, 124, NOT_REACHED]",
+        new: "&[NOT_REACHED, 255, 75, 124, 0]",
+    },
+    Mutant {
+        name: "a module without the observation is a mistake",
+        file: "modules",
+        old: "if let Some((x, _)) = name {",
+        new: "if let Some((x, _)) = name.filter(|_| false) {",
+    },
 ];
 
 const FAST: [&str; 5] = ["--release", "--config", "profile.release.debug=0", "--config", "profile.release.opt-level=1"];
