@@ -68,3 +68,23 @@
 0 vote --no-deadlock --length=3
 0 play_rock_paper_scissors --no-deadlock --length=3
 0 secret_santa --no-deadlock --length=3
+0 play_mafia --no-deadlock --length=3
+12 play_mafia --no-deadlock --length=3 --inv=play_mafia::mafia::all_voted
+0 play_mafia --no-deadlock --length=3 --inv=play_mafia::mafia::has_alive_mafia
+12 play_mafia --no-deadlock --length=3 --inv=play_mafia::mafia::mafias_dead
+12 play_mafia --no-deadlock --length=3 --inv=play_mafia::mafia::has_alive_citizen
+12 play_mafia --no-deadlock --length=3 --inv=play_mafia::mafia::citizens_dead
+0 play_mafia --no-deadlock --length=3 --inv=play_mafia::mafia::win_ratio
+0 play_mafia --no-deadlock --length=3 --inv=play_mafia::mafia::correct_game_status
+0 tictactoe --no-deadlock --length=3
+12 tictactoe --no-deadlock --length=3 --inv=boardEmpty
+12 tictactoe --no-deadlock --length=3 --inv=canWin
+12 tictactoe --no-deadlock --length=3 --inv=XWon
+0 tictactoe --no-deadlock --length=3 --inv=OHasNotWon
+12 tictactoe --no-deadlock --length=3 --inv=boardFull
+12 tictactoe --no-deadlock --length=3 --inv=stalemate
+12 tictactoe --no-deadlock --length=3 --inv=gameOver
+12 tictactoe --no-deadlock --length=3 --inv=canBlock
+12 tictactoe --no-deadlock --length=3 --inv=canTakeCenter
+12 tictactoe --no-deadlock --length=3 --inv=canSetupWin
+12 tictactoe --no-deadlock --length=3 --inv=stalemateReachable

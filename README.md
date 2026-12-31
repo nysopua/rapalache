@@ -31,6 +31,9 @@ rapalache check --inv=Inv --length=10 spec.json
 75 for a feature that is not supported, 124 if Z3 gave no answer, and 255 for a mistake in the input. Only 0 means that a spec
 was checked and no error was found.
 
+As in Apalache, a deadlock means that no execution can go on after some number of steps. A state without a next one is not reported
+if another execution of the same length goes on.
+
 ## Build
 
 ```
