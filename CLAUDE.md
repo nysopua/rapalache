@@ -9,23 +9,33 @@ An unofficial port of Apalache to Rust. The goal is symbolic checking of Quint s
 - Where TLA+ does not specify a value, use `Engine::anything` or `Engine::arbitrary`, never a fixed default. A default misses violations.
 - Keep LICENSE and NOTICE. Do not suggest that this is an official project of Apalache.
 - Commits use the author `nysopua <nysopua@gmail.com>`.
-- Push to `main`, without a pull request, unless asked.
+- Large changes go through a pull request that the person merges. Others go to `main`. See "How we work".
 
 ## How we work
 
 The person decides two things: whether the intent is right, and whether the evidence is enough. All between is your work.
 
-1. **Intent.** Before a big task (a new feature, a change of what counts as right, or more than one commit), say in your own words
+A change is **large** if it needs more than one commit, or if it changes what counts as right (expected results, `checks`, or when the answer is `NoError`).
+
+1. **Intent.** Before a large change or a new feature, say in your own words
    which problem the person wants to solve, and then in three lines the goal, what is left out, and how we will see that it is done.
    Then wait for a yes. Do small tasks at once. The person can also ask for the first part alone, with `/in-your-own-words`.
 2. **Work.** Tasks are goals, not steps. Decide the details, go on until `verify` passes, and ask only about the scope or about what cannot be undone.
 3. **Evidence.** Run `verify` here, push, and wait for the CI on GitHub. It is a second opinion from another machine, so a run here does not replace it.
+   - Large: push a branch and open a pull request. In a new session or a subagent that did not write the change, run `/code-review` on it.
+     Take only findings shown by running something (a spec, a test, a mutant), and list the others as not shown. Do not merge: the person does.
+   - Other: once `verify` passes, push to `main`.
 4. **Report**, in the language of the person: what was asked, what changed, the evidence (with counts, and where the expected results come from),
    and what was not checked. Say the last one even if it is awkward.
+   If the change affects when the answer is `NoError`, also show which lines to read (`file:line`, as few as possible), and explain them
+   with a comparison to TypeScript. The person knows TypeScript well, and Rust less. For other changes, do not ask the person to read code.
+
+Work in parallel as much as the task allows, with threads of a Claude Code Project if there is one. Give each thread its own branch and its own part.
+Before a push to `main`, rebase on the latest `main` and run `verify` again, because another thread may have changed it.
 
 A scheduled run without a person (the weekly check) only reports, with a small spec that shows the problem. It does not push.
 
 - A mistake that a check did not notice is worth two changes: the fix, and a spec, a fuzz operator or a mutant that would have noticed it.
-  If a rule would have prevented it, add it to this file.
+- When the same mistake happens a second time, add a check that stops it, not a rule in this file. Write a rule here only if no check can do it.
 - Commit only if `scripts/verify.sh` succeeded in the same command (`scripts/verify.sh && git commit ...`). It was once forgotten, and a red commit was pushed.
 - When asking a person, say where the work stands, why the decision is needed now, and what depends on it.
