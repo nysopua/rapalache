@@ -18,39 +18,7 @@ pub enum T {
     Let(Vec<Rc<Def>>, Box<T>),
 }
 
-pub type Vars = BTreeSet<Rc<str>>;
-
-impl T {
-    /// The variables that get their next value here.
-    pub fn assigned(&self, out: &mut Vars) {
-        match self {
-            T::Cond(_) => (),
-            T::Assign(v, _) | T::AssignIn(v, _) => {
-                out.insert(v.clone());
-            }
-            T::And(ts) => ts.iter().for_each(|x| x.assigned(out)),
-            T::Exists(_, _, x) | T::Let(_, x) => x.assigned(out),
-        }
-    }
-
-    /// Does this read the next value of one of `vars`?
-    pub fn reads(&self, vars: &Vars) -> bool {
-        fn in_expr(e: &Ex, vars: &Vars) -> bool {
-            match &e.k {
-                K::Op(o, a) if &**o == "PRIME" => a[0].as_name().is_some_and(|n| vars.contains(n)),
-                K::Op(_, a) => a.iter().any(|x| in_expr(x, vars)),
-                K::Let(ds, b) => in_expr(b, vars) || ds.iter().any(|d| in_expr(&d.body, vars)),
-                _ => false,
-            }
-        }
-        match self {
-            T::Cond(e) | T::Assign(_, e) | T::AssignIn(_, e) => in_expr(e, vars),
-            T::And(ts) => ts.iter().any(|x| x.reads(vars)),
-            T::Exists(_, s, x) => in_expr(s, vars) || x.reads(vars),
-            T::Let(ds, x) => x.reads(vars) || ds.iter().any(|d| in_expr(&d.body, vars)),
-        }
-    }
-}
+type Vars = BTreeSet<Rc<str>>;
 
 enum Fail {
     /// The expression reads the next value of a variable that has none yet.

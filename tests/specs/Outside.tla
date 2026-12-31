@@ -41,8 +41,21 @@ Stuck ==
 \* The condition on s' is false for all sets that rapalache tries, but f[3] can have five elements.
 TakeBig == x' = 3 /\ s' = (IF x = 0 THEN s ELSE f[x]) /\ (x = 0 \/ Cardinality(s') = 5) /\ UNCHANGED rest
 TakeBigIn == x' = 3 /\ s' \in (IF x = 0 THEN {s} ELSE {f[x]}) /\ (x = 0 \/ Cardinality(s') = 5) /\ UNCHANGED rest
+TakeBigPick == x' = 3 /\ (\E c \in SUBSET (IF x = 0 THEN s ELSE f[x]): s' = c) /\ (x = 0 \/ Cardinality(s') = 5) /\ UNCHANGED rest
+\* The same in the first state, where s has its value behind the parameter n
+FirstBig(n) == x \in {0, 3} /\ s = (IF x = 0 THEN {} ELSE Head(NoSets)) /\ (x = 0 \/ n = 5)
+InitBig ==
+  /\ f = [i \in {1, 2} |-> {i}] /\ empty = [i \in {1, 2} |-> {}]
+  /\ g = [i \in {1, 2} |-> [j \in {i} |-> j]]
+  /\ q = [i \in {1, 2} |-> <<i>>] /\ h = [i \in {1, 2} |-> i]
+  /\ FirstBig(Cardinality(s))
+Stay == UNCHANGED <<x, s, rest>>
 \* The condition comes after f[x], but it does not depend on it.
 TakeLate == x' \in 1..3 /\ s' = (IF x = 0 THEN s ELSE f[x]) /\ (x = 0 \/ x \in DOMAIN f) /\ UNCHANGED rest
+\* The condition reads s' only where s' is known.
+TakeKnown == x' \in 1..3 /\ s' = (IF x = 0 THEN s ELSE f[x]) /\ (x = 0 \/ (x \in DOMAIN f /\ s' = {x})) /\ UNCHANGED rest
+\* x' is known, and s' is not.
+TakeOther == (\E i \in 1..3: s' = f[i] /\ x' = i) /\ x' \in DOMAIN f /\ UNCHANGED rest
 
 \* The condition is in the action, and f[x] is only used inside of the domain.
 Guarded == x' \in 1..3 /\ (x \in DOMAIN f => s' = f[x]) /\ s' \in SUBSET {1, 2} /\ UNCHANGED rest

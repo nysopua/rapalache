@@ -49,7 +49,8 @@ pub enum V {
 pub type State = HashMap<Rc<str>, Id>;
 
 enum Slot {
-    Cell(Id),
+    /// With the condition under which it is vague
+    Cell(Id, Bool),
     /// A LET definition, which is translated when it is first used.
     /// With the result goes the condition under which it is vague (see `Engine::vague`).
     Lazy(E, Env, OnceCell<(Id, Bool)>),
@@ -62,7 +63,11 @@ pub struct Bind {
 pub type Env = Option<Rc<Bind>>;
 
 pub fn bind(env: &Env, name: &Rc<str>, id: Id) -> Env {
-    Some(Rc::new(Bind { name: name.clone(), slot: Slot::Cell(id), next: env.clone() }))
+    bind_vague(env, name, id, t(false))
+}
+/// Like `bind`, for a value that is vague under a condition.
+pub fn bind_vague(env: &Env, name: &Rc<str>, id: Id, vague: Bool) -> Env {
+    Some(Rc::new(Bind { name: name.clone(), slot: Slot::Cell(id, vague), next: env.clone() }))
 }
 pub fn bind_defs(env: &Env, defs: &[Rc<Def>]) -> Env {
     let mut env = env.clone();
@@ -134,6 +139,9 @@ pub struct Engine {
     pub consts: State,
     pub cur: State,
     pub next: State,
+    /// When the values in `next` are vague. A condition that reads one of them is vague as well then: if it is false for the
+    /// values that are there, it can be true for others.
+    pub vague_next: HashMap<Rc<str>, Bool>,
 }
 
 // ------------------------------------------------ terms, simplified as they are built
@@ -1603,7 +1611,10 @@ impl Engine {
         while let Some(b) = e {
             if b.name == *n {
                 return match &b.slot {
-                    Slot::Cell(id) => Ok(*id),
+                    Slot::Cell(id, v) => {
+                        self.note(v.clone());
+                        Ok(*id)
+                    }
                     Slot::Lazy(x, env, cache) => {
                         if cache.get().is_none() {
                             let r = self.watch(|e| e.eval(x, env))?;
@@ -1662,6 +1673,9 @@ impl Engine {
             }
             ("PRIME", [x]) => {
                 let n = x.as_name().expect("the preprocessor moves primes to the variables");
+                if let Some(v) = self.vague_next.get(n).cloned() {
+                    self.note(v);
+                }
                 match self.next.get(n) {
                     Some(id) => *id,
                     None => return input(format!("{n}' has no value here")),

@@ -81,6 +81,8 @@
 0 Outside --no-deadlock --length=2 --next=Next --inv=PolyOk
 0 Outside --no-deadlock --length=2 --next=TakeInside --inv=TakeOk
 0 Outside --no-deadlock --length=2 --next=TakeLate --inv=TakeOk
+0 Outside --no-deadlock --length=2 --next=TakeKnown --inv=TakeOk
+0 Outside --no-deadlock --length=2 --next=TakeOther --inv=TakeOk
 0 Outside --no-deadlock --length=2 --next=Guarded --inv=GuardedOk
 0 Outside --no-deadlock --length=10 --next=Grow --inv=GrowOk
 # Apalache 0.62.3 misses these. Any value is possible, so also a set with 7, or with 7 and 8, and a variant with another tag
@@ -103,6 +105,8 @@
 75 Outside --no-deadlock --length=2 --next=Take --inv=TakeCardBad
 75 Outside --no-deadlock --length=2 --next=TakeBig --inv=TakeCardBad
 75 Outside --no-deadlock --length=2 --next=TakeBigIn --inv=TakeCardBad
+75 Outside --no-deadlock --length=2 --next=TakeBigPick --inv=TakeCardBad
+75 Outside --no-deadlock --length=2 --init=InitBig --next=Stay --inv=TakeCardBad
 # These hold, also for Apalache 0.62.3. rapalache cannot tell, and must not report a violation
 75 Outside --no-deadlock --length=2 --next=Next --inv=PolySetOk
 75 Outside --no-deadlock --length=2 --next=Next --inv=PolyTwiceOk
@@ -112,3 +116,6 @@
 75 Outside --length=2 --next=TakeBig
 # Here it reports one as well, but the tag C allows a step
 0 Outside --length=2 --next=Tagged
+# Apalache 0.62.3 refuses this --cinit, since it gives a value to N in two places. TLA+ allows N = 2, M = 3, and never M /= N + 1
+12 Cases --length=1 --cinit=CInit --inv=Bad
+0 Cases --length=1 --cinit=CInit --inv=Ok
