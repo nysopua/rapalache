@@ -1,0 +1,26 @@
+#!/bin/sh
+# Answers like `quint` 0.35.1, from the files in recorded/. record.sh makes them.
+here=$(cd "$(dirname "$0")" && pwd)
+command=$1 key= out= map= file=
+for a in "$@"; do
+  case $a in
+    --main=*|--init=*|--step=*) key=$key-${a#*=} ;;
+    --invariant=*) key="$key-$(printf %s "${a#*=}" | tr -d '()')" ;;
+    --out=*) out=${a#*=} ;;
+    --source-map=*) map=${a#*=} ;;
+    *.qnt) file=$(basename "$a" .qnt) ;;
+  esac
+done
+r=$here/recorded/$file$key
+if [ "$command" = parse ]; then
+  cp "$r.parse.json" "$out"
+  sed "s|@HERE@|$here|g" "$r.map.json" > "$map"
+elif [ -e "$r.json" ]; then
+  cat "$r.json"
+elif [ -e "$r.err" ]; then
+  cat "$r.err" >&2
+  exit 1
+else
+  echo "not recorded: $r" >&2
+  exit 1
+fi
