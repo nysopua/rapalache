@@ -675,6 +675,18 @@ fn uses_next(e: &Ex) -> bool {
     }
 }
 
+/// Is an action in the property that is not inside of a temporal operator, so that it is about the first step?
+pub fn is_about_first_step(e: &Ex) -> bool {
+    match &e.k {
+        K::Op("GLOBALLY" | "EVENTUALLY" | "LEADS_TO", _) => false,
+        K::Op("PRIME" | "UNCHANGED", _) => true,
+        K::Op(_, a) => a.iter().any(is_about_first_step),
+        K::Let(_, v, b) => is_about_first_step(v) || is_about_first_step(b),
+        K::Lambda(_, b) => is_about_first_step(b),
+        _ => false,
+    }
+}
+
 /// Does this execution violate the property, whatever comes after it, or because it can go back to an earlier state?
 fn violates(spec: &Spec, prop: &Ex, path: &[State]) -> Res<bool> {
     let last = path.len() - 1;

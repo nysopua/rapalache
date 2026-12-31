@@ -278,6 +278,11 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
             result += ", refused by Apalache";
         } else if before_loop && z.status.code() == Some(0) {
             result += ", which Apalache misses without a loop";
+        } else if spec.prop.as_ref().is_some_and(search::is_about_first_step)
+            && matches!((z.status.code(), got), (Some(0), "violation") | (Some(12), "ok"))
+        {
+            // Apalache reads x' as x there. See FirstStep in tests/specs/expected.txt.
+            result += ", which Apalache gets wrong for the first step";
         } else if z.status.code() != code {
             let text = String::from_utf8_lossy(&z.stdout);
             let errors: String = text.lines().filter(|l| l.contains(" E@")).collect::<Vec<_>>().join("\n");
