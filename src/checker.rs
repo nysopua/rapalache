@@ -1,0 +1,398 @@
+//! Bounded model checking: unrolls the transitions step by step, and asks Z3 after each step for a state that
+//! violates an invariant. This follows SeqModelChecker and TransitionExecutorImpl of Apalache.
+
+use crate::engine::*;
+use crate::ir::*;
+use crate::prep::{has_prime, Prep};
+use crate::trans::{transitions, T};
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use z3::ast::{Bool, Int};
+use z3::{Model, Params, SatResult, Solver};
+
+pub struct Options {
+    pub init: String,
+    pub next: String,
+    pub inv: Vec<String>,
+    pub cinit: Option<String>,
+    pub length: usize,
+    pub deadlock: bool,
+    /// For each query to Z3, in seconds. 0 means no limit.
+    pub timeout: u32,
+    pub quiet: bool,
+}
+
+pub enum Outcome {
+    /// No error in any execution of up to `length` steps.
+    NoError,
+    /// Like NoError, but no execution has `length` steps. The number is that of the longest one.
+    TooShort(usize),
+    Violation(Trace, String),
+    Deadlock(Trace),
+    /// Z3 gave up, so there may be an error.
+    Unknown(String),
+}
+
+pub struct Trace {
+    pub vars: Vec<Rc<str>>,
+    pub consts: Vec<Rc<str>>,
+    pub states: Vec<HashMap<Rc<str>, Value>>,
+}
+
+/// A value in a counterexample.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Value {
+    Bool(bool),
+    Int(String),
+    Str(String),
+    Tup(Vec<Value>),
+    Rec(Vec<(String, Value)>),
+    Set(Vec<Value>),
+    /// Infinite sets.
+    Name(&'static str),
+}
+
+struct Run<'a> {
+    opt: &'a Options,
+    e: Engine,
+    solver: Solver,
+    path: Vec<State>,
+    vars: Vec<Rc<str>>,
+    consts: Vec<Rc<str>>,
+}
+
+/// An invariant, split into its conjuncts, with the variables that it reads.
+struct Inv {
+    name: String,
+    body: E,
+    vars: HashSet<Rc<str>>,
+    action: bool,
+}
+
+struct Enabled {
+    cond: Bool,
+    next: State,
+}
+
+enum Query {
+    Yes(Box<Trace>),
+    No,
+    Unknown(String),
+}
+
+pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
+    let mut prep = Prep::new(m);
+    let cinit = match &opt.cinit {
+        Some(c) => {
+            let names: HashSet<_> = m.consts.iter().cloned().collect();
+            let e = prep.operator(c)?;
+            Some(transitions(&prep.prime_names(&e, &names), &m.consts, c)?)
+        }
+        None => None,
+    };
+    let names: HashSet<_> = m.vars.iter().cloned().collect();
+    let init = prep.operator(&opt.init)?;
+    let init = transitions(&prep.prime_names(&init, &names), &m.vars, &opt.init)?;
+    let next = prep.operator(&opt.next)?;
+    let next = transitions(&next, &m.vars, &opt.next)?;
+    let assumes = m.assumes.iter().map(|a| prep.expr(a)).collect::<Res<Vec<_>>>()?;
+    let mut invs = vec![];
+    for n in &opt.inv {
+        let e = prep.operator(n)?;
+        if e.ty != Ty::Bool {
+            return input(format!("the invariant {n} is not Boolean"));
+        }
+        let mut parts = vec![];
+        split_and(&e, &mut parts);
+        for body in parts {
+            let mut vars = HashSet::new();
+            names_in(&body, &names, &mut vars);
+            invs.push(Inv { name: n.clone(), action: has_prime(&body), body, vars });
+        }
+    }
+
+    let solver = Solver::new();
+    let mut p = Params::new();
+    if opt.timeout > 0 {
+        p.set_u32("timeout", opt.timeout.saturating_mul(1000));
+    }
+    p.set_u32("random_seed", 0);
+    solver.set_params(&p).map_err(|e| Error::Input(format!("Z3 refuses its parameters: {e:?}")))?;
+    let mut r = Run { opt, e: Engine::default(), solver, path: vec![], vars: m.vars.clone(), consts: m.consts.clone() };
+
+    if let Some(ts) = cinit {
+        let all = r.enabled(&ts, true, &[])?;
+        let all = match all {
+            Ok(x) => x,
+            Err(o) => return Ok(o),
+        };
+        if all.is_empty() {
+            return input("--cinit allows no values of the constants");
+        }
+        r.e.consts = r.join(all)?;
+    }
+    for a in &assumes {
+        let b = r.e.holds(a, &None, false, true)?;
+        r.assert(&b);
+    }
+    match r.ask(&Bool::from_bool(true), None) {
+        Query::Yes(_) => (),
+        Query::No => return input("no values of the constants satisfy the ASSUMEs"),
+        Query::Unknown(w) => return Ok(Outcome::Unknown(w)),
+    }
+
+    for step in 0..=opt.length {
+        let ts = if step == 0 { &init } else { &next };
+        r.e.next = State::new();
+        let on = match r.enabled(ts, false, &invs)? {
+            Ok(x) => x,
+            Err(o) => return Ok(o),
+        };
+        r.log(|| format!("Step {step}: {} of {} transition(s) enabled", on.len(), ts.len()));
+        if on.is_empty() {
+            if !opt.deadlock {
+                return Ok(Outcome::TooShort(step.saturating_sub(1)));
+            }
+            if step == 0 {
+                return input(format!("{} allows no state", opt.init));
+            }
+            return match r.ask(&Bool::from_bool(true), None) {
+                Query::Yes(t) => Ok(Outcome::Deadlock(*t)),
+                Query::No => unreachable!("the path was satisfiable before"),
+                Query::Unknown(w) => Ok(Outcome::Unknown(w)),
+            };
+        }
+        let s = r.join(on)?;
+        r.e.cur = s.clone();
+        r.path.push(s);
+    }
+    Ok(Outcome::NoError)
+}
+
+fn split_and(e: &E, out: &mut Vec<E>) {
+    match e.as_op() {
+        Some(("AND", a)) if !a.is_empty() => a.iter().for_each(|x| split_and(x, out)),
+        _ => out.push(e.clone()),
+    }
+}
+
+fn names_in(e: &E, vars: &HashSet<Rc<str>>, out: &mut HashSet<Rc<str>>) {
+    match &e.k {
+        K::Name(n) if vars.contains(n) => {
+            out.insert(n.clone());
+        }
+        K::Op(_, a) => a.iter().for_each(|x| names_in(x, vars, out)),
+        K::Let(ds, b) => {
+            ds.iter().for_each(|d| names_in(&d.body, vars, out));
+            names_in(b, vars, out);
+        }
+        _ => (),
+    }
+}
+
+impl Run<'_> {
+    fn log(&self, m: impl Fn() -> String) {
+        if !self.opt.quiet {
+            println!("{}", m());
+        }
+    }
+
+    /// Adds a constraint to the whole search from here on.
+    fn assert(&mut self, b: &Bool) {
+        self.flush();
+        self.solver.assert(b);
+    }
+
+    /// Hands over the constraints on choices. This never happens inside of `ask`'s scope, where they would get lost.
+    fn flush(&mut self) {
+        for s in self.e.side.drain(..) {
+            self.solver.assert(&s);
+        }
+    }
+
+    /// Is there an execution so far for which `cond` holds? If so, returns it, with `last` as one more state.
+    fn ask(&mut self, cond: &Bool, last: Option<&State>) -> Query {
+        self.flush();
+        if cond.as_bool() == Some(false) {
+            return Query::No;
+        }
+        self.solver.push();
+        self.solver.assert(cond);
+        let r = match self.solver.check() {
+            SatResult::Unsat => Query::No,
+            SatResult::Unknown => {
+                Query::Unknown(self.solver.get_reason_unknown().unwrap_or_else(|| "no reason given".into()))
+            }
+            SatResult::Sat => match self.solver.get_model() {
+                Some(m) => Query::Yes(Box::new(self.trace(&m, last))),
+                None => Query::Unknown("Z3 has no model".into()),
+            },
+        };
+        self.solver.pop(1).expect("pop() has a push()");
+        r
+    }
+
+    fn trace(&self, m: &Model, last: Option<&State>) -> Trace {
+        let states = self.path.iter().chain(last).map(|s| {
+            let all = s.iter().chain(&self.e.consts);
+            all.map(|(n, id)| (n.clone(), self.value(m, *id))).collect()
+        });
+        Trace { vars: self.vars.clone(), consts: self.consts.clone(), states: states.collect() }
+    }
+
+    fn value(&self, m: &Model, id: Id) -> Value {
+        let truth = |b: &Bool| m.eval(b, true).and_then(|b| b.as_bool()).unwrap_or(false);
+        let int = |i: &Int| m.eval(i, true).map_or_else(|| "?".to_string(), |i| number(&i));
+        match self.e.cell(id) {
+            V::B(b) => Value::Bool(truth(b)),
+            V::I(i) => Value::Int(int(i)),
+            V::S(i) => {
+                let n = int(i);
+                let known = n.parse::<usize>().ok().and_then(|n| self.e.strings.get(n).cloned());
+                Value::Str(known.unwrap_or_else(|| format!("unknown_{n}")))
+            }
+            V::Tup(xs) => Value::Tup(xs.iter().map(|x| self.value(m, *x)).collect()),
+            V::Rec(xs) => Value::Rec(xs.iter().map(|(n, x)| (n.to_string(), self.value(m, *x))).collect()),
+            V::Set(es) => {
+                let mut v: Vec<_> = es.iter().filter(|(_, g)| truth(g)).map(|(e, _)| self.value(m, *e)).collect();
+                v.sort();
+                v.dedup();
+                Value::Set(v)
+            }
+            V::Pow(s) => match self.value(m, *s) {
+                Value::Set(xs) if xs.len() <= 12 => {
+                    let part = |bits: u32| xs.iter().enumerate().filter(move |(i, _)| bits >> i & 1 == 1).map(|(_, x)| x.clone());
+                    let mut all: Vec<_> = (0..1u32 << xs.len()).map(|b| Value::Set(part(b).collect())).collect();
+                    all.sort();
+                    Value::Set(all)
+                }
+                _ => Value::Name("SUBSET (...)"),
+            },
+            V::IntSet => Value::Name("Int"),
+            V::NatSet => Value::Name("Nat"),
+            V::StrSet => Value::Name("STRING"),
+        }
+    }
+
+    /// Translates each transition, keeps those that are possible, and checks the invariants after each of them.
+    fn enabled(&mut self, ts: &[T], constants: bool, invs: &[Inv]) -> Res<Result<Vec<Enabled>, Outcome>> {
+        let mut on = vec![];
+        let step = self.path.len();
+        for (no, tr) in ts.iter().enumerate() {
+            self.e.next = State::new();
+            let cond = self.exec(tr, &None)?;
+            if cond.as_bool() == Some(false) {
+                continue;
+            }
+            let next = std::mem::take(&mut self.e.next);
+            let last = if constants { None } else { Some(&next) };
+            match self.ask(&cond, last) {
+                Query::Yes(_) => (),
+                Query::No => continue,
+                Query::Unknown(w) => return Ok(Err(Outcome::Unknown(w))),
+            }
+            for (i, inv) in invs.iter().enumerate() {
+                if let Err(o) = self.check_inv(step, no, i, inv, &cond, &next)? {
+                    return Ok(Err(o));
+                }
+            }
+            on.push(Enabled { cond, next });
+        }
+        Ok(Ok(on))
+    }
+
+    fn check_inv(&mut self, step: usize, no: usize, i: usize, inv: &Inv, cond: &Bool, next: &State) -> Res<Result<(), Outcome>> {
+        let old = self.e.cur.clone();
+        let bad = if inv.action {
+            if step == 0 {
+                return Ok(Ok(()));
+            }
+            self.e.next = next.clone();
+            self.e.holds(&inv.body, &None, true, true)
+        } else {
+            // A step that leaves all variables of the invariant alone cannot break it.
+            if step > 0 && inv.vars.iter().all(|v| old.get(v) == next.get(v)) {
+                return Ok(Ok(()));
+            }
+            self.e.cur = next.clone();
+            self.e.next = State::new();
+            self.e.holds(&inv.body, &None, true, true)
+        };
+        self.e.cur = old;
+        self.e.next = State::new();
+        let bad = and([cond.clone(), bad?]);
+        match self.ask(&bad, Some(next)) {
+            Query::No => Ok(Ok(())),
+            Query::Yes(t) => {
+                self.log(|| format!("State {step}: conjunct {i} of the invariants is violated after transition {no}"));
+                Ok(Err(Outcome::Violation(*t, inv.name.clone())))
+            }
+            Query::Unknown(w) => Ok(Err(Outcome::Unknown(w))),
+        }
+    }
+
+    /// Continues with any one of the enabled transitions.
+    fn join(&mut self, on: Vec<Enabled>) -> Res<State> {
+        let o = self.e.oracle(on.len());
+        let some = or(o.iter().zip(&on).map(|(o, x)| and([o.clone(), x.cond.clone()])));
+        self.assert(&some);
+        let mut memo = HashMap::new();
+        let mut names: Vec<_> = on[0].next.keys().cloned().collect();
+        names.sort();
+        let mut s = State::new();
+        for n in names {
+            let cells: Vec<Id> = on.iter().map(|x| x.next[&n]).collect();
+            let c = self.e.merge(&o, &cells)?;
+            let c = self.e.freeze(c, &mut memo);
+            s.insert(n, c);
+        }
+        self.flush();
+        Ok(s)
+    }
+
+    /// Executes a transition: sets the next values, and returns the condition under which it is possible.
+    fn exec(&mut self, tr: &T, env: &Env) -> Res<Bool> {
+        match tr {
+            T::Cond(e) => self.e.holds(e, env, false, true),
+            T::Assign(v, x) => {
+                let c = self.e.eval(x, env)?;
+                self.e.next.insert(v.clone(), c);
+                Ok(Bool::from_bool(true))
+            }
+            T::AssignIn(v, s) => match self.e.pick(s, env)? {
+                None => Ok(Bool::from_bool(false)),
+                Some((c, g)) => {
+                    self.e.next.insert(v.clone(), c);
+                    Ok(g)
+                }
+            },
+            T::And(ts) => {
+                let mut r = vec![];
+                for x in ts {
+                    let b = self.exec(x, env)?;
+                    if b.as_bool() == Some(false) {
+                        return Ok(b);
+                    }
+                    r.push(b);
+                }
+                Ok(and(r))
+            }
+            T::Exists(x, s, body) => match self.e.pick(s, env)? {
+                None => Ok(Bool::from_bool(false)),
+                Some((c, g)) => {
+                    if g.as_bool() == Some(false) {
+                        return Ok(g);
+                    }
+                    let b = self.exec(body, &bind(env, x, c))?;
+                    Ok(and([g, b]))
+                }
+            },
+            T::Let(ds, body) => self.exec(body, &bind_defs(env, ds)),
+        }
+    }
+}
+
+/// Z3 prints negative numbers as `(- 5)`.
+fn number(i: &Int) -> String {
+    i.to_string().replace("(- ", "-").replace(')', "")
+}

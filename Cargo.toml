@@ -1,0 +1,23 @@
+[package]
+name = "rapalache"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+description = "Unofficial Rust port of the symbolic model checker Apalache (bounded checking with Z3, no JVM)"
+license = "Apache-2.0"
+repository = "https://github.com/nysopua/rapalache"
+
+[dependencies]
+serde = "1"
+serde_json = { version = "1", features = ["arbitrary_precision", "unbounded_depth"] }
+z3 = "0.25"
+
+[profile.release]
+debug = 1
+
+[features]
+# Without a feature, the build links the Z3 that is installed (or the one in Z3_LIBRARY_PATH_OVERRIDE).
+# Download a static Z3 from its GitHub releases:
+gh-release = ["z3/gh-release"]
+# Compile Z3 from source, which needs CMake and takes long:
+bundled = ["z3/bundled"]

@@ -1,0 +1,47 @@
+rapalache
+Copyright 2026 The rapalache authors
+
+This is an unofficial port of Apalache (https://github.com/apalache-mc/apalache), which is licensed under the
+Apache License, Version 2.0. The translation to SMT and the search follow the Scala code of Apalache, and were
+changed: rewritten in Rust, with SMT terms in place of constants for intermediate results.
+
+The specs in tests/apalache were made from those in test/tla of Apalache, with `apalache-mc typecheck`,
+and expected.txt from its test/tla/cli-integration-tests.md.
+
+rapalache is not affiliated with or endorsed by the authors of Apalache.
+
+------------------------------------------------------------------------
+The NOTICE of Apalache:
+
+Apalache
+
+This software is developed by:
+
+ * Igor Konnov:
+    - TU Wien (Austria) 2016-2018,
+    - INRIA Nancy (France) 2018-2019,
+    - Interchain Foundation (Switzerland) 2019,
+    - Informal Systems (Austria) 2020-2021.
+ * Jure Kukovec: TU Wien (Austria), 2016-2021.
+ * Shon Feder: Informal Systems (Canada), 2020-2021.
+ * Andrey Kuprianov: Informal Systems (Austria) 2020.
+ * Thanh Hai Tran: TU Wien (Austria), 2016-2020.
+ * Viktor Sergeev: Univ. of Lorraine (France), 2019.
+
+Licensed under the Apache License, Version 2.0, see LICENSE
+
+This product includes software developed at:
+  
+  * TLA2 Tools: org.lamport.tla2tools
+    - URL: https://github.com/tlaplus/tlaplus
+    - License: MIT License
+  
+  * Microsoft Z3
+    - URL: https://github.com/Z3Prover/z3
+    - License: MIT License
+
+  * Scala
+    - URL: https://www.scala-lang.org/
+    - License: Apache 2.0
+
+  * more to be added soon...

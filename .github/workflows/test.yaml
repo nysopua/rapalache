@@ -1,0 +1,17 @@
+name: Test
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      READ_ONLY_GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --release --features gh-release
+      - run: cargo test --release --features gh-release
+      - run: python3 tests/fuzz/fuzz.py --bin=target/release/rapalache --count=3000 --seed=${{ github.run_number }}0000

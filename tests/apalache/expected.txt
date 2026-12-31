@@ -1,0 +1,83 @@
+# The exit code that Apalache documents in test/tla/cli-integration-tests.md, the spec, and the options
+0 y2k_instance
+12 factorization --length=2 --inv=Inv
+0 Unchanged3143 --length=1
+0 ExistTuple476 --length=1
+0 Fix365_ExistsSubset --length=10
+0 Fix365_ExistsSubset3 --length=10
+0 Bug20201118 --length=10 --init=Init --next=Next --inv=Inv
+0 Fix333 --length=2 --init=Init --next=Next --inv=Inv
+0 Bug20190921 --length=5 --cinit=CInit
+0 RangeWithConst --cinit=CInit --inv=Inv --length=1
+12 Counter --length=10 --inv=Inv
+12 y2k_cinit --length=20 --inv=Safety --cinit=ConstInit
+0 y2k_instance --length=19 --inv=Safety
+12 y2k_instance --length=30 --inv=Safety
+12 NatCounter --length=10 --inv=Inv
+0 HandshakeWithTypes --length=4 --inv=Inv
+12 HandshakeWithTypes --length=5 --inv=Inv
+0 HandshakeWithTypes --length=5 --no-deadlock=1 --inv=Inv
+12 Bug20200306 --length=2 --inv=Inv
+0 Inline --length=5
+0 ExistsAsValue --inv=Inv
+0 reorderTest --next=MayFail
+0 NoVars --inv=Inv --length=1
+0 NonNullaryLet
+0 CaseNoOther
+0 CaseNoOtherBool
+0 Callback
+0 Deadlock712
+0 SimpleLambda --inv=Inv
+0 RecordExcept987
+0 Bug985
+12 SkolemEmptyRange --length=2 --inv=Inv
+0 SetSndRcv --inv=Inv --length=6 --cinit=CInit
+0 SetAddDel --inv=Inv --length=6 --cinit=CInit
+0 PickPerf
+0 PickPerf2
+12 TrivialFail --inv=Inv
+0 ConstantOperatorImpl --length=0 --inv=Inv
+0 NonLinearArithmetic --length=0 --inv=SquareNonNegative
+0 CheckDiv --length=0 --inv=Inv
+0 CheckDiv --length=0 --inv=InvMod
+12 CheckDiv --length=0 --inv=InvWrong
+0 Config
+0 Config --inv=Inv
+12 Config --init=Init1 --next=Next1 --inv=Inv
+12 ConfigReplacements --inv=Inv
+0 Counter --length=0
+12 Slicer1 --inv=Inv
+12 Slicer2 --inv=Inv
+12 Slicer3 --inv=Inv
+12 Slicer4 --inv=Inv
+12 Slicer5 --inv=Inv
+0 ActionInv --inv=IncreaseInv
+12 ActionInv --inv=KeepInv
+0 Invariants --inv=StateInv
+12 Invariants --inv=BuggyStateInv
+0 Invariants --inv=ActionInv
+12 Invariants --inv=BuggyActionInv
+0 Bug1023 --cinit=ConstInit --inv=Inv
+0 Bug880 --cinit=ConstInit --inv=Inv
+0 Bug1794 --length=1
+0 Bug1880 --length=1
+0 Bug1903 --length=1
+0 Bug2268 --length=1 --cinit=CInit
+0 schroedinger_cat
+0 y2k_instance --length=10 --inv=Safety
+0 ModelVal --cinit=CInit --inv=Inv
+0 Bug1136 --inv=Inv
+0 Test928 --inv=NoFail --length=1
+0 MegaSpec1 --cinit=CInit
+0 Test1343 --length=2
+0 TestSets --length=0 --inv=AllTests
+0 TestBuiltinAsArg1626 --length=0 --inv=AllTests
+0 RecMem1627 --inv=TypeOK --length=1
+0 UnchangedAsInv1663 --inv=Inv --length=1
+0 TestRecordsNew
+12 TestInvLabels --inv=Inv
+0 InlineAssumptions3318 --inv=Inv
+0 Bug3493 --inv=Inv --length=3
+0 Bug3493Tuple --inv=Inv --length=3
+0 TestSets --length=0 --inv=TestExists
+0 y2k_cinit --length=0 --cinit=ConstInit --inv=Safety

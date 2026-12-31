@@ -1,0 +1,336 @@
+//! Preprocessing: applies the user's operators, gives each bound name a name of its own, and moves primes
+//! down to the state variables. In Apalache, this is spread over the passes Desugarer, Inline and Priming.
+
+use crate::ir::*;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+/// What a name stands for while operators are applied.
+#[derive(Clone)]
+enum Sub {
+    /// An expression that is already preprocessed.
+    Ex(E),
+    /// An operator together with the names that its body can see.
+    Op(Rc<Def>, Env),
+}
+type Env = Option<Rc<Node>>;
+struct Node {
+    name: Rc<str>,
+    sub: Sub,
+    next: Env,
+}
+
+fn bind(env: &Env, name: Rc<str>, sub: Sub) -> Env {
+    Some(Rc::new(Node { name, sub, next: env.clone() }))
+}
+fn find(env: &Env, name: &str) -> Option<Sub> {
+    let mut e = env;
+    while let Some(n) = e {
+        if &*n.name == name {
+            return Some(n.sub.clone());
+        }
+        e = &n.next;
+    }
+    None
+}
+
+pub struct Prep<'a> {
+    module: &'a Module,
+    defs: HashMap<Rc<str>, Rc<Def>>,
+    /// Names whose value can differ between two states: variables, and LET definitions that mention one.
+    stateful: HashSet<Rc<str>>,
+    fresh: usize,
+    depth: usize,
+}
+
+const MAX_DEPTH: usize = 2_000;
+
+/// Does an expression mention the next state?
+pub fn has_prime(e: &Ex) -> bool {
+    match &e.k {
+        K::Op(o, a) => matches!(&**o, "PRIME" | "UNCHANGED" | "STUTTER" | "NO_STUTTER") || a.iter().any(|x| has_prime(x)),
+        K::Let(ds, b) => has_prime(b) || ds.iter().any(|d| has_prime(&d.body)),
+        _ => false,
+    }
+}
+
+impl<'a> Prep<'a> {
+    pub fn new(module: &'a Module) -> Self {
+        Prep {
+            module,
+            defs: module.defs.iter().map(|d| (d.name.clone(), d.clone())).collect(),
+            stateful: module.vars.iter().cloned().collect(),
+            fresh: 0,
+            depth: 0,
+        }
+    }
+
+    /// The body of a definition without parameters, ready for the translation to SMT.
+    pub fn operator(&mut self, name: &str) -> Res<E> {
+        match self.defs.get(name).cloned() {
+            None => input(format!("operator {name} not found")),
+            Some(d) if !d.params.is_empty() => {
+                unsupported(format!("{name} has parameters (trace invariants are not supported yet)"))
+            }
+            Some(d) => self.apply_def(&d, &None),
+        }
+    }
+
+    pub fn expr(&mut self, e: &E) -> Res<E> {
+        self.go(e, &None)
+    }
+
+    /// Reads `names` in the next state. An initial predicate `x = 1` becomes the action `x' = 1`.
+    pub fn prime_names(&self, e: &E, names: &HashSet<Rc<str>>) -> E {
+        match &e.k {
+            K::Name(n) if names.contains(n) => op(e.ty.clone(), "PRIME", vec![e.clone()]),
+            K::Op(o, _) if &**o == "PRIME" => e.clone(),
+            K::Op(o, a) => mk(e.ty.clone(), K::Op(o.clone(), a.iter().map(|x| self.prime_names(x, names)).collect())),
+            K::Let(ds, b) => {
+                let ds = ds
+                    .iter()
+                    .map(|d| Rc::new(Def { body: self.prime_names(&d.body, names), ..(**d).clone() }))
+                    .collect();
+                mk(e.ty.clone(), K::Let(ds, self.prime_names(b, names)))
+            }
+            _ => e.clone(),
+        }
+    }
+
+    fn fresh(&mut self, base: &str) -> Rc<str> {
+        self.fresh += 1;
+        let base = base.split('$').next().unwrap_or(base);
+        format!("{base}${}", self.fresh).into()
+    }
+
+    fn mentions_state(&self, e: &Ex) -> bool {
+        match &e.k {
+            K::Name(n) => self.stateful.contains(n),
+            K::Op(_, a) => a.iter().any(|x| self.mentions_state(x)),
+            K::Let(ds, b) => self.mentions_state(b) || ds.iter().any(|d| self.mentions_state(&d.body)),
+            _ => false,
+        }
+    }
+
+    fn apply_def(&mut self, d: &Rc<Def>, env: &Env) -> Res<E> {
+        if d.recursive {
+            return unsupported(format!("the recursive operator {}", d.name));
+        }
+        if let Some((UNREADABLE, a)) = d.body.as_op() {
+            if let K::Str(m) = &a[0].k {
+                return unsupported(format!("{} ({m})", d.name));
+            }
+        }
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            return unsupported("operators that call each other too deeply");
+        }
+        let r = self.go(&d.body, env);
+        self.depth -= 1;
+        r
+    }
+
+    /// An argument for a higher-order parameter: the name of an operator, or a LAMBDA.
+    fn as_operator(&mut self, e: &E, env: &Env) -> Res<Sub> {
+        match &e.k {
+            K::Name(n) => match find(env, n) {
+                Some(s @ Sub::Op(..)) => Ok(s),
+                _ => match self.defs.get(n) {
+                    Some(d) => Ok(Sub::Op(d.clone(), None)),
+                    None => unsupported(format!("{n} as an operator")),
+                },
+            },
+            K::Let(ds, b) => {
+                let mut env = env.clone();
+                for d in ds {
+                    env = bind(&env, d.name.clone(), Sub::Op(d.clone(), env.clone()));
+                }
+                self.as_operator(b, &env)
+            }
+            _ => unsupported("this kind of operator argument"),
+        }
+    }
+
+    fn call(&mut self, ty: &Ty, args: &[E], env: &Env) -> Res<E> {
+        let Sub::Op(d, denv) = self.as_operator(&args[0], env)? else { unreachable!() };
+        if d.params.len() != args.len() - 1 {
+            return input(format!("{} is called with {} arguments", d.name, args.len() - 1));
+        }
+        let mut inner = denv;
+        let mut shared = vec![];
+        for ((p, arity), a) in d.params.iter().zip(&args[1..]) {
+            let sub = if *arity > 0 {
+                self.as_operator(a, env)?
+            } else {
+                let a = self.go(a, env)?;
+                // A large argument is computed once. A Boolean one stays in place, since it can be an action.
+                let atom = !matches!(a.k, K::Op(..) | K::Let(..));
+                if atom || a.ty == Ty::Bool || has_prime(&a) {
+                    Sub::Ex(a)
+                } else {
+                    let n = self.fresh(p);
+                    Sub::Ex(self.share(n, a, &mut shared))
+                }
+            };
+            inner = bind(&inner, p.clone(), sub);
+        }
+        let body = self.apply_def(&d, &inner)?;
+        Ok(if shared.is_empty() { body } else { mk(ty.clone(), K::Let(shared, body)) })
+    }
+
+    /// Gives `value` a name in `defs`, and returns the name.
+    fn share(&mut self, n: Rc<str>, value: E, defs: &mut Vec<Rc<Def>>) -> E {
+        if self.mentions_state(&value) {
+            self.stateful.insert(n.clone());
+        }
+        let r = name(value.ty.clone(), &n);
+        defs.push(Rc::new(Def { name: n, params: vec![], body: value, recursive: false }));
+        r
+    }
+
+    /// Binds a name, or each name in a tuple such as `<<x, y>>`, to parts of `value`.
+    fn bind_pattern(&mut self, pat: &E, value: E, env: &Env) -> Res<Env> {
+        match &pat.k {
+            K::Name(n) => Ok(bind(env, n.clone(), Sub::Ex(value))),
+            K::Op(o, ps) if &**o == "TUPLE" => {
+                let mut env = env.clone();
+                for (i, p) in ps.iter().enumerate() {
+                    let idx = mk(Ty::Int, K::Int((i + 1).to_string()));
+                    let part = op(p.ty.clone(), "FUN_APP", vec![value.clone(), idx]);
+                    env = self.bind_pattern(p, part, &env)?;
+                }
+                Ok(env)
+            }
+            _ => unsupported("this kind of bound variable"),
+        }
+    }
+
+    fn bound(&mut self, pat: &E, env: &Env) -> Res<(E, Env)> {
+        let n = self.fresh(pat.as_name().map_or("t", |n| n));
+        let v = name(pat.ty.clone(), &n);
+        let env = self.bind_pattern(pat, v.clone(), env)?;
+        Ok((v, env))
+    }
+
+    fn go(&mut self, e: &E, env: &Env) -> Res<E> {
+        let ty = &e.ty;
+        match &e.k {
+            K::Name(n) => match find(env, n) {
+                Some(Sub::Ex(x)) => Ok(x),
+                Some(Sub::Op(d, denv)) if d.params.is_empty() => self.apply_def(&d, &denv),
+                Some(Sub::Op(..)) => unsupported(format!("the operator {n} as a value")),
+                None => match self.defs.get(n).cloned() {
+                    Some(d) if d.params.is_empty() => self.apply_def(&d, &None),
+                    Some(_) => unsupported(format!("the operator {n} as a value")),
+                    None if self.module.vars.contains(n) || self.module.consts.contains(n) => Ok(e.clone()),
+                    None => input(format!("unknown name {n}")),
+                },
+            },
+            K::Let(ds, body) => {
+                let mut env = env.clone();
+                let mut kept = vec![];
+                for d in ds {
+                    let sub = if d.params.is_empty() && !d.recursive {
+                        let v = self.apply_def(d, &env)?;
+                        // Boolean definitions stay in place: they can be actions, or have quantifiers that need a witness.
+                        let atom = !matches!(v.k, K::Op(..) | K::Let(..));
+                        if atom || v.ty == Ty::Bool || has_prime(&v) {
+                            Sub::Ex(v)
+                        } else {
+                            let n = self.fresh(&d.name);
+                            Sub::Ex(self.share(n, v, &mut kept))
+                        }
+                    } else {
+                        Sub::Op(d.clone(), env.clone())
+                    };
+                    env = bind(&env, d.name.clone(), sub);
+                }
+                let b = self.go(body, &env)?;
+                Ok(if kept.is_empty() { b } else { mk(ty.clone(), K::Let(kept, b)) })
+            }
+            K::Op(o, a) => match &**o {
+                // A nullary LET definition is applied to nothing, but may be computed already.
+                "OPER_APP" if a.len() == 1 && matches!(a[0].k, K::Name(_)) => self.go(&a[0], env),
+                "OPER_APP" => self.call(ty, a, env),
+                "LABEL" | "Apalache!Skolem" | "Apalache!Expand" | "Apalache!ConstCardinality" | "Apalache!<:" => {
+                    self.go(&a[0], env)
+                }
+                "EXISTS3" | "FORALL3" | "CHOOSE3" | "SET_FILTER" => {
+                    let set = self.go(&a[1], env)?;
+                    let (v, inner) = self.bound(&a[0], env)?;
+                    let body = self.go(&a[2], &inner)?;
+                    Ok(mk(ty.clone(), K::Op(o.clone(), vec![v, set, body])))
+                }
+                "SET_MAP" | "FUN_CTOR" => {
+                    let mut args = vec![e.clone()];
+                    let mut inner = env.clone();
+                    for p in a[1..].chunks(2) {
+                        let set = self.go(&p[1], env)?;
+                        let (v, i2) = self.bound(&p[0], &inner)?;
+                        inner = i2;
+                        args.extend([v, set]);
+                    }
+                    args[0] = self.go(&a[0], &inner)?;
+                    Ok(mk(ty.clone(), K::Op(o.clone(), args)))
+                }
+                "EXISTS2" | "FORALL2" | "CHOOSE2" => unsupported("quantifiers without a set (`\\E x: P`)"),
+                "PRIME" => {
+                    let x = self.go(&a[0], env)?;
+                    self.next_state(&x)
+                }
+                "UNCHANGED" => {
+                    let x = self.go(&a[0], env)?;
+                    self.unchanged(&x)
+                }
+                // [A]_v and <A>_v
+                "STUTTER" | "NO_STUTTER" => {
+                    let act = self.go(&a[0], env)?;
+                    let v = self.go(&a[1], env)?;
+                    let same = self.unchanged(&v)?;
+                    Ok(if &**o == "STUTTER" {
+                        op(Ty::Bool, "OR", vec![act, same])
+                    } else {
+                        op(Ty::Bool, "AND", vec![act, op(Ty::Bool, "NOT", vec![same])])
+                    })
+                }
+                _ => {
+                    let args = a.iter().map(|x| self.go(x, env)).collect::<Res<_>>()?;
+                    Ok(mk(ty.clone(), K::Op(o.clone(), args)))
+                }
+            },
+            _ => Ok(e.clone()),
+        }
+    }
+
+    fn unchanged(&self, e: &E) -> Res<E> {
+        if let Some(("TUPLE", a)) = e.as_op() {
+            let parts = a.iter().map(|x| self.unchanged(x)).collect::<Res<Vec<_>>>()?;
+            return Ok(op(Ty::Bool, "AND", parts));
+        }
+        Ok(op(Ty::Bool, "EQ", vec![self.next_state(e)?, e.clone()]))
+    }
+
+    /// The value of a preprocessed expression in the next state.
+    fn next_state(&self, e: &E) -> Res<E> {
+        match &e.k {
+            K::Name(n) if self.module.vars.contains(n) => Ok(op(e.ty.clone(), "PRIME", vec![e.clone()])),
+            K::Name(n) if self.stateful.contains(n) => {
+                unsupported(format!("the prime of the LET definition or argument {n}, which depends on the state"))
+            }
+            K::Op(o, _) if &**o == "PRIME" => input("two primes on one expression"),
+            K::Op(o, a) => {
+                let a = a.iter().map(|x| self.next_state(x)).collect::<Res<_>>()?;
+                Ok(mk(e.ty.clone(), K::Op(o.clone(), a)))
+            }
+            K::Let(ds, b) => {
+                // These definitions are inside of the primed expression, so they move to the next state with it.
+                let own: HashSet<_> = ds.iter().map(|d| d.name.clone()).collect();
+                if own.iter().any(|n| self.stateful.contains(n)) {
+                    return unsupported("the prime of an expression with a LET definition that depends on the state");
+                }
+                Ok(mk(e.ty.clone(), K::Let(ds.clone(), self.next_state(b)?)))
+            }
+            _ => Ok(e.clone()),
+        }
+    }
+}
