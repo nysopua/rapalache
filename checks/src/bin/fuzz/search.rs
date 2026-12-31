@@ -694,7 +694,8 @@ fn compared_with_next<'a>(e: &'a Ex, outside: &[&'a str], out: &mut Vec<(&'a str
             let names = a.iter().filter_map(|x| if let K::Name(n) = &x.k { Some(&**n) } else { None }).filter(|n| !n.starts_with('v'));
             let outside: Vec<&str> = outside.iter().copied().chain(names).collect();
             if let (true, [x, y]) = (["EQ", "NE", "SET_IN"].contains(o), &a[..]) {
-                for (x, y) in [(x, y), (y, x)] {
+                // In `e \in v'`, e is not a value of v.
+                for (x, y) in [(x, y), (y, x)].into_iter().take(if *o == "SET_IN" { 1 } else { 2 }) {
                     if let K::Op("PRIME", v) = &x.k {
                         if !uses_any(y, &outside) {
                             out.push((v[0].name(), *o == "SET_IN", y));
