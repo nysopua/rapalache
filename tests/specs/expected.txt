@@ -163,3 +163,22 @@
 12 TemporalConst --cinit=CInit --length=4 --temporal=NotEachToo
 0 TemporalConst --cinit=CInit --length=4 --temporal=SomeToo
 12 TemporalConst --cinit=CInit --length=4 --temporal=NotSomeToo
+12 TemporalOutside --length=4 --temporal=Never,Again
+12 TemporalOutside --length=4 --temporal=Again,Never
+12 TemporalOutside --length=4 --temporal=Nested
+# Apalache refuses these two as well, but for other reasons.
+75 TemporalOutside --length=4 --next=Range --temporal=Not5
+75 TemporalOutside --length=4 --temporal=Four
+12 Mixed --length=4 --next=flip --temporal=differ
+# Here, Apalache does not see what is wrong with x = 3, because there is no step after it, and so no loop.
+# But x = 3 is wrong for any next state, which is what the explicit search looks for.
+12 Mixed --no-deadlock --length=5 --temporal=both
+12 Mixed --no-deadlock --length=3 --temporal=both
+0 Mixed --no-deadlock --length=2 --temporal=both
+12 Mixed --no-deadlock --length=3 --temporal=notOr
+12 Mixed --no-deadlock --length=3 --temporal=ifElse
+12 Mixed --no-deadlock --length=3 --temporal=each
+12 Mixed --no-deadlock --length=3 --temporal=named
+0 Mixed --no-deadlock --length=5 --temporal=same
+0 Mixed --no-deadlock --length=5 --temporal=isUp
+75 Mixed --no-deadlock --length=0 --temporal=can

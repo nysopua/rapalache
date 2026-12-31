@@ -512,18 +512,17 @@ fn is_temporal(e: &Ex) -> bool {
 impl Run<'_> {
     /// Does the property hold from state i on? `None` if this depends on what comes after the last state.
     fn holds(&self, e: &Ex, bound: &[Bound], i: usize) -> Res<Option<bool>> {
-        if !is_temporal(e) {
-            let next = self.states.get(i + 1);
-            if next.is_none() && uses_next(e) {
-                return Ok(None);
-            }
+        let next = self.states.get(i + 1);
+        // Without a next state, only the parts that read it are not known. The others can decide the result, so go into it.
+        if !is_temporal(e) && (next.is_some() || !uses_next(e)) {
             return atom(e, bound, &Scope::State(&self.states[i], self.outside), next).map(|v| Some(v.bool()));
         }
         let with = |b: Bound| [bound, &[b]].concat();
         let (o, a) = match &e.k {
             K::Op(o, a) => (*o, a),
+            K::Let(_, v, _) if next.is_none() && uses_next(v) => return Ok(None),
             K::Let(x, v, b) => return self.holds(b, &with(Bound::Def(x.clone(), (**v).clone())), i),
-            _ => panic!("not a temporal formula: {e:?}"),
+            _ => panic!("an atom without a value: {e:?}"),
         };
         let at = |x: &Ex, i: usize| self.holds(x, bound, i);
         let known = |r: Option<bool>| r.map(|b| !b);
@@ -547,7 +546,7 @@ impl Run<'_> {
                     None => if x == y { x } else { None },
                 }
             }
-            "EXISTS3" | "FORALL3" => {
+            "EXISTS3" | "FORALL3" if next.is_some() || !uses_next(&a[1]) => {
                 let set = atom(&a[1], bound, &Scope::State(&self.states[i], self.outside), None)?.set();
                 let some = o == "EXISTS3";
                 let each = set.into_iter().map(|x| {
@@ -557,7 +556,8 @@ impl Run<'_> {
                 let r = all(each, true)?;
                 if some { known(r) } else { r }
             }
-            _ => panic!("a temporal formula in {o}"),
+            _ if is_temporal(e) => panic!("a temporal formula in {o}"),
+            _ => None,
         })
     }
 

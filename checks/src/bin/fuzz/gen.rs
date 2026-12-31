@@ -476,7 +476,20 @@ impl Gen {
                 1 => op(BOOL, "EQ", vec![prime(&v), self.ex(&v.1, env, 1)]),
                 _ => op(BOOL, "SET_IN", vec![prime(&v), self.ex(&set(&v.1), env, 2)]),
             };
-            return if self.r.chance(0.5) { op(BOOL, "OR", vec![step, self.ex(BOOL, env, 2)]) } else { step };
+            // Together with a condition about the state, which can decide it before there is a next one
+            let o = self.r.pick(&["", "", "OR", "OR", "AND", "AND", "IMPLIES", "EQUIV", "IF_THEN_ELSE", "NOT", "EXISTS3", "FORALL3"]);
+            return match o {
+                "" => step,
+                "NOT" => op(BOOL, "NOT", vec![op(BOOL, "OR", vec![self.ex(BOOL, env, 2), step])]),
+                "IF_THEN_ELSE" => op(BOOL, o, vec![self.ex(BOOL, env, 2), step, self.ex(BOOL, env, 2)]),
+                "EXISTS3" | "FORALL3" => {
+                    let (u, x) = (self.ty(0), self.fresh());
+                    let s = self.ex(&set(&u), env, 1);
+                    let p = self.ex(BOOL, &with(env, &[(&x, &u)]), 2);
+                    op(BOOL, o, vec![name(&u, &x), s, op(BOOL, self.r.pick(&["AND", "OR"]), vec![p, step])])
+                }
+                _ => op(BOOL, o, vec![self.ex(BOOL, env, 2), step]),
+            };
         }
         let e = d - 1;
         let (always, eventually) = ("GLOBALLY", "EVENTUALLY");

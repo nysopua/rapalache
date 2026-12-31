@@ -377,6 +377,8 @@ impl<'a> Prep<'a> {
                     let x = self.go(&a[0], env)?;
                     self.next_state(&x)
                 }
+                // Refused here, and not where its value is needed, since that place is maybe never reached.
+                "ENABLED" => unsupported("ENABLED (in Quint: enabled)"),
                 "UNCHANGED" => {
                     let x = self.go(&a[0], env)?;
                     self.unchanged(&x)

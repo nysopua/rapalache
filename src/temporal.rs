@@ -60,7 +60,17 @@ struct Part {
 
 /// The same as `F`, for known sets.
 enum N {
-    Atom { body: E, env: Env, neg: bool, action: bool, at: Vec<Part> },
+    Atom {
+        body: E,
+        env: Env,
+        neg: bool,
+        /// For each state. If the atom is about a step, the last state has none.
+        at: Vec<Part>,
+        /// If the atom is about a step: what is enough for it, whatever the next state is (see `already`).
+        now: Option<E>,
+        /// `now` in the last state.
+        last: Option<Part>,
+    },
     /// The same in all states.
     Fixed(Bool),
     And(Vec<N>),
@@ -168,11 +178,50 @@ fn build(e: &E, neg: bool, lets: &[Rc<Def>], vars: &HashSet<Rc<str>>) -> Res<F> 
     })
 }
 
+/// A condition about one state that is enough for `e`, or for its negation, whatever the next state is. For example,
+/// `x < 3 /\ x' > x` is certainly false in a state with x = 3. So this can hold in the last state, which has no step after it.
+fn already(e: &E, neg: bool) -> E {
+    if !has_prime(e) {
+        return if neg { op(Ty::Bool, "NOT", vec![e.clone()]) } else { e.clone() };
+    }
+    let both = |x: E, y: E| op(Ty::Bool, "AND", vec![x, y]);
+    let one = |x: E, y: E| op(Ty::Bool, "OR", vec![x, y]);
+    let (o, a) = match &e.k {
+        K::Let(ds, b) if !ds.iter().any(|d| has_prime(&d.body)) => {
+            return mk(Ty::Bool, K::Let(ds.clone(), already(b, neg)));
+        }
+        K::Op(o, a) => (&**o, &a[..]),
+        _ => return boolean(false),
+    };
+    match (o, a) {
+        ("NOT", [x]) => already(x, !neg),
+        ("AND" | "OR", _) => {
+            let o = if (o == "AND") != neg { "AND" } else { "OR" };
+            op(Ty::Bool, o, a.iter().map(|x| already(x, neg)).collect())
+        }
+        ("IMPLIES", [x, y]) if neg => both(already(x, false), already(y, true)),
+        ("IMPLIES", [x, y]) => one(already(x, true), already(y, false)),
+        ("EQUIV" | "EQ" | "NE", [x, y]) if x.ty == Ty::Bool => {
+            let differ = (o == "NE") != neg;
+            one(both(already(x, false), already(y, differ)), both(already(x, true), already(y, !differ)))
+        }
+        ("IF_THEN_ELSE", [c, x, y]) => {
+            both(one(already(c, true), already(x, neg)), one(already(c, false), already(y, neg)))
+        }
+        ("EXISTS3" | "FORALL3", [x, s, p]) if !has_prime(s) => {
+            let o = if (o == "FORALL3") != neg { "FORALL3" } else { "EXISTS3" };
+            op(Ty::Bool, o, vec![x.clone(), s.clone(), already(p, neg)])
+        }
+        _ => boolean(false),
+    }
+}
+
 fn open(f: &F, env: &Env, e: &mut Engine) -> Res<N> {
     let mut all = |fs: &[F]| fs.iter().map(|f| open(f, env, e)).collect::<Res<Vec<_>>>();
     Ok(match f {
         F::Atom(body, neg) => {
-            N::Atom { body: body.clone(), env: env.clone(), neg: *neg, action: has_prime(body), at: vec![] }
+            let now = has_prime(body).then(|| already(body, *neg));
+            N::Atom { body: body.clone(), env: env.clone(), neg: *neg, at: vec![], now, last: None }
         }
         F::And(fs) => N::And(all(fs)?),
         F::Or(fs) => N::Or(all(fs)?),
@@ -204,19 +253,14 @@ impl N {
             N::Fixed(_) => (),
             N::And(ns) | N::Or(ns) => ns.iter_mut().try_for_each(|n| n.extend(e, path))?,
             N::Always(n) | N::Eventually(n) => n.extend(e, path)?,
-            N::Atom { body, env, neg, action, at } => {
-                while at.len() + (*action as usize) < path.len() {
+            N::Atom { body, env, neg, at, now, last } => {
+                while at.len() + (now.is_some() as usize) < path.len() {
                     let i = at.len();
-                    let next = if *action { path[i + 1].clone() } else { State::new() };
-                    let old = (std::mem::replace(&mut e.cur, path[i].clone()), std::mem::replace(&mut e.next, next));
-                    let cuts = e.cut.len();
-                    let r = e.watch(|e| e.holds(body, env, *neg, true));
-                    (e.cur, e.next) = old;
-                    let whole = and(e.cut.split_off(cuts).iter().map(not));
-                    let (holds, vague) = r?;
-                    // The ranges of the atom do not matter where its result is not vague.
-                    let sure = and([holds.clone(), or([whole, not(&vague)])]);
-                    at.push(Part { sure, maybe: or([holds, vague]) });
+                    let next = if now.is_some() { path[i + 1].clone() } else { State::new() };
+                    at.push(Part::new(e, body, env, *neg, &path[i], next)?);
+                }
+                if let (Some(now), Some(s)) = (now, path.last()) {
+                    *last = Some(Part::new(e, now, env, false, s, State::new())?);
                 }
             }
         }
@@ -238,8 +282,8 @@ impl N {
         let row = |f: &dyn Fn(usize) -> Bool| (0..=last).map(f).collect();
         match self {
             N::Fixed(b) => vec![b.clone(); last + 1],
-            // The step after the last state is not known.
-            N::Atom { at, .. } => row(&|i| at.get(i).map_or(Bool::from_bool(false), |p| p.get(w))),
+            // The step after the last state is not known, only what holds for all of them.
+            N::Atom { at, last, .. } => at.iter().chain(last).map(|p| p.get(w)).collect(),
             N::And(ns) => columns(ns.iter().map(|n| n.before(last, w)).collect(), last + 1, and),
             N::Or(ns) => columns(ns.iter().map(|n| n.before(last, w)).collect(), last + 1, or),
             N::Always(_) => row(&|_| Bool::from_bool(false)),
@@ -278,6 +322,19 @@ impl N {
 }
 
 impl Part {
+    /// What `body`, or its negation, says about the state `cur` and the step to `next`.
+    fn new(e: &mut Engine, body: &E, env: &Env, neg: bool, cur: &State, next: State) -> Res<Part> {
+        let old = (std::mem::replace(&mut e.cur, cur.clone()), std::mem::replace(&mut e.next, next));
+        let cuts = e.cut.len();
+        let r = e.watch(|e| e.holds(body, env, neg, true));
+        (e.cur, e.next) = old;
+        let whole = and(e.cut.split_off(cuts).iter().map(not));
+        let (holds, vague) = r?;
+        // The ranges of the atom do not matter where its result is not vague.
+        let sure = and([holds.clone(), or([whole, not(&vague)])]);
+        Ok(Part { sure, maybe: or([holds, vague]) })
+    }
+
     fn get(&self, w: Which) -> Bool {
         match w {
             Which::Sure => self.sure.clone(),

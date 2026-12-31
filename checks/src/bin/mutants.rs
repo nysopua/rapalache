@@ -388,8 +388,8 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "the step after the last state violates everything",
         file: "temporal",
-        old: "at.get(i).map_or(Bool::from_bool(false), |p| p.get(w))",
-        new: "at.get(i).map_or(Bool::from_bool(true), |p| p.get(w))",
+        old: "_ => boolean(false),\n    }\n}",
+        new: "_ => boolean(true),\n    }\n}",
     },
     Mutant {
         name: "a loop is not used if eventually is inside of eventually",
@@ -426,6 +426,42 @@ const MUTANTS: &[Mutant] = &[
         file: "checker",
         old: "same.push(or([not(l), q]));",
         new: "let _ = (l, q);",
+    },
+    Mutant {
+        name: "a condition with a prime says nothing about the last state",
+        file: "temporal",
+        old: "    let both = |x: E, y: E| op(Ty::Bool, \"AND\", vec![x, y]);",
+        new: "    if true { return boolean(false); }\n    let both = |x: E, y: E| op(Ty::Bool, \"AND\", vec![x, y]);",
+    },
+    Mutant {
+        name: "a temporal quantifier goes over a set that is not specified",
+        file: "temporal",
+        old: "if vague.as_bool() != Some(false) || e.cut.len() > cuts {",
+        new: "let _ = (vague, cuts); if false {",
+    },
+    Mutant {
+        name: "different temporal formulas are equal",
+        file: "temporal",
+        old: "both(one(go(x, false)?, go(y, false)?), one(go(x, true)?, go(y, true)?))",
+        new: "both(one(go(x, true)?, go(y, false)?), one(go(y, true)?, go(x, false)?))",
+    },
+    Mutant {
+        name: "only the last temporal property counts",
+        file: "checker",
+        old: "for p in &mut props {",
+        new: "for p in props.iter_mut().rev().take(1) {",
+    },
+    Mutant {
+        name: "a violation of a temporal property counts even if a step needs a range that is cut off",
+        file: "checker",
+        old: "let whole = and(self.e.cut.iter().map(not));",
+        new: "let whole = Bool::from_bool(true);",
+    },
+    Mutant {
+        name: "ENABLED is only refused where its value is needed",
+        file: "prep",
+        old: "\"ENABLED\" => unsupported",
+        new: "\"ENABLED!\" => unsupported",
     },
     Mutant {
         name: "no word about a missing loop",
