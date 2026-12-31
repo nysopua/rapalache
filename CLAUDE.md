@@ -15,8 +15,9 @@ An unofficial port of Apalache to Rust. The goal is symbolic checking of Quint s
 
 The person decides two things: whether the intent is right, and whether the evidence is enough. All between is your work.
 
-1. **Intent.** Before a big task (a new feature, a change of what counts as right, or more than one commit), say in three lines, in your own words:
-   the goal, what is left out, and how we will see that it is done. Then wait for a yes. Do small tasks at once.
+1. **Intent.** Before a big task (a new feature, a change of what counts as right, or more than one commit), say in your own words
+   which problem the person wants to solve, and then in three lines the goal, what is left out, and how we will see that it is done.
+   Then wait for a yes. Do small tasks at once. The person can also ask for the first part alone, with `/in-your-own-words`.
 2. **Work.** Tasks are goals, not steps. Decide the details, go on until `verify` passes, and ask only about the scope or about what cannot be undone.
 3. **Evidence.** Run `verify` here, push, and wait for the CI on GitHub. It is a second opinion from another machine, so a run here does not replace it.
 4. **Report**, in the language of the person: what was asked, what changed, the evidence (with counts, and where the expected results come from),
