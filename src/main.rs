@@ -29,7 +29,8 @@ Options:
                    to check in it, all other modules of the file]
   --cinit=NAME     the predicate that gives the CONSTANTS their values
   --length=N       the maximal number of steps, also --max-steps [10]
-  --no-deadlock    do not report a state without a next one
+  --no-deadlock    do not report a deadlock. This is when no execution can go on after some number of steps.
+                   A single state without a next one is not reported if another execution goes on, as in Apalache
   --timeout=S      a limit for each query to Z3, in seconds [none]
   --out-itf=FILE   write a counterexample in the Informal Trace Format
   --quiet          print only the outcome

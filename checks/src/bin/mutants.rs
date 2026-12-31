@@ -339,6 +339,24 @@ const MUTANTS: &[Mutant] = &[
         new: r#"Ok(Outcome::Deadlock(_)) | Err(_) => None,"#,
     },
     Mutant {
+        name: "a condition on a vague next value is certain",
+        file: "engine",
+        old: "if let Some(v) = self.vague_next.get(n).cloned() {",
+        new: "if let Some(v) = None {",
+    },
+    Mutant {
+        name: "a next value from a vague set is certain",
+        file: "checker",
+        old: "&bind_vague(env, x, c, vague)",
+        new: "&bind(env, x, c)",
+    },
+    Mutant {
+        name: "all cases of --cinit share the definitions",
+        file: "prep",
+        old: r#"K::Op(o, a) if &**o == "constant" => self.prime_names(&a[0], names),"#,
+        new: "",
+    },
+    Mutant {
         name: "vague states are forgotten",
         file: "checker",
         old: r#"r.vague_states.or(r.vague_inv)"#,

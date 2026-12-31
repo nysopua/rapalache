@@ -436,6 +436,7 @@ impl Run<'_> {
         let step = self.path.len();
         for (no, tr) in ts.iter().enumerate() {
             self.e.next = State::new();
+            self.e.vague_next.clear();
             let cuts = self.e.cut.len();
             let (cond, vague) = self.watch_exec(tr, &None)?;
             let place = || if step == 0 { "the first state".to_string() } else { format!("step {step}") };
@@ -450,6 +451,8 @@ impl Run<'_> {
                 continue;
             }
             let next = std::mem::take(&mut self.e.next);
+            // From here on, `vague_states` says it.
+            self.e.vague_next.clear();
             let last = if constants { None } else { Some(&next) };
             match self.ask(&cond, last) {
                 Query::Yes(_) => (),
@@ -544,17 +547,20 @@ impl Run<'_> {
         match tr {
             T::Cond(e) => self.e.holds(e, env, false, true),
             T::Assign(v, x) => {
-                let c = self.e.eval(x, env)?;
+                let (c, vague) = self.e.watch(|e| e.eval(x, env))?;
+                self.e.note(vague.clone());
                 self.e.next.insert(v.clone(), c);
+                self.e.vague_next.insert(v.clone(), vague);
                 Ok(Bool::from_bool(true))
             }
-            T::AssignIn(v, s) => match self.e.pick(s, env)? {
-                None => Ok(Bool::from_bool(false)),
-                Some((c, g)) => {
-                    self.e.next.insert(v.clone(), c);
-                    Ok(g)
-                }
-            },
+            T::AssignIn(v, s) => {
+                let (c, vague) = self.e.watch(|e| e.pick(s, env))?;
+                self.e.note(vague.clone());
+                let Some((c, g)) = c else { return Ok(Bool::from_bool(false)) };
+                self.e.next.insert(v.clone(), c);
+                self.e.vague_next.insert(v.clone(), vague);
+                Ok(g)
+            }
             T::And(ts) => {
                 let (mut r, mut vague) = (vec![], vec![]);
                 for x in ts {
@@ -569,17 +575,18 @@ impl Run<'_> {
                 self.e.note(vague_junction(true, &vague));
                 Ok(and(r))
             }
-            T::Exists(x, s, body) => match self.e.pick(s, env)? {
-                None => Ok(Bool::from_bool(false)),
-                Some((c, g)) => {
-                    if g.as_bool() == Some(false) {
-                        return Ok(g);
-                    }
-                    let (b, v) = self.watch_exec(body, &bind(env, x, c))?;
-                    self.e.note(and([g.clone(), v]));
-                    Ok(and([g, b]))
+            T::Exists(x, s, body) => {
+                let (c, vague) = self.e.watch(|e| e.pick(s, env))?;
+                self.e.note(vague.clone());
+                let Some((c, g)) = c else { return Ok(Bool::from_bool(false)) };
+                if g.as_bool() == Some(false) {
+                    return Ok(g);
                 }
-            },
+                // A next value that comes from x is as vague as x.
+                let (b, v) = self.watch_exec(body, &bind_vague(env, x, c, vague))?;
+                self.e.note(and([g.clone(), v]));
+                Ok(and([g, b]))
+            }
             T::Let(ds, body) => self.exec(body, &bind_defs(env, ds)),
         }
     }
