@@ -323,6 +323,13 @@
 75 Steps --init=Late --next=Dead --no-deadlock --length=2 --temporal=K14
 75 Steps --init=Late --next=Dead --no-deadlock --length=2 --temporal=K15
 75 Steps --init=Late --next=Dead --no-deadlock --length=2 --temporal=K16
+# An impossible step changes nothing.
+0 Impossible --no-deadlock --length=6 --temporal=same
+0 Impossible --no-deadlock --length=6 --next=up --temporal=same
+12 Impossible --no-deadlock --length=6 --temporal=differs
+# A next state with on = TRUE agrees with the first one. None agrees with the second one.
+0 Temporal --init=AtEnd --next=Stop --no-deadlock --length=2 --temporal=OnNext
+75 Temporal --init=AtEnd --next=Stop --no-deadlock --length=2 --temporal=OnBoth
 # One answer for both would claim too much for the temporal property.
 255 Temporal --inductive-invariant=First --temporal=Again
 255 Temporal --observation=First --temporal=Again

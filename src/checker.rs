@@ -630,12 +630,12 @@ impl Run<'_> {
                 // The states do not depend on any of these.
                 self.e.cut.truncate(cuts);
             }
+            // From here on, `vague_states` says it.
+            self.e.vague_next.clear();
             if cond.as_bool() == Some(false) {
                 continue;
             }
             let next = std::mem::take(&mut self.e.next);
-            // From here on, `vague_states` says it.
-            self.e.vague_next.clear();
             let last = if constants { None } else { Some(&next) };
             match self.ask(&cond, last) {
                 Query::Yes(_) => (),

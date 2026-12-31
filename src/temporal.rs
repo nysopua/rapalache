@@ -456,7 +456,7 @@ fn ways(e: &E, want: bool, env: &Env, g: &mut Engine) -> Vec<State> {
                     if x.ty == Ty::Int {
                         try_all(near(y, env, g));
                     } else if x.ty == Ty::Bool {
-                        try_all([true, false].iter().filter_map(|b| guess(g, |g| g.eval(&boolean(*b), env))).collect());
+                        try_all(booleans(env, g));
                     }
                 }
             }
@@ -510,15 +510,24 @@ fn read_next(e: &E, out: &mut Vec<E>) {
     }
 }
 
-/// One more or less than now, for each number that has a prime in `e`
+/// One more or less than now, for each number that has a prime in `e`, and both values of each Boolean
 fn steps(e: &E, env: &Env, g: &mut Engine) -> Vec<State> {
     let mut names = vec![];
     read_next(e, &mut names);
     let mut r = vec![];
-    for v in names.iter().filter(|v| v.ty == Ty::Int) {
-        r.extend(near(v, env, g).into_iter().map(|c| State::from([(v.as_name().unwrap().clone(), c)])));
+    for v in &names {
+        let values = match v.ty {
+            Ty::Int => near(v, env, g),
+            Ty::Bool => booleans(env, g),
+            _ => continue,
+        };
+        r.extend(values.into_iter().map(|c| State::from([(v.as_name().unwrap().clone(), c)])));
     }
     r
+}
+
+fn booleans(env: &Env, g: &mut Engine) -> Vec<Id> {
+    [true, false].iter().filter_map(|b| guess(g, |g| g.eval(&boolean(*b), env))).collect()
 }
 
 /// e + 1 and e - 1
