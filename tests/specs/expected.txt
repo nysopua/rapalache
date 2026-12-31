@@ -127,5 +127,6 @@
 255 Induction --inductive-invariant=Ind --init=Never --no-deadlock
 # Apalache takes it as an action at the start, and skips it there
 255 Induction --inductive-invariant=Primed
+255 Induction --inductive-invariant=Primed --no-deadlock
 # Two choices from the same set
 0 Induction --next=Same --inv=Zero --no-deadlock

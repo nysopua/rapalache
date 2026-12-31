@@ -2388,9 +2388,7 @@ fn is_specified(e: &E) -> bool {
                 "FUN_APP" => matches!(a[0].ty, Ty::Tup(_) | Ty::Rec(_)),
                 "EQ" | "NE" | "AND" | "OR" | "NOT" | "LT" | "LE" | "GT" | "GE" | "PLUS" | "MINUS" | "SET_IN" | "SET_NOT_IN"
                 | "TUPLE" | "RECORD" | "SET_ENUM" | "SET_MAP" | "SET_FILTER" | "SET_TIMES" | "SET_UNION2" | "RECORD_SET"
-                | "FUN_SET" | "INT_RANGE" | "SET_POWERSET" | "Variants!Variant" => true,
-                // Definitions with a CHOOSE are not made constants.
-                "constant" => return true,
+                | "FUN_SET" | "INT_RANGE" | "SET_POWERSET" | "Variants!Variant" | "constant" => true,
                 _ => false,
             };
             ok && a.iter().all(is_specified)

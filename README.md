@@ -77,6 +77,7 @@ Three limits, all as in Apalache:
 - A `CASE` for which no condition holds has the value of its last arm, `Tail(<<>>)` is `<<>>`, and `SubSeq` takes only the places that the sequence has.
   TLA+ allows other values, so a violation that needs them is missed.
 - `f[x]` and `f[y]` can differ if x and y are equal and outside of the domain. So a violation can be reported that is none.
+  This is more likely for an inductive invariant with such a value: a step can seem to break it that changes nothing. A condition before `f[x]` avoids this.
 
 ## How it is tested
 

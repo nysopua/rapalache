@@ -1077,19 +1077,19 @@
               "args": [
                 {
                   "source": "UNKNOWN",
-                  "type": "Int",
+                  "type": "<<Int, Int>>",
                   "kind": "NameEx",
                   "name": "a"
                 },
                 {
                   "source": "UNKNOWN",
-                  "type": "Set(Int)",
+                  "type": "Set(<<Int, Int>>)",
                   "kind": "OperEx",
                   "oper": "OPER_APP",
                   "args": [
                     {
                       "source": "UNKNOWN",
-                      "type": "(() => Set(Int))",
+                      "type": "(() => Set(<<Int, Int>>))",
                       "kind": "NameEx",
                       "name": "S"
                     }
@@ -1103,19 +1103,19 @@
                   "args": [
                     {
                       "source": "UNKNOWN",
-                      "type": "Int",
+                      "type": "<<Int, Int>>",
                       "kind": "NameEx",
                       "name": "b"
                     },
                     {
                       "source": "UNKNOWN",
-                      "type": "Set(Int)",
+                      "type": "Set(<<Int, Int>>)",
                       "kind": "OperEx",
                       "oper": "OPER_APP",
                       "args": [
                         {
                           "source": "UNKNOWN",
-                          "type": "(() => Set(Int))",
+                          "type": "(() => Set(<<Int, Int>>))",
                           "kind": "NameEx",
                           "name": "S"
                         }
@@ -1168,14 +1168,48 @@
                                     {
                                       "source": "UNKNOWN",
                                       "type": "Int",
-                                      "kind": "NameEx",
-                                      "name": "a"
+                                      "kind": "OperEx",
+                                      "oper": "FUN_APP",
+                                      "args": [
+                                        {
+                                          "source": "UNKNOWN",
+                                          "type": "<<Int, Int>>",
+                                          "kind": "NameEx",
+                                          "name": "a"
+                                        },
+                                        {
+                                          "source": "UNKNOWN",
+                                          "type": "Int",
+                                          "kind": "ValEx",
+                                          "value": {
+                                            "kind": "TlaInt",
+                                            "value": 1
+                                          }
+                                        }
+                                      ]
                                     },
                                     {
                                       "source": "UNKNOWN",
                                       "type": "Int",
-                                      "kind": "NameEx",
-                                      "name": "b"
+                                      "kind": "OperEx",
+                                      "oper": "FUN_APP",
+                                      "args": [
+                                        {
+                                          "source": "UNKNOWN",
+                                          "type": "<<Int, Int>>",
+                                          "kind": "NameEx",
+                                          "name": "b"
+                                        },
+                                        {
+                                          "source": "UNKNOWN",
+                                          "type": "Int",
+                                          "kind": "ValEx",
+                                          "value": {
+                                            "kind": "TlaInt",
+                                            "value": 1
+                                          }
+                                        }
+                                      ]
                                     }
                                   ]
                                 }
@@ -1220,28 +1254,84 @@
             "decls": [
               {
                 "source": "UNKNOWN",
-                "type": "(() => Set(Int))",
+                "type": "(() => Set(<<Int, Int>>))",
                 "kind": "TlaOperDecl",
                 "name": "S",
                 "formalParams": [],
                 "isRecursive": false,
                 "body": {
                   "source": "UNKNOWN",
-                  "type": "Set(Int)",
+                  "type": "Set(<<Int, Int>>)",
                   "kind": "OperEx",
-                  "oper": "SET_FILTER",
+                  "oper": "SET_TIMES",
                   "args": [
                     {
                       "source": "UNKNOWN",
-                      "type": "Int",
-                      "kind": "NameEx",
-                      "name": "i"
+                      "type": "Set(Int)",
+                      "kind": "OperEx",
+                      "oper": "SET_ENUM",
+                      "args": [
+                        {
+                          "source": "UNKNOWN",
+                          "type": "Int",
+                          "kind": "OperEx",
+                          "oper": "CHOOSE3",
+                          "args": [
+                            {
+                              "source": "UNKNOWN",
+                              "type": "Int",
+                              "kind": "NameEx",
+                              "name": "c"
+                            },
+                            {
+                              "source": "UNKNOWN",
+                              "type": "Set(Int)",
+                              "kind": "OperEx",
+                              "oper": "SET_ENUM",
+                              "args": [
+                                {
+                                  "source": "UNKNOWN",
+                                  "type": "Int",
+                                  "kind": "ValEx",
+                                  "value": {
+                                    "kind": "TlaInt",
+                                    "value": 4
+                                  }
+                                }
+                              ]
+                            },
+                            {
+                              "source": "UNKNOWN",
+                              "type": "Bool",
+                              "kind": "OperEx",
+                              "oper": "EQ",
+                              "args": [
+                                {
+                                  "source": "UNKNOWN",
+                                  "type": "Int",
+                                  "kind": "NameEx",
+                                  "name": "c"
+                                },
+                                {
+                                  "source": "UNKNOWN",
+                                  "type": "Int",
+                                  "kind": "ValEx",
+                                  "value": {
+                                    "kind": "TlaInt",
+                                    "value": 5
+                                  }
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
                     },
                     {
                       "source": "UNKNOWN",
                       "type": "Set(Int)",
                       "kind": "OperEx",
-                      "oper": "INT_RANGE",
+                      "oper": "SET_ENUM",
                       "args": [
                         {
                           "source": "UNKNOWN",
@@ -1251,83 +1341,6 @@
                             "kind": "TlaInt",
                             "value": 1
                           }
-                        },
-                        {
-                          "source": "UNKNOWN",
-                          "type": "Int",
-                          "kind": "ValEx",
-                          "value": {
-                            "kind": "TlaInt",
-                            "value": 3
-                          }
-                        }
-                      ]
-                    },
-                    {
-                      "source": "UNKNOWN",
-                      "type": "Bool",
-                      "kind": "OperEx",
-                      "oper": "EQ",
-                      "args": [
-                        {
-                          "source": "UNKNOWN",
-                          "type": "Int",
-                          "kind": "NameEx",
-                          "name": "i"
-                        },
-                        {
-                          "source": "UNKNOWN",
-                          "type": "Int",
-                          "kind": "OperEx",
-                          "oper": "FUN_APP",
-                          "args": [
-                            {
-                              "source": "UNKNOWN",
-                              "type": "(Int -> Int)",
-                              "kind": "OperEx",
-                              "oper": "FUN_CTOR",
-                              "args": [
-                                {
-                                  "source": "UNKNOWN",
-                                  "type": "Int",
-                                  "kind": "NameEx",
-                                  "name": "j"
-                                },
-                                {
-                                  "source": "UNKNOWN",
-                                  "type": "Int",
-                                  "kind": "NameEx",
-                                  "name": "j"
-                                },
-                                {
-                                  "source": "UNKNOWN",
-                                  "type": "Set(Int)",
-                                  "kind": "OperEx",
-                                  "oper": "SET_ENUM",
-                                  "args": [
-                                    {
-                                      "source": "UNKNOWN",
-                                      "type": "Int",
-                                      "kind": "ValEx",
-                                      "value": {
-                                        "kind": "TlaInt",
-                                        "value": 1
-                                      }
-                                    }
-                                  ]
-                                }
-                              ]
-                            },
-                            {
-                              "source": "UNKNOWN",
-                              "type": "Int",
-                              "kind": "ValEx",
-                              "value": {
-                                "kind": "TlaInt",
-                                "value": 2
-                              }
-                            }
-                          ]
                         }
                       ]
                     }

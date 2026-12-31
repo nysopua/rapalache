@@ -30,8 +30,8 @@ Far == y' > 2
 
 \* No state that satisfies Ind has a next one.
 Stuck == x < 0 /\ x' = x /\ y' = y
-\* The set has at most one element, whatever TLA+ takes for the function outside of its domain. So x stays the same.
-Same == LET S == {i \in 1..3: i = [j \in {1} |-> j][2]} IN \E a, b \in S: x' = x + a - b /\ y' = y
+\* TLA+ does not say which element the set has, but it is one. So x stays the same.
+Same == LET S == {CHOOSE c \in {4}: c = 5} \X {1} IN \E a \in S: \E b \in S: x' = x + a[1] - b[1] /\ y' = y
 Zero == x = 0
 \* No state at all
 Never == x \in {} /\ y = 0

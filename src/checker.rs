@@ -131,7 +131,7 @@ fn check_inductive(m: &Module, opt: &Options, name: &str) -> Res<Outcome> {
     }
 
     let from = |e| match e {
-        Error::Input(e) => Error::Input(format!(
+        Error::Input(e) if e.contains("no value is assigned") => Error::Input(format!(
             "{e}\nAn inductive invariant has to say first which values each variable can have, \
              such as x \\in S (in Quint: x.in(S))"
         )),

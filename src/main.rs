@@ -118,7 +118,9 @@ fn run() -> i32 {
     opt.init = init.unwrap_or(opt.init);
     opt.next = next.unwrap_or(opt.next);
     let result = module.and_then(|m| check(&m, &opt));
-    report(result, &opt, !opt.inv.is_empty(), out.as_deref())
+    // The inductive invariant can be `q::inv` itself. Then there is no other one.
+    let inv = opt.inv.iter().any(|i| Some(i) != opt.inductive.as_ref());
+    report(result, &opt, inv, out.as_deref())
 }
 
 /// Prints the outcome for one module, and gives the exit code.
