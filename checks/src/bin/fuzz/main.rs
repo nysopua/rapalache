@@ -154,7 +154,10 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
         bad = Some(format!("explicit search says {want:?}, rapalache {got}: {}", tail(&q.stderr)));
     } else if let Answer::Violation(steps) | Answer::Deadlock(steps) = want {
         let t = trace(&spec, &itf);
-        bad = search::replay(&spec, &t, got == "violation").err();
+        match search::replay(&spec, &t, got == "violation") {
+            Ok(x) => bad = x,
+            Err(_) => result = "unspecified".into(),
+        }
         if bad.is_none() && t.len() != steps + 1 {
             bad = Some(format!("the shortest error is after {steps} steps, the trace has {}", t.len() - 1));
         }

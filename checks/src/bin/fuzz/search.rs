@@ -178,7 +178,13 @@ pub fn eval(e: &Ex, env: &Scope, next: Option<&State>) -> Res<Val> {
             Val::Bool(o == "FORALL3")
         }
         "SET_ENUM" => Val::Set((0..a.len()).map(v).collect::<Res<_>>()?),
-        "INT_RANGE" => Val::Set((n(0)?..=n(1)?).map(Val::Int).collect()),
+        "INT_RANGE" => {
+            let (a, b) = (n(0)?, n(1)?);
+            if b.saturating_sub(a) > 100 {
+                return Err(Stop::TooLarge);
+            }
+            Val::Set((a..=b).map(Val::Int).collect())
+        }
         "SET_UNION2" => Val::Set(&set(0)? | &set(1)?),
         "SET_INTERSECT" => Val::Set(&set(0)? & &set(1)?),
         "SET_MINUS" => Val::Set(&set(0)? - &set(1)?),
@@ -255,6 +261,9 @@ pub fn eval(e: &Ex, env: &Scope, next: Option<&State>) -> Res<Val> {
         }
         "Apalache!MkSeq" => {
             let none = Val::Bool(false);
+            if n(0)? > 100 {
+                return Err(Stop::TooLarge);
+            }
             Val::Seq((1..=n(0)?).map(|i| call(&a[1], [&Val::Int(i), &none])).collect::<Res<_>>()?)
         }
         "Apalache!ApaFoldSet" | "Apalache!ApaFoldSeqLeft" => {
@@ -437,20 +446,20 @@ pub fn search(spec: &Spec, length: usize) -> Res<Answer> {
     Ok(Answer::Ok)
 }
 
-/// Is the trace an execution of the spec that ends in a violation, if there should be one?
-pub fn replay(spec: &Spec, trace: &[State], violation: bool) -> Result<(), String> {
-    let again = |e: Stop| format!("the replay stops: {e:?}");
-    let Some(last) = trace.last() else { return Err("the trace is empty".into()) };
-    if !initial(spec).map_err(again)?.contains(&trace[0]) {
-        return Err("the first state is not initial".into());
+/// What is wrong with the trace, if it is not an execution of the spec that ends in a violation, if there should be one.
+/// This can stop where `search` did not: `search` ends at the first violation, and the trace can lead to another one.
+pub fn replay(spec: &Spec, trace: &[State], violation: bool) -> Res<Option<String>> {
+    let Some(last) = trace.last() else { return Ok(Some("the trace is empty".into())) };
+    if !initial(spec)?.contains(&trace[0]) {
+        return Ok(Some("the first state is not initial".into()));
     }
     for (i, s) in trace.windows(2).enumerate() {
-        if !successors(spec, &s[0]).map_err(again)?.contains(&s[1]) {
-            return Err(format!("step {} is not possible", i + 1));
+        if !successors(spec, &s[0])?.contains(&s[1]) {
+            return Ok(Some(format!("step {} is not possible", i + 1)));
         }
     }
-    if violation && holds(spec, last).map_err(again)? {
-        return Err("the last state satisfies the invariant".into());
+    if violation && holds(spec, last)? {
+        return Ok(Some("the last state satisfies the invariant".into()));
     }
-    Ok(())
+    Ok(None)
 }

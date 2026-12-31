@@ -229,6 +229,48 @@ const MUTANTS: &[Mutant] = &[
         old: "alternatives(vec![not(&a[0]), a[1].clone()])",
         new: "alternatives(vec![a[1].clone()])",
     },
+    Mutant {
+        name: "a..b has all numbers that are possible",
+        file: "engine",
+        old: r#"r.push((self.add(V::I(i)), g));"#,
+        new: r#"r.push((self.add(V::I(i)), t(true)));"#,
+    },
+    Mutant {
+        name: "the limits of a choice are those of its first case",
+        file: "engine",
+        old: r#"(a.0.zip(b.0).map(|(x, y)| x.min(y)), a.1.zip(b.1).map(|(x, y)| x.max(y)))"#,
+        new: r#"{ let _ = b; a }"#,
+    },
+    Mutant {
+        name: "the limits of a difference have the wrong sign",
+        file: "engine",
+        old: r#"reduce(|a, b| plus(a, minus(b)))"#,
+        new: r#"reduce(plus)"#,
+    },
+    Mutant {
+        name: "the limits of a product use the wrong ends",
+        file: "engine",
+        old: r#"match [f(a, b), f(a, d), f(c, b), f(c, d)]"#,
+        new: r#"match [f(a, b), f(c, d)]"#,
+    },
+    Mutant {
+        name: "the limits of a remainder are too small",
+        file: "engine",
+        old: r#"n.checked_abs().map(|n| n - 1)"#,
+        new: r#"n.checked_abs().map(|n| n - 2)"#,
+    },
+    Mutant {
+        name: "an element of a..b has only the first limit",
+        file: "engine",
+        old: r#"(Some(a), Some(b)) => Some((a.0, b.1)),"#,
+        new: r#"(Some(a), Some(_)) => Some(a),"#,
+    },
+    Mutant {
+        name: "MkSeq always has all places",
+        file: "engine",
+        old: r#"let n = ite_int(&self.compare("LT", &all, &n), &all, &n);"#,
+        new: r#"let n = { let _ = n; all };"#,
+    },
 ];
 
 const FAST: [&str; 5] = ["--release", "--config", "profile.release.debug=0", "--config", "profile.release.opt-level=1"];

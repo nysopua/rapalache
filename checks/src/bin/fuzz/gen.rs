@@ -237,6 +237,10 @@ impl Gen {
         let o = self.r.pick(&os);
         let a = match (o, u) {
             ("SET_ENUM", _) => (0..self.r.range(1, 3)).map(|_| self.ex(u, env, d - 2)).collect(),
+            // Apalache refuses these, or gives a wrong result (apalache#3503).
+            ("INT_RANGE", _) if self.own && self.r.chance(0.5) => {
+                vec![self.ex(INT, env, d - 2), self.ex(INT, env, d - 2)]
+            }
             ("INT_RANGE", _) => {
                 let a = self.r.range(-2, 3);
                 vec![int(a), int(a + self.r.range(-1, 3))]
@@ -322,7 +326,8 @@ impl Gen {
             "Apalache!MkSeq" => {
                 let x = self.fresh();
                 let body = self.ex(u, &with(env, &[(&x, INT)]), e);
-                vec![int(self.r.range(0, 3)), lambda(vec![(x, Ty::Int)], body)]
+                let n = if self.own && self.r.chance(0.5) { self.ex(INT, env, e - 1) } else { int(self.r.range(0, 3)) };
+                vec![n, lambda(vec![(x, Ty::Int)], body)]
             }
             _ => {
                 // The elements with a property, as Quint's `select` does it

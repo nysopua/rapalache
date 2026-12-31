@@ -14,6 +14,7 @@ use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use z3::ast::{Ast, AstKind, Bool, Int};
+use z3::DeclKind;
 
 pub type Id = u32;
 
@@ -75,6 +76,23 @@ const MAX_POWERSET: usize = 12;
 const MAX_FUNCTIONS: usize = 5_000;
 const MAX_PRODUCT: usize = 200_000;
 
+/// Why an integer constant of the solver has its value.
+#[derive(Clone)]
+enum Known {
+    /// It is a name for this term.
+    Equal(Int),
+    /// It comes from `a..b`.
+    Between(Int, Int),
+    Natural,
+    /// TLA+ does not specify it.
+    Any,
+}
+
+/// The least and the greatest value of an integer, where there is one.
+type Bounds = (Option<i128>, Option<i128>);
+/// `None` if the integer can only be a value that TLA+ does not specify.
+type Limits = Option<Bounds>;
+
 #[derive(Default)]
 pub struct Engine {
     cells: Vec<V>,
@@ -91,6 +109,9 @@ pub struct Engine {
     /// The variant types of the spec, for values whose own type is not known.
     pub variants: Vec<Ty>,
     string_ids: HashMap<String, usize>,
+    /// What is known about the constants for integers, from the place where they were made.
+    known: HashMap<Int, Known>,
+    limits: HashMap<Int, Limits>,
     /// Constraints on the constants for choices. They always have a solution, whatever else holds.
     pub side: Vec<Bool>,
     pub consts: State,
@@ -992,7 +1013,7 @@ impl Engine {
         let unknown = Ty::Other("unknown".into());
         let v = match (self.cell(like).clone(), ty) {
             (V::B(_), _) => V::B(Bool::fresh_const("any")),
-            (V::I(_), _) => V::I(Int::fresh_const("any")),
+            (V::I(_), _) => V::I(self.fresh_int("any", Known::Any)),
             (V::S(_), _) => V::S(Int::fresh_const("any")),
             (V::Tup(xs), _) => {
                 let ts = if let Ty::Tup(ts) = ty { &ts[..] } else { &[] };
@@ -1023,7 +1044,7 @@ impl Engine {
             }
             (V::Seq(xs, _), _) => {
                 let t = if let Ty::Seq(t) = ty { t } else { &unknown };
-                let n = Int::fresh_const("any");
+                let n = self.fresh_int("any", Known::Between(Int::from_i64(0), Int::from_u64(xs.len() as u64)));
                 self.side.push(and([n.ge(Int::from_i64(0)), n.le(Int::from_u64(xs.len() as u64))]));
                 V::Seq(xs.into_iter().map(|x| self.arbitrary(x, t)).collect::<Res<_>>()?, n)
             }
@@ -1087,7 +1108,7 @@ impl Engine {
         Ok(Some(match self.cell(set).clone() {
             V::IntSet => (self.add(V::I(Int::fresh_const("int"))), t(true)),
             V::NatSet => {
-                let i = Int::fresh_const("nat");
+                let i = self.fresh_int("nat", Known::Natural);
                 (self.add(V::I(i.clone())), i.ge(Int::from_i64(0)))
             }
             V::Pow(s) => {
@@ -1155,7 +1176,7 @@ impl Engine {
             }
             Some(("INT_RANGE", [a, b])) => {
                 let (lo, hi) = (self.integer(a, env)?, self.integer(b, env)?);
-                let i = Int::fresh_const("int");
+                let i = self.fresh_int("int", Known::Between(lo.clone(), hi.clone()));
                 let g = and([self.compare("LE", &lo, &i), self.compare("LE", &i, &hi)]);
                 Ok(Some((self.add(V::I(i)), g)))
             }
@@ -1252,6 +1273,102 @@ impl Engine {
         };
         // Z3 computes with literals of any size.
         Ok(if big { r.simplify() } else { r })
+    }
+
+    fn fresh_int(&mut self, prefix: &str, known: Known) -> Int {
+        let c = Int::fresh_const(prefix);
+        self.known.insert(c.clone(), known);
+        c
+    }
+
+    /// Limits for the value of a term, which need not be tight. They hold in all states where the value matters:
+    /// a value from `a..b` comes with the condition that it is in there, and without it, nothing depends on the value.
+    /// Values that TLA+ does not specify are left out, since they have no limits.
+    fn limits(&mut self, i: &Int) -> Limits {
+        if let Some(n) = literal(i) {
+            return Some((Some(n), Some(n)));
+        }
+        if let Some(r) = self.limits.get(i) {
+            return *r;
+        }
+        let r = match self.known.get(i).cloned() {
+            Some(Known::Equal(x)) => self.limits(&x),
+            Some(Known::Between(a, b)) => match (self.limits(&a), self.limits(&b)) {
+                (Some(a), Some(b)) => Some((a.0, b.1)),
+                _ => None,
+            },
+            Some(Known::Natural) => Some((Some(0), None)),
+            Some(Known::Any) => None,
+            None => self.limits_of_term(i),
+        };
+        self.limits.insert(i.clone(), r);
+        r
+    }
+
+    fn limits_of_term(&mut self, i: &Int) -> Limits {
+        const FREE: Limits = Some((None, None));
+        let xs: Vec<Int> = i.children().iter().filter_map(|x| x.as_int()).collect();
+        if xs.is_empty() {
+            return FREE;
+        }
+        let kind = i.decl().kind();
+        let ls: Vec<Limits> = xs.iter().map(|x| self.limits(x)).collect();
+        if kind == DeclKind::Ite {
+            // The condition is not an integer, so these are the two cases.
+            return ls.into_iter().flatten().reduce(|a, b| {
+                (a.0.zip(b.0).map(|(x, y)| x.min(y)), a.1.zip(b.1).map(|(x, y)| x.max(y)))
+            });
+        }
+        let ls = ls.into_iter().collect::<Option<Vec<Bounds>>>()?;
+        let minus = |a: Bounds| (a.1.and_then(i128::checked_neg), a.0.and_then(i128::checked_neg));
+        let plus = |a: Bounds, b: Bounds| {
+            let sum = |x: Option<i128>, y: Option<i128>| x.zip(y).and_then(|(x, y)| x.checked_add(y));
+            (sum(a.0, b.0), sum(a.1, b.1))
+        };
+        // The least and the greatest result for the ends of the intervals
+        let ends = |a: Bounds, b: Bounds, f: fn(i128, i128) -> Option<i128>| -> Bounds {
+            let ((Some(a), Some(c)), (Some(b), Some(d))) = (a, b) else { return (None, None) };
+            match [f(a, b), f(a, d), f(c, b), f(c, d)].into_iter().collect::<Option<Vec<_>>>() {
+                Some(r) => (r.iter().min().copied(), r.iter().max().copied()),
+                None => (None, None),
+            }
+        };
+        match kind {
+            DeclKind::Add => ls.into_iter().reduce(plus),
+            DeclKind::Sub => ls.into_iter().reduce(|a, b| plus(a, minus(b))),
+            DeclKind::Uminus => Some(minus(ls[0])),
+            DeclKind::Mul => ls.into_iter().reduce(|a, b| ends(a, b, i128::checked_mul)),
+            DeclKind::Idiv => match literal(&xs[1]) {
+                Some(n) if n != 0 => Some(ends(ls[0], ls[1], i128::checked_div_euclid)),
+                _ => FREE,
+            },
+            DeclKind::Mod => match literal(&xs[1]) {
+                Some(n) if n != 0 => Some((Some(0), n.checked_abs().map(|n| n - 1))),
+                _ => FREE,
+            },
+            _ => FREE,
+        }
+    }
+
+    /// The numbers from `a` to `b`, each with the condition that it is one of them.
+    fn interval(&mut self, a: &Int, b: &Int) -> Res<Vec<(Id, Bool)>> {
+        let (Some(from), Some(to)) = (self.limits(a), self.limits(b)) else { return Ok(vec![]) };
+        let (Some(from), Some(to)) = (from.0, to.1) else {
+            return unsupported("the elements of a..b, if nothing limits the values of a and b");
+        };
+        if from > to {
+            return Ok(vec![]);
+        }
+        small(to.checked_sub(from).and_then(|n| usize::try_from(n).ok()).unwrap_or(usize::MAX))?;
+        let mut r = vec![];
+        for i in from..=to {
+            let i = Int::from_i128(i);
+            let g = and([self.compare("LE", a, &i), self.compare("LE", &i, b)]);
+            if g.as_bool() != Some(false) {
+                r.push((self.add(V::I(i)), g));
+            }
+        }
+        Ok(r)
     }
 
     fn integer(&mut self, e: &E, env: &Env) -> Res<Int> {
@@ -1523,14 +1640,16 @@ impl Engine {
             }
             ("Apalache!MkSeq", [x, body, n]) => {
                 let n = self.integer(n, env)?;
-                let Some(n) = literal(&n) else { return unsupported("MkSeq with a length that is not a constant") };
-                small(usize::try_from(n.max(0)).unwrap_or(usize::MAX))?;
+                // The places after the end have elements as well, which do not matter.
+                let places = self.interval(&Int::from_i64(1), &n)?;
                 let mut xs = vec![];
-                for i in 1..=n {
-                    let i = self.add(V::I(Int::from_i128(i)));
+                for (i, _) in places {
                     xs.push(self.eval(body, &bind(env, x.as_name().unwrap(), i))?);
                 }
-                let n = Int::from_u64(xs.len() as u64);
+                let (zero, all) = (Int::from_i64(0), Int::from_u64(xs.len() as u64));
+                let n = ite_int(&self.compare("LT", &n, &zero), &zero, &n);
+                // Only a number that TLA+ does not specify can be greater than its limits.
+                let n = ite_int(&self.compare("LT", &all, &n), &all, &n);
                 self.add_seq(xs, n)
             }
             ("Apalache!ApaFoldSet" | "Apalache!ApaFoldSeqLeft" | FOLD_RIGHT | "Apalache!Repeat", [acc, x, body, z, s]) => {
@@ -1540,10 +1659,8 @@ impl Engine {
                     let es = self.elems(s)?;
                     steps = self.once(es)?;
                 } else if o == "Apalache!Repeat" {
-                    let V::I(n) = self.cell(s) else { return input("Repeat needs a number") };
-                    let Some(n) = literal(n) else { return unsupported("Repeat with a number that is not a constant") };
-                    small(usize::try_from(n.max(0)).unwrap_or(usize::MAX))?;
-                    steps = (1..=n).map(|i| (self.add(V::I(Int::from_i128(i))), t(true))).collect();
+                    let V::I(n) = self.cell(s).clone() else { return input("Repeat needs a number") };
+                    steps = self.interval(&Int::from_i64(1), &n)?;
                 } else {
                     let (xs, n) = self.sequence(s)?;
                     steps = xs.into_iter().enumerate().map(|(i, x)| (x, self.below(i, &n))).collect();
@@ -1622,15 +1739,8 @@ impl Engine {
             }
             ("INT_RANGE", [x, y]) => {
                 let (x, y) = (self.integer(x, env)?, self.integer(y, env)?);
-                let (Some(x), Some(y)) = (literal(&x), literal(&y)) else {
-                    return unsupported("the elements of a..b, if a or b is not a constant");
-                };
-                if x > y {
-                    return Ok(self.add(V::Set(vec![])));
-                }
-                small(usize::try_from(y - x).unwrap_or(usize::MAX))?;
-                let ids: Vec<Id> = (x..=y).map(|i| self.add(V::I(Int::from_i128(i)))).collect();
-                self.add_set(ids.into_iter().map(|i| (i, t(true))))
+                let es = self.interval(&x, &y)?;
+                self.add_set(es)
             }
             ("SET_UNION2", [x, y]) => {
                 let (x, y) = (self.eval(x, env)?, self.eval(y, env)?);
@@ -2016,7 +2126,7 @@ impl Engine {
         if i.num_children() == 0 {
             return i;
         }
-        let c = Int::fresh_const("i");
+        let c = self.fresh_int("i", Known::Equal(i.clone()));
         self.side.push(c.eq(&i));
         c
     }

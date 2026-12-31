@@ -47,14 +47,14 @@ Z3 of your system, or the one in the directory `Z3_LIBRARY_PATH_OVERRIDE`.
 | Actions | `x' = e`, `x' \in S`, `UNCHANGED`, disjunctions, quantifiers, `IF` and `CASE` over actions |
 | Checks | state invariants, action invariants, deadlocks, `--cinit`, `ASSUME` |
 
-**Not yet:** `a..b` where a or b depends on the state, `Gen` (`apalache::generate`), recursive operators, temporal properties,
+**Not yet:** the elements of `a..b` if nothing limits a or b (as for `n \in Int`), `Gen` (`apalache::generate`), recursive operators, temporal properties,
 trace invariants, inductive invariants in one command, `--view`, TLC configuration files, simulation, and reading TLA+ without Apalache.
 rapalache refuses a spec that needs one of these.
 
 `f[x]` for an x outside of the domain can be any value, and so can `Head(<<>>)`, a `CHOOSE` without a witness, and
 `VariantGetUnsafe` for another tag. It is not reported as an error by itself, while `quint run` stops there.
 One limit: if such a value is a set, a function or a sequence, it has only elements that the solver knows at this place, and is often empty.
-So a violation that needs other elements in it is not found. A fold over a set takes the elements in one order only.
+So a violation that needs other elements in it is not found. The same holds for `a..b` if a or b is such a value. A fold over a set takes the elements in one order only.
 
 ## How it is tested
 
@@ -73,6 +73,8 @@ The original is the referee: expected results come from Apalache, never from rap
 
 - Conjuncts can come in any order: `x = y' /\ y' = 1` is fine, while Apalache wants the assignment to `y'` first.
 - Disjuncts are split in more cases, so that some specs work for which Apalache reports a missing assignment.
+- The ends of `a..b`, and the lengths for `MkSeq` and `Repeat`, can depend on the state. rapalache works out limits for them from the values
+  that the variables can have, and refuses the spec if there are none, or if there are too many numbers between them.
 - Sets of functions can be expanded, up to 5000 functions.
 - Powersets can be compared, and stored in variables.
 - `\div` and `%` are the Euclidean ones of SMT-LIB, **as in Apalache**. For a negative divisor, they differ from those of TLA+.
