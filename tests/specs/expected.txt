@@ -102,6 +102,7 @@
 75 Outside --no-deadlock --length=2 --next=Take --inv=TakeCardBad
 # These hold, also for Apalache 0.62.3. rapalache cannot tell, and must not report a violation
 75 Outside --no-deadlock --length=2 --next=Next --inv=PolySetOk
+75 Outside --no-deadlock --length=2 --next=Next --inv=PolyTwiceOk
 75 Outside --no-deadlock --length=2 --next=Next --inv=RangeCardOk
 # Apalache 0.62.3 reports a deadlock, but a set with four elements allows a step
 75 Outside --length=2 --next=Stuck

@@ -97,6 +97,7 @@ ExceptOk == DOMAIN [f EXCEPT ![x] = f[x] \union {3}] = {1, 2}
 RangeOk == x \in DOMAIN h => Cardinality(1..h[x]) = x
 PolyOk == x = 0 \/ Get(h, x) = h[x]
 PolySetOk == x = 0 \/ Get(f, x) = f[x]
+PolyTwiceOk == (x = 0 \/ Cardinality(Get(f, x)) >= 0) /\ (x = 0 \/ Get(f, x) = f[x])
 GrowOk == x = 0 \/ Cardinality(f[x]) <= 2
 GuardedOk == s \subseteq {1, 2}
 TakeOk == Cardinality(s) <= 1

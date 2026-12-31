@@ -105,7 +105,7 @@ pub struct Engine {
     eqs: HashMap<(Id, Id), Bool>,
     /// Results of `f[x]` and `SetAsFun(S)`, which can have choices, but have to be the same each time.
     /// The type is in the key if the cells do not say all about it: `<<>>` and `Variant("A", 1)` can have several types.
-    apps: HashMap<(Id, Id, Option<Ty>), (Id, Bool)>,
+    apps: HashMap<(Id, Id, Option<Ty>), (Id, Bool, Vec<Bool>)>,
     /// For each type, elements about which nothing is known. All sets and functions that TLA+ does not specify share them.
     /// With new ones for each, the sets would double with each step of `f' = [f EXCEPT ![i] = f[i] \union {x}]`.
     pool: HashMap<Ty, Vec<Id>>,
@@ -729,7 +729,8 @@ impl Engine {
         };
         let plain = result.is_some_and(|r| self.is_plain_type(r));
         let key = (f, x, (!plain).then(|| ty.clone()));
-        if let Some((r, v)) = self.apps.get(&key).cloned() {
+        if let Some((r, v, cut)) = self.apps.get(&key).cloned() {
+            self.cut.extend(cut);
             self.note(v);
             return Ok(r);
         }
@@ -752,14 +753,15 @@ impl Engine {
             }
             _ => return input(format!("{} is applied to {}", self.kind(f), self.kind(x))),
         }
-        let none = not(&or(gs.iter().cloned()));
+        let (none, mut cut) = (not(&or(gs.iter().cloned())), vec![]);
         let (r, mut v) = self.watch(|e| e.choose_known(gs, cs, ty))?;
         if !plain && !ty.is_known() {
             // The same f[x] can be there with its whole type, and then it has another value.
-            self.cut.push(none.clone());
+            cut.push(none.clone());
             v = or([v, none]);
         }
-        self.apps.insert(key, (r, v.clone()));
+        self.cut.extend(cut.iter().cloned());
+        self.apps.insert(key, (r, v.clone(), cut));
         self.note(v);
         Ok(r)
     }

@@ -282,9 +282,11 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "only the first use of f[x] is noted",
         file: "engine",
-        old: r#"        if let Some((r, v)) = self.apps.get(&key).cloned() {
+        old: r#"        if let Some((r, v, cut)) = self.apps.get(&key).cloned() {
+            self.cut.extend(cut);
             self.note(v);"#,
-        new: r#"        if let Some((r, _)) = self.apps.get(&key).cloned() {"#,
+        new: r#"        if let Some((r, _, cut)) = self.apps.get(&key).cloned() {
+            self.cut.extend(cut);"#,
     },
     Mutant {
         name: "only the first use of a LET is noted",
@@ -353,6 +355,14 @@ const MUTANTS: &[Mutant] = &[
         file: "engine",
         old: r#"if !plain && !ty.is_known() {"#,
         new: r#"if false {"#,
+    },
+    Mutant {
+        name: "only the first use of f[x] with an unknown type is uncertain",
+        file: "engine",
+        old: r#"self.cut.extend(cut);
+            self.note(v);"#,
+        new: r#"let _ = cut;
+            self.note(v);"#,
     },
     Mutant {
         name: "a range that does not matter hides violations",
