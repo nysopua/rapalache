@@ -19,4 +19,7 @@ CardBad == Cardinality(s) /= 2
 IfOk == IF \E a \in {x, 2}: a > 1 THEN TRUE ELSE FALSE
 IfBad == IF \E a \in {x, y}: a > 1 THEN FALSE ELSE TRUE
 EquivOk == (\E a \in {x, 2}: a > 1) <=> TRUE
+
+\* The remainder is never negative, not even for a negative divisor.
+ModOk == (x - 5) % (-3) \in 0..2 /\ (x - 5) = (-3) * ((x - 5) \div (-3)) + (x - 5) % (-3)
 ===========================================================================

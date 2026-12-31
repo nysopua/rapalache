@@ -53,10 +53,9 @@ The original is the referee: expected results come from Apalache, never from rap
   It also replays each counterexample, and checks that it is a shortest one. With `--apalache=path/to/apalache-mc`, it compares with Apalache as well.
 - `tests/specs` has specs for mistakes that the random ones did not notice when we put them into the code on purpose.
 
-```
-cargo test --release
-python3 tests/fuzz/fuzz.py --count=3000
-```
+- `tests/mutants.py` puts mistakes into a copy of the code, and checks that the tests or the random specs notice each of them.
+
+`scripts/verify.sh` runs the tests and 3000 random specs, and with `--mutants` also the mutants.
 
 ## Differences from Apalache on purpose
 
