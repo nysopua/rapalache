@@ -1,0 +1,10 @@
+{
+  "comment": "How we see that rapalache succeeds. Measured by scripts/verify.sh --goals. Only the person changes max, min and target. Raise min after the number went up, so that it never falls again.",
+  "quint": "0.35.1",
+  "examples": "2cc1e378af2d6099e952de647182488c54e7d4be",
+  "goals": [
+    { "id": "differences", "what": "random specs where rapalache and the explicit search disagree", "max": 0 },
+    { "id": "unnoticed", "what": "mistakes on purpose that no check notices", "max": 0 },
+    { "id": "examples", "what": "official examples of Quint that give an answer without any option", "min": 34, "target": 50 }
+  ]
+}
