@@ -120,13 +120,15 @@ fn tail(s: &[u8]) -> String {
 /// The kind of result for a seed, and the difference if there is one.
 fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
     let mut spec = gen::Gen::new(seed, o.apalache.is_none()).spec();
+    // What a temporal property says about the last state only matters there. So it is not always the one of the longest execution.
+    let length = if spec.prop.is_some() && o.apalache.is_none() { (seed / 3) as usize % (o.length + 1) } else { o.length };
     // Most specs do not need a meaning for the values that TLA+ does not specify, and then the result must be the same.
     let outside = spec.outside.take();
-    let want = match search::search(&spec, o.length) {
+    let want = match search::search(&spec, length) {
         Err(Stop::Outside) => {
             assert!(outside.is_some(), "a condition around it rules this out");
             spec.outside = outside;
-            search::search(&spec, o.length)
+            search::search(&spec, length)
         }
         x => x,
     };
@@ -139,13 +141,14 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
     let (file, itf) = (dir.join(format!("{seed}.json")), dir.join(format!("{seed}.itf.json")));
     std::fs::write(&file, &json).unwrap();
     let what = if spec.prop.is_some() { "--temporal=Prop" } else { "--inv=Inv" };
-    let args = [what.to_string(), format!("--length={}", o.length), file.display().to_string()];
+    let args = [what.to_string(), format!("--length={}", length), file.display().to_string()];
     let mut c = Command::new(&o.bin);
     c.args(["check", "--quiet", "--timeout=20"]).arg(format!("--out-itf={}", itf.display())).args(&args);
     let Some(q) = run(&mut c, Duration::from_secs(60)) else { return ("timeout".into(), None) };
 
     let kind = match want {
         Answer::Ok => "ok",
+        Answer::Undecided => "undecided",
         Answer::Empty => "empty",
         Answer::Violation(_) => "violation",
         Answer::Deadlock(_) => "deadlock",
@@ -172,11 +175,11 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
         let missed = match (got, want) {
             ("unsupported" | "unknown", _) | ("empty", Answer::Empty) => false,
             ("violation", _) => false,
-            ("ok", Answer::Violation(_)) | ("empty" | "failed", _) => true,
+            ("ok", Answer::Violation(_) | Answer::Undecided) | ("empty" | "failed", _) => true,
             ("deadlock", Answer::Deadlock(n)) => steps() < n,
             // It may only be sure of the deadlock, and not of an earlier violation.
             ("deadlock", Answer::Violation(n)) => steps() < n,
-            ("deadlock", Answer::Ok) => true,
+            ("deadlock", Answer::Ok | Answer::Undecided) => true,
             _ => false,
         };
         if missed {
@@ -184,7 +187,12 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
         }
         result = format!("{kind} for one meaning: {got}");
     } else if got == "unsupported" || got == "unknown" {
-        result = got.into();
+        result = match want {
+            Answer::Undecided => "undecided (temporal)".into(),
+            // More caution than needed, but not wrong
+            _ if spec.prop.is_some() => format!("{got} but {kind} (temporal)"),
+            _ => got.into(),
+        };
     } else if got != kind {
         bad = Some(format!("explicit search says {want:?}, rapalache {got}: {}", tail(&q.stderr)));
     } else if let Answer::Violation(steps) | Answer::Deadlock(steps) = want {
@@ -210,10 +218,10 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
             c.args([&args[0], &format!("--length={length}"), &args[2]]);
             c.output().unwrap_or_else(|e| panic!("{apalache}: {e}"))
         };
-        let mut z = ask(o.length);
+        let mut z = ask(length);
         if spec.prop.is_some() && got == "violation" && !before_loop && z.status.code() == Some(0) {
             // For operators inside of each other, Apalache can need the loop a second time.
-            z = ask(2 * o.length);
+            z = ask(2 * length);
         }
         // 255 is a mistake in the input for Apalache. Here, it means one of its limits, such as SUBSET S = {...}.
         if z.status.code() == Some(255) {

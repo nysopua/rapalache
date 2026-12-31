@@ -471,7 +471,29 @@ impl Gen {
                 return self.ex(BOOL, env, 2);
             }
             let v = self.r.pick(vars);
-            let step = match self.r.range(0, 2) {
+            let step = match self.r.range(0, 6) {
+                // The next state inside of a value, a set or a guard, where it is harder to see what the state before decides
+                3 => {
+                    let (c, y) = (self.ex(BOOL, env, 1), self.ex(&v.1, env, 1));
+                    let x = op(&v.1, "IF_THEN_ELSE", vec![c, prime(&v), y]);
+                    op(BOOL, self.r.pick(&["EQ", "NE"]), vec![x, self.ex(&v.1, env, 1)])
+                }
+                4 => {
+                    let x = self.fresh();
+                    let s = op(&set(&v.1), "SET_ENUM", vec![prime(&v), self.ex(&v.1, env, 1)]);
+                    let p = self.ex(BOOL, &with(env, &[(&x, &v.1)]), 2);
+                    op(BOOL, self.r.pick(&["EXISTS3", "FORALL3"]), vec![name(&v.1, &x), s, p])
+                }
+                5 => {
+                    let c = op(BOOL, "EQ", vec![prime(&v), self.ex(&v.1, env, 1)]);
+                    let (x, y) = (self.ex(BOOL, env, 1), self.ex(BOOL, env, 1));
+                    if self.r.chance(0.5) { op(BOOL, "CASE_OTHER", vec![y, c, x]) } else { op(BOOL, "IF_THEN_ELSE", vec![c, x, y]) }
+                }
+                6 => {
+                    let one = |g: &mut Self| op(BOOL, "EQ", vec![prime(&v), g.ex(&v.1, env, 1)]);
+                    let (x, y) = (one(self), one(self));
+                    op(BOOL, self.r.pick(&["AND", "OR"]), vec![x, y])
+                }
                 0 => op(BOOL, "UNCHANGED", vec![name(&v.1, &v.0)]),
                 1 => op(BOOL, "EQ", vec![prime(&v), self.ex(&v.1, env, 1)]),
                 _ => op(BOOL, "SET_IN", vec![prime(&v), self.ex(&set(&v.1), env, 2)]),

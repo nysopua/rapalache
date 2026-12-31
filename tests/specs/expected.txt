@@ -192,6 +192,13 @@
 12 LastState --length=2 --next=Loop --temporal=Inside
 0 LastState --length=2 --next=Loop --temporal=Choose
 0 LastState --length=2 --next=Loop --temporal=ChooseTemporal
+12 LastState --length=2 --next=Loop --temporal=AllIn
+12 LastState --length=2 --next=Loop --temporal=Both
+12 LastState --length=2 --next=Loop --temporal=SomeInOk
+12 LastState --length=2 --next=Loop --temporal=AllInOk
+0 LastState --length=2 --next=Loop --temporal=BetweenOk
+12 LastState --length=2 --next=Loop --temporal=InsideOk
+12 LastState --length=2 --next=Loop --temporal=ArmsSame
 # No step is possible after x = 3, where Apalache gives 0 for all of them. The results follow from the definition in README.md.
 12 LastState --no-deadlock --length=2 --temporal=CaseOther
 0 LastState --no-deadlock --length=2 --temporal=CaseOtherOk
@@ -199,6 +206,17 @@
 12 LastState --no-deadlock --length=2 --temporal=IfStep
 0 LastState --no-deadlock --length=2 --temporal=IfStepOk
 12 LastState --no-deadlock --length=2 --temporal=IfTemporal
-0 LastState --no-deadlock --length=2 --temporal=Inside
+75 LastState --no-deadlock --length=2 --temporal=Inside
 0 LastState --no-deadlock --length=2 --temporal=Choose
 0 LastState --no-deadlock --length=2 --temporal=ChooseTemporal
+75 LastState --no-deadlock --length=2 --temporal=SomeIn
+75 LastState --no-deadlock --length=2 --temporal=AllIn
+75 LastState --no-deadlock --length=2 --temporal=Both
+0 LastState --no-deadlock --length=2 --temporal=SomeInOk
+0 LastState --no-deadlock --length=2 --temporal=AllInOk
+0 LastState --no-deadlock --length=2 --temporal=BetweenOk
+0 LastState --no-deadlock --length=2 --temporal=InsideOk
+12 LastState --no-deadlock --length=2 --temporal=ArmsSame
+75 Mixed --length=0 --temporal=parts
+12 Mixed --length=2 --temporal=parts
+0 Mixed --length=2 --temporal=partsOk

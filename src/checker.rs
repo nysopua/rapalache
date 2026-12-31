@@ -74,6 +74,8 @@ struct Run<'a> {
     /// Where the states depend on a value of which only a part is translated (see `Engine::note`), and where an invariant does.
     vague_states: Option<String>,
     vague_inv: Option<String>,
+    /// Where a temporal property may be violated whatever the next state is, but this is not known.
+    undecided: Option<String>,
     /// During a question about loops: when the last state is the same as each of the earlier ones.
     loops: Vec<Bool>,
 }
@@ -147,7 +149,7 @@ pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
     }
     p.set_u32("random_seed", 0);
     solver.set_params(&p).map_err(|e| Error::Input(format!("Z3 refuses its parameters: {e:?}")))?;
-    let mut r = Run { opt, e: Engine::default(), solver, path: vec![], vars: m.vars.clone(), consts: m.consts.clone(), vague_states: None, vague_inv: None, loops: vec![] };
+    let mut r = Run { opt, e: Engine::default(), solver, path: vec![], vars: m.vars.clone(), consts: m.consts.clone(), vague_states: None, vague_inv: None, undecided: None, loops: vec![] };
     r.e.variants = m.variants();
 
     let result = r.search(cinit, &assumes, &init, &next, &invs, &props);
@@ -163,7 +165,14 @@ pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
              It is f[x] for an x outside of the domain, Head(<<>>), a CHOOSE without a witness, or a..b with such a number. \
              It matters for {place}. A condition before it helps, such as x \\in DOMAIN f (in Quint: f.keys().contains(x))"
         )),
-        None => result,
+        None => match (&result, r.undecided) {
+            (Ok(Outcome::NoError | Outcome::TooShort(_) | Outcome::NoLoop(_)), Some(place)) => unsupported(format!(
+                "a temporal property that may be wrong in the last state whatever comes next, where this cannot be worked out. \
+                 It matters for {place}. It helps to move conditions about the current state out of values, sets and guards, \
+                 as in `x < 3 /\\ x' > x`"
+            )),
+            _ => result,
+        },
     }
 }
 
@@ -319,6 +328,16 @@ impl Run<'_> {
                     if let Err(o) = self.note(&maybe, false, || format!("the temporal property {} after step {last}", p.name)) {
                         return Ok(Err(o));
                     }
+                }
+            }
+        }
+        if self.undecided.is_none() {
+            let open = p.undecided(&mut self.e, &self.path)?;
+            if open.as_bool() != Some(false) {
+                match self.ask(&open, None) {
+                    Query::No => (),
+                    Query::Yes(_) => self.undecided = Some(format!("the temporal property {} after step {last}", p.name)),
+                    Query::Unknown(w) => return Ok(Err(Outcome::Unknown(w))),
                 }
             }
         }

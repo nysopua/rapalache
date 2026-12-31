@@ -13,6 +13,9 @@ module Mixed {
   temporal named = always({ val small = x < 3  small and next(x) > x })
   temporal same = always((x < 3) iff (x < 3 and next(x) > x))
   temporal isUp = always(x < 3 implies next(x) > x)
+  // Both parts are possible alone, but not together.
+  temporal parts = always(next(x) > x) and always(next(x) < x)
+  temporal partsOk = always(next(x) > x) and always(next(x) < x + 5)
   temporal can = always(enabled(up3))
   temporal zero = always(eventually(x == 0))
   temporal differ = zero != zero

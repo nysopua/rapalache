@@ -488,6 +488,8 @@ fn holds(spec: &Spec, s: &State) -> Res<bool> {
 struct Run<'a> {
     states: &'a [State],
     back: Option<usize>,
+    /// Supposed to come after the last state. What comes after it is not known.
+    then: Option<&'a State>,
     outside: Option<u64>,
 }
 
@@ -513,7 +515,7 @@ impl Run<'_> {
     /// Does the property hold from state i on? `None` if this depends on what comes after the last state.
     /// There, a comparison that reads the next state is never known.
     fn holds(&self, e: &Ex, bound: &[Bound], i: usize) -> Res<Option<bool>> {
-        let next = self.states.get(i + 1);
+        let next = self.states.get(i + 1).or(self.then);
         // Without a next state, only the parts that read it are not known. The others can decide the result, so go into it.
         if !is_temporal(e) && (next.is_some() || !uses_next(e)) {
             return atom(e, bound, &Scope::State(&self.states[i], self.outside), next).map(|v| Some(v.bool()));
@@ -539,7 +541,7 @@ impl Run<'_> {
             "AND" => all(a.iter().map(|x| at(x, i)), true)?,
             "OR" => known(all(a.iter().map(|x| Ok(known(at(x, i)?))), true)?),
             "IMPLIES" => known(all([at(&a[0], i), at(&a[1], i).map(known)].into_iter(), true)?),
-            "EQUIV" => at(&a[0], i)?.zip(at(&a[1], i)?).map(|(x, y)| x == y),
+            "EQUIV" | "EQ" | "NE" if a[0].ty == Ty::Bool => at(&a[0], i)?.zip(at(&a[1], i)?).map(|(x, y)| (x == y) != (o == "NE")),
             "IF_THEN_ELSE" => {
                 let (x, y) = (at(&a[1], i)?, at(&a[2], i)?);
                 match at(&a[0], i)? {
@@ -616,11 +618,68 @@ fn violates(spec: &Spec, prop: &Ex, path: &[State]) -> Res<bool> {
     let last = path.len() - 1;
     let loops = (0..last).filter(|&i| path[i] == path[last]).map(Some);
     for back in [None].into_iter().chain(loops) {
-        if (Run { states: path, back, outside: spec.outside }).holds(prop, &[], 0)? == Some(false) {
+        if (Run { states: path, back, then: None, outside: spec.outside }).holds(prop, &[], 0)? == Some(false) {
             return Ok(true);
         }
     }
     Ok(false)
+}
+
+/// Is the property violated with every next state that this tries? Then it may be violated whatever comes next, also where
+/// `violates` does not see it, because that looks at each comparison alone. This takes the meaning of the property as it is,
+/// and knows nothing about its form.
+fn undecided(spec: &Spec, prop: &Ex, path: &[State]) -> Res<bool> {
+    let last = path.last().unwrap();
+    let mut tries = vec![State::new()];
+    for (n, t) in &spec.vars {
+        let mut vs = vec![last[n].clone()];
+        vs.extend(path.iter().map(|s| s[n].clone()).chain(some_values(t)));
+        tries = tries.iter().flat_map(|s| vs.iter().map(move |v| with(s, n, v.clone()))).collect();
+    }
+    for s in &tries {
+        match (Run { states: path, back: None, then: Some(s), outside: spec.outside }).holds(prop, &[], 0) {
+            Ok(Some(false)) => (),
+            // Without a value there, it is not known to be violated.
+            Ok(_) | Err(Stop::Unspecified | Stop::Outside) => return Ok(false),
+            Err(x) => return Err(x),
+        }
+    }
+    Ok(true)
+}
+
+/// Some values of a type, among them those that differ from all that a small spec mentions.
+fn some_values(t: &Ty) -> Vec<Val> {
+    let few = |t: &Ty| some_values(t).into_iter().take(4).collect::<Vec<_>>();
+    let pairs = |a: &Ty, b: &Ty| few(a).into_iter().flat_map(|x| few(b).into_iter().map(move |y| (x.clone(), y))).collect::<Vec<_>>();
+    match t {
+        Ty::Int => [0, 1, -1, 2, -2, 3, 4, 5, -3, -4, 6, 7, 8, 9, 50, -50].map(Val::Int).to_vec(),
+        Ty::Bool => vec![Val::Bool(true), Val::Bool(false)],
+        Ty::Str => ["u", "v", "w", "other"].map(|s| Val::Str(s.into())).to_vec(),
+        Ty::Set(t) => {
+            let one = some_values(t);
+            let mut r = vec![Val::Set(BTreeSet::new()), Val::Set(one.iter().cloned().collect())];
+            r.extend(one.iter().map(|x| Val::Set(BTreeSet::from([x.clone()]))));
+            r.extend(pairs(t, t).into_iter().map(|(x, y)| Val::Set(BTreeSet::from([x, y]))));
+            r
+        }
+        Ty::Seq(t) => {
+            let mut r = vec![Val::Seq(vec![])];
+            r.extend(some_values(t).into_iter().map(|x| Val::Seq(vec![x])));
+            r.extend(pairs(t, t).into_iter().map(|(x, y)| Val::Seq(vec![x, y])));
+            r
+        }
+        Ty::Fun(k, v) => {
+            let mut r = vec![Val::Fun(BTreeMap::new())];
+            r.extend(some_values(v).into_iter().map(|y| Val::Fun(some_values(k).into_iter().map(|x| (x, y.clone())).collect())));
+            r.extend(pairs(k, v).into_iter().map(|p| Val::Fun(BTreeMap::from([p]))));
+            r
+        }
+        Ty::Tup(ts) => ts.iter().fold(vec![vec![]], |r, t| r.iter().flat_map(|x| few(t).into_iter().map(move |y| [&x[..], &[y]].concat())).collect()).into_iter().map(Val::Tup).collect(),
+        Ty::Rec(ts) => ts.iter().fold(vec![BTreeMap::new()], |r, (n, t)| {
+            r.iter().flat_map(|x| few(t).into_iter().map(move |y| { let mut x = x.clone(); x.insert(n.to_string(), y); x })).collect()
+        }).into_iter().map(Val::Rec).collect(),
+        Ty::Var(ts) => ts.iter().flat_map(|(n, t)| some_values(t).into_iter().map(|x| Val::Var(n.to_string(), Box::new(x)))).collect(),
+    }
 }
 
 const MAX_PATHS: usize = 1500;
@@ -632,6 +691,7 @@ fn search_paths(spec: &Spec, prop: &Ex, length: usize) -> Res<Answer> {
     if paths.is_empty() {
         return Ok(Answer::Empty);
     }
+    let mut open = false;
     for step in 0..=length {
         if paths.len() > MAX_PATHS {
             return Err(Stop::TooLarge);
@@ -640,6 +700,7 @@ fn search_paths(spec: &Spec, prop: &Ex, length: usize) -> Res<Answer> {
             if violates(spec, prop, p)? {
                 return Ok(Answer::Violation(step));
             }
+            open = open || undecided(spec, prop, p)?;
         }
         if step == length {
             break;
@@ -654,12 +715,15 @@ fn search_paths(spec: &Spec, prop: &Ex, length: usize) -> Res<Answer> {
             return Ok(Answer::Deadlock(step));
         }
     }
-    Ok(Answer::Ok)
+    Ok(if open { Answer::Undecided } else { Answer::Ok })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Answer {
     Ok,
+    /// No violation is certain, but a temporal property may be violated in a last state whatever comes next.
+    /// So "no error" would be wrong.
+    Undecided,
     /// `Init` allows no state.
     Empty,
     /// After so many steps, and not earlier
@@ -716,7 +780,7 @@ pub fn replay(spec: &Spec, trace: &[State], back: Option<usize>, violation: bool
         return Ok(Some("the last state is not the one that the loop starts with".into()));
     }
     if let (true, Some(p)) = (violation, &spec.prop) {
-        let run = Run { states: trace, back, outside: spec.outside };
+        let run = Run { states: trace, back, then: None, outside: spec.outside };
         let ok = run.holds(p, &[], 0)? == Some(false);
         return Ok((!ok).then(|| "the trace does not violate the temporal property".into()));
     }

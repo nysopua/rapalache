@@ -1123,7 +1123,7 @@ impl Engine {
 
     /// A value of a type, about which nothing is known. But sets, functions and sequences have only a few elements.
     /// Use `unspecified` for the result of an operator.
-    fn anything(&mut self, ty: &Ty) -> Res<Id> {
+    pub fn anything(&mut self, ty: &Ty) -> Res<Id> {
         let d = self.default(ty)?;
         self.arbitrary(d, ty)
     }

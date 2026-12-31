@@ -448,8 +448,8 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "a CASE says nothing about the last state",
         file: "temporal",
-        old: "(\"CASE\" | \"CASE_OTHER\", _) => already(&case_as_or(o, a), neg),",
-        new: "",
+        old: "one(already(&case_as_or(o, a), neg), op(Ty::Bool, \"AND\", arms.map(|x| already(x, neg)).collect()))",
+        new: "{ let _ = arms; boolean(false) }",
     },
     Mutant {
         name: "a condition without a prime is read twice for the last state",
@@ -462,6 +462,24 @@ const MUTANTS: &[Mutant] = &[
         file: "temporal",
         old: "F::And(vec![go(x, false)?, go(y, false)?]),",
         new: "",
+    },
+    Mutant {
+        name: "nothing is said about a last state that cannot be decided",
+        file: "checker",
+        old: "if open.as_bool() != Some(false) {",
+        new: "if false {",
+    },
+    Mutant {
+        name: "one next state that violates the property is enough to refuse it",
+        file: "temporal",
+        old: "return Ok(no);\n            }\n            all.push(b);",
+        new: "return Ok(no);\n            }\n            all.push(b);\n            if i == 0 { break; }",
+    },
+    Mutant {
+        name: "it is not tried whether the property fails with every next state",
+        file: "temporal",
+        old: "if !tries.contains(&next) {",
+        new: "if false {",
     },
     Mutant {
         name: "only the last temporal property counts",
