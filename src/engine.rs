@@ -73,6 +73,8 @@ pub fn bind_defs(env: &Env, defs: &[Rc<Def>]) -> Env {
     env
 }
 
+/// How many elements of `Engine::pool` there are for each type. More of them find more violations, but take more time.
+const POOL: usize = 2;
 const MAX_POWERSET: usize = 12;
 const MAX_FUNCTIONS: usize = 5_000;
 const MAX_PRODUCT: usize = 200_000;
@@ -102,8 +104,11 @@ pub struct Engine {
     ids: HashMap<V, Id>,
     eqs: HashMap<(Id, Id), Bool>,
     /// Results of `f[x]` and `SetAsFun(S)`, which can have choices, but have to be the same each time.
-    /// The type is in the key because empty sequences of all types are the same cell.
-    apps: HashMap<(Id, Id, Ty), (Id, Bool)>,
+    /// The type is in the key if only the type says what the result looks like: empty sequences of all types are the same cell.
+    apps: HashMap<(Id, Id, Option<Ty>), (Id, Bool)>,
+    /// For each type, elements about which nothing is known. All sets and functions that TLA+ does not specify share them.
+    /// With new ones for each, the sets would double with each step of `f' = [f EXCEPT ![i] = f[i] \union {x}]`.
+    pool: HashMap<Ty, Vec<Id>>,
     as_fun: HashMap<Id, Id>,
     /// Definitions that are the same in all states, by their address. The expression is kept, so the address stays its own.
     constants: HashMap<*const Ex, (E, Id, Bool)>,
@@ -120,14 +125,21 @@ pub struct Engine {
     pub side: Vec<Bool>,
     /// Conditions under which the translation has only some of the values that are possible: if TLA+ does not specify a set,
     /// a function or a sequence, it can have any number of elements, but here only a few. A violation is still a
-    /// violation then, but its absence says nothing. If none of them holds, nothing is missing. See `watch`.
+    /// violation then (except for `cut`), but its absence says nothing. If none of them holds, nothing is missing. See `watch`.
     vague: Vec<Bool>,
+    /// When a range or a sequence does not have elements that it must have, since nothing limits its length. This is not one of
+    /// the values that are possible, so a violation does not count then. Unlike `vague`, it does not say whether that matters.
+    pub cut: Vec<Bool>,
     pub consts: State,
     pub cur: State,
     pub next: State,
 }
 
 // ------------------------------------------------ terms, simplified as they are built
+
+fn t_any() -> Bool {
+    Bool::fresh_const("any")
+}
 
 fn t(b: bool) -> Bool {
     Bool::from_bool(b)
@@ -709,7 +721,12 @@ impl Engine {
 
     /// `f[x]` for a function or a sequence. Outside of the domain, nothing is known about the result.
     fn apply(&mut self, f: Id, x: Id, ty: &Ty) -> Res<Id> {
-        let key = (f, x, ty.clone());
+        let shape = match self.cell(f) {
+            V::Fun(ps) => !ps.is_empty(),
+            V::Seq(xs, _) => !xs.is_empty(),
+            _ => false,
+        };
+        let key = (f, x, (!shape).then(|| ty.clone()));
         if let Some((r, v)) = self.apps.get(&key).cloned() {
             self.note(v);
             return Ok(r);
@@ -1084,15 +1101,15 @@ impl Engine {
         }
     }
 
-    /// A value of a type, about which nothing is known. But sets, functions and sequences have at most one element.
+    /// A value of a type, about which nothing is known. But sets, functions and sequences have only a few elements.
     /// Use `unspecified` for the result of an operator.
     fn anything(&mut self, ty: &Ty) -> Res<Id> {
         let d = self.default(ty)?;
         self.arbitrary(d, ty)
     }
 
-    /// A value about which nothing is known, but its shape: a set has at most as many elements as `like`, or one if that
-    /// is empty, and so on. So the caller has to `note` when it is used, as `unspecified` does.
+    /// A value about which nothing is known, but its shape: a set has some of the elements of `like` and of `pool`, and
+    /// so on. So the caller has to `note` when it is used, as `unspecified` does.
     /// The type may be unknown. Then the tags of a variant come from the only type in the spec that has those of `like`.
     fn arbitrary(&mut self, like: Id, ty: &Ty) -> Res<Id> {
         let unknown = Ty::Other("unknown".into());
@@ -1119,24 +1136,33 @@ impl Engine {
             }
             (V::Set(es), _) => {
                 let t = if let Ty::Set(t) = ty { t } else { &unknown };
-                let mut out: Vec<_> = es.into_iter().map(|(e, _)| self.arbitrary(e, t).unwrap_or(e)).collect();
-                if out.is_empty() {
-                    out.extend(self.anything(t).ok());
-                }
-                return Ok(self.add_set(out.into_iter().map(|e| (e, Bool::fresh_const("any")))));
+                let all: Vec<Id> = es.into_iter().map(|e| e.0).chain(self.pool(t)).collect();
+                let all: Vec<_> = all.into_iter().map(|e| (e, t_any())).collect();
+                return Ok(self.add_set(all));
             }
             (V::Fun(ps), _) => {
                 let (s, t) = if let Ty::Fun(s, t) = ty { (&**s, &**t) } else { (&unknown, &unknown) };
                 let mut out = vec![];
-                for (k, v, _) in ps {
-                    out.push((self.arbitrary(k, s).unwrap_or(k), self.arbitrary(v, t)?, Bool::fresh_const("any")));
+                for (k, v, g) in ps {
+                    // Not in more places than before, so that the arguments stay different.
+                    out.push((k, self.arbitrary(v, t)?, and([g, t_any()])));
                 }
-                if out.is_empty() {
-                    if let (Ok(k), Ok(v)) = (self.anything(s), self.anything(t)) {
-                        out.push((k, v, Bool::fresh_const("any")));
+                for k in self.pool(s) {
+                    let v = match out.first() {
+                        _ if out.iter().any(|p| p.0 == k) => continue,
+                        Some(p) => self.arbitrary(p.1, t)?,
+                        None => match self.anything(t) {
+                            Ok(v) => v,
+                            Err(_) => break,
+                        },
+                    };
+                    let mut c = vec![t_any()];
+                    for (l, _, h) in &out {
+                        c.push(not(&and([h.clone(), self.equal(k, *l)?])));
                     }
+                    out.push((k, v, and(c)));
                 }
-                return self.function(out);
+                V::Fun(out)
             }
             (V::Seq(xs, _), _) => {
                 let t = if let Ty::Seq(t) = ty { t } else { &unknown };
@@ -1180,6 +1206,16 @@ impl Engine {
             _ => return unsupported(format!("a value of type {ty:?} about which nothing is known")),
         };
         Ok(self.add(v))
+    }
+
+    /// Some elements of a type about which nothing is known. None if the type is not known.
+    fn pool(&mut self, ty: &Ty) -> Vec<Id> {
+        if let Some(r) = self.pool.get(ty) {
+            return r.clone();
+        }
+        let r: Vec<Id> = (0..POOL).filter_map(|_| self.anything(ty).ok()).collect();
+        self.pool.insert(ty.clone(), r.clone());
+        r
     }
 
     fn default(&mut self, ty: &Ty) -> Res<Id> {
@@ -1473,6 +1509,7 @@ impl Engine {
         let some = self.compare("LE", a, b);
         let unlimited = self.is_unlimited(a) || self.is_unlimited(b);
         let (Some(from), Some(to)) = (self.limits(a), self.limits(b)) else {
+            self.cut.push(some.clone());
             self.note(some);
             return Ok(vec![]);
         };
@@ -1482,7 +1519,9 @@ impl Engine {
         if unlimited {
             let less = self.compare("LT", a, &Int::from_i128(from));
             let more = self.compare("GT", b, &Int::from_i128(to));
-            self.note(and([some, or([less, more])]));
+            let cut = and([some, or([less, more])]);
+            self.cut.push(cut.clone());
+            self.note(cut);
         }
         if from > to {
             return Ok(vec![]);

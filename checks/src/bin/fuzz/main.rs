@@ -117,11 +117,21 @@ fn tail(s: &[u8]) -> String {
 
 /// The kind of result for a seed, and the difference if there is one.
 fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
-    let spec = gen::Gen::new(seed, o.apalache.is_none()).spec();
+    let mut spec = gen::Gen::new(seed, o.apalache.is_none()).spec();
+    // Most specs do not need a meaning for the values that TLA+ does not specify, and then the result must be the same.
+    let outside = spec.outside.take();
     let want = match search::search(&spec, o.length) {
+        Err(Stop::Outside) => {
+            assert!(outside.is_some(), "a condition around it rules this out");
+            spec.outside = outside;
+            search::search(&spec, o.length)
+        }
+        x => x,
+    };
+    let want = match want {
         Ok(x) => x,
         Err(Stop::TooLarge) => return ("too large".into(), None),
-        Err(Stop::Unspecified) => return ("unspecified".into(), None),
+        Err(Stop::Unspecified | Stop::Outside) => return ("unspecified".into(), None),
     };
     let json = ir::module(&spec).to_string();
     let (file, itf) = (dir.join(format!("{seed}.json")), dir.join(format!("{seed}.itf.json")));
@@ -157,7 +167,9 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
             ("violation", _) => false,
             ("ok", Answer::Violation(_)) | ("empty" | "failed", _) => true,
             ("deadlock", Answer::Deadlock(n)) => steps() < n,
-            ("deadlock", Answer::Ok | Answer::Violation(_)) => true,
+            // It may only be sure of the deadlock, and not of an earlier violation.
+            ("deadlock", Answer::Violation(n)) => steps() < n,
+            ("deadlock", Answer::Ok) => true,
             _ => false,
         };
         if missed {

@@ -38,12 +38,19 @@ Stuck ==
   \/ x = 0 /\ x' = 3 /\ UNCHANGED <<s, rest>>
   \/ x = 3 /\ Cardinality(f[x]) = 4 /\ UNCHANGED <<x, s, rest>>
 
+\* The condition is in the action, and f[x] is only used inside of the domain.
+Guarded == x' \in 1..3 /\ (x \in DOMAIN f => s' = f[x]) /\ s' \in SUBSET {1, 2} /\ UNCHANGED rest
+\* Each step reads and writes f, so the possible elements of f must not double each time.
+Grow == \E i \in {1, 2}, v \in {1, 2}: f' = [f EXCEPT ![i] = f[i] \union {v}] /\ x' = i /\ UNCHANGED <<s, empty, g, q, h>>
+
 SetBad == x = 0 \/ 7 \notin f[x]
 EmptyBad == x = 0 \/ 7 \notin empty[x]
 FunBad == x = 0 \/ 7 \notin DOMAIN g[x]
 SeqBad == x = 0 \/ Len(q[x]) = 0 \/ q[x][1] /= 7
 ChooseBad == x = 0 \/ 7 \notin (CHOOSE c \in {{x}, {x + 1}}: x > 5)
 TakeBad == 7 \notin s
+\* Two unknown elements in a set that has one inside of the domain
+TwoBad == x = 0 \/ ~({7, 8} \subseteq f[x])
 \* These need more elements than rapalache tries.
 CardBad == x = 0 \/ Cardinality(f[x]) /= 5
 LenBad == x = 0 \/ Len(q[x]) /= 7
@@ -53,6 +60,14 @@ HeadBad == x = 0 \/ Cardinality(Head(NoSets)) /= 5
 RangeBad == x = 0 \/ Cardinality(1..h[x]) /= 7
 LetBad == LET y == f[x] IN x = 0 \/ Cardinality(y) /= 5
 TakeCardBad == Cardinality(s) /= 5
+\* The first use is guarded, and the second is not.
+TwiceBad == (x \in DOMAIN f => Cardinality(f[x]) = 1) = (x = 0 \/ Cardinality(f[x]) /= 5)
+OrBad == {i \in {3}: i = 5 \/ Cardinality(f[i]) = 5} = {}
+FarRangeBad == Cardinality(1..h[5]) /= 7
+\* The range does not matter, but it is never complete.
+CutBad == ~(x = 3 /\ (x = 3 \/ Cardinality(h[5]..(h[5] + 1)) = 0))
+\* This is true, but the range can have more numbers than rapalache tries. This must not look like a violation.
+RangeCardOk == h[x] > 0 => Cardinality(1..h[x]) = h[x]
 \* Here, the value does not matter.
 InOk == x \in DOMAIN f => Cardinality(f[x]) = 1
 OrderOk == Cardinality(f[x]) = 1 \/ x \notin DOMAIN f
@@ -64,6 +79,8 @@ MapOk == Cardinality({f[i]: i \in DOMAIN f}) = 2
 LetOk == LET y == f[x] IN x \in DOMAIN f => Cardinality(y) = 1
 ExceptOk == DOMAIN [f EXCEPT ![x] = f[x] \union {3}] = {1, 2}
 RangeOk == x \in DOMAIN h => Cardinality(1..h[x]) = x
+GrowOk == x = 0 \/ Cardinality(f[x]) <= 2
+GuardedOk == s \subseteq {1, 2}
 TakeOk == Cardinality(s) <= 1
 \* Both sequences are empty, but their elements have different types.
 HeadOk == Head(NoInts) = Head(NoInts) /\ (x > 5 => Head(NoSets) = {})

@@ -59,7 +59,7 @@
 12 Ranges --no-deadlock --length=3 --inv=ProductBad
 0 Ranges --no-deadlock --length=3 --inv=SeqOk
 12 Ranges --no-deadlock --length=3 --inv=SeqBad
-# A set, a function or a sequence that TLA+ does not specify. Apalache 0.62.3 gives the same
+# A set, a function or a sequence that TLA+ does not specify. Apalache 0.62.3 gives the same (for GuardedOk, if s' \in SUBSET {1, 2} comes first)
 12 Outside --no-deadlock --length=2 --next=Next --inv=SetBad
 12 Outside --no-deadlock --length=2 --next=Next --inv=FunBad
 12 Outside --no-deadlock --length=2 --next=Next --inv=SeqBad
@@ -77,16 +77,26 @@
 0 Outside --no-deadlock --length=2 --next=Next --inv=RangeOk
 0 Outside --no-deadlock --length=2 --next=Next --inv=HeadOk
 0 Outside --no-deadlock --length=2 --next=TakeInside --inv=TakeOk
-# Apalache 0.62.3 misses this one. Any set is possible, so also one with 7 in it
+0 Outside --no-deadlock --length=2 --next=Guarded --inv=GuardedOk
+0 Outside --no-deadlock --length=10 --next=Grow --inv=GrowOk
+# Apalache 0.62.3 misses these. Any set is possible, so also one with 7, or with 7 and 8
 12 Outside --no-deadlock --length=2 --next=Next --inv=EmptyBad
-# These are violated, and rapalache has to refuse them (75) if it does not find it. Apalache 0.62.3 finds LenBad and RangeBad, and misses the others
+12 Outside --no-deadlock --length=2 --next=Next --inv=TwoBad
+# These are violated in TLA+, but rapalache does not find that, so it has to refuse them (75). Apalache 0.62.3 finds LenBad, RangeBad, FarRangeBad and
+# CutBad, and misses the others
 75 Outside --no-deadlock --length=2 --next=Next --inv=LenBad
 75 Outside --no-deadlock --length=2 --next=Next --inv=RangeBad
+75 Outside --no-deadlock --length=2 --next=Next --inv=FarRangeBad
+75 Outside --no-deadlock --length=2 --next=Next --inv=CutBad
 75 Outside --no-deadlock --length=2 --next=Next --inv=CardBad
 75 Outside --no-deadlock --length=2 --next=Next --inv=FunCardBad
 75 Outside --no-deadlock --length=2 --next=Next --inv=ChooseCardBad
 75 Outside --no-deadlock --length=2 --next=Next --inv=HeadBad
 75 Outside --no-deadlock --length=2 --next=Next --inv=LetBad
+75 Outside --no-deadlock --length=2 --next=Next --inv=TwiceBad
+75 Outside --no-deadlock --length=2 --next=Next --inv=OrBad
 75 Outside --no-deadlock --length=2 --next=Take --inv=TakeCardBad
+# This one holds, also for Apalache 0.62.3. rapalache cannot tell, and must not report a violation
+75 Outside --no-deadlock --length=2 --next=Next --inv=RangeCardOk
 # Apalache 0.62.3 reports a deadlock, but a set with four elements allows a step
 75 Outside --length=2 --next=Stuck

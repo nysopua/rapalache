@@ -57,7 +57,12 @@ If such a value is a set, a function or a sequence, rapalache tries only a few e
 and the result can depend on the other elements, it refuses the spec instead of saying that there is no error. The same holds for `a..b` if a or b is
 such a value. A condition such as `x \in DOMAIN f` before `f[x]` avoids this.
 
-One limit: a fold over a set takes the elements in one order only. So if the result depends on the order, a violation can be missed.
+Three limits, all as in Apalache:
+
+- A fold over a set takes the elements in one order only. So if the result depends on the order, a violation can be missed.
+- A `CASE` for which no condition holds has the value of its last arm, `Tail(<<>>)` is `<<>>`, and `SubSeq` takes only the places that the sequence has.
+  TLA+ allows other values, so a violation that needs them is missed.
+- `f[x]` and `f[y]` can differ if x and y are equal and outside of the domain. So a violation can be reported that is none.
 
 ## How it is tested
 
@@ -66,7 +71,7 @@ The original is the referee: expected results come from Apalache, never from rap
 - `tests/apalache` has the integration tests of Apalache that need only the features above, with the results that Apalache documents.
 - `tests/quint` has examples of Quint. Each Boolean value that they define is checked as an invariant, with the results of Apalache 0.62.3.
 - `checks/src/bin/fuzz` makes random specs, and compares the result with a simple explicit-state search, which knows nothing about SMT.
-  It also replays each counterexample, and checks that it is a shortest one. A quarter of the specs use values that TLA+ does not specify.
+  It also replays each counterexample, and checks that it is a shortest one. Some specs use values that TLA+ does not specify.
   There, the search takes one of the meanings that TLA+ allows, and rapalache must not miss an error in it. With `--apalache=path/to/apalache-mc`, it compares with Apalache as well.
 - `tests/specs` has specs for mistakes that the random ones did not notice when we put them into the code on purpose.
 - `checks/src/bin/mutants.rs` puts mistakes into a copy of the code, and checks that the tests or the random specs notice each of them.
@@ -95,8 +100,8 @@ and `tests/specs/Unspecified.tla` checks them:
   ([apalache#3503](https://github.com/apalache-mc/apalache/issues/3503), also in 0.63.0).
 - `s[i]` outside of the sequence, and a `CHOOSE` without a witness, can be any value or only a default one, depending on how the spec is
   written (`apalache-bmc-024` and `025` in [fuzztla](https://github.com/tlaplus/fuzztla), also in 0.63.0). Here, it is always any value.
-- If `f[x]` outside of the domain is a set or a function, it has at most as many elements as the values of `f`, so that violations are missed,
-  and a deadlock can be reported where a step is possible. rapalache refuses these (`tests/specs/Outside.tla`).
+- If `f[x]` outside of the domain is a set or a function, it has only about as many elements as the values of `f`, so that violations are missed,
+  and a deadlock can be reported where a step is possible. rapalache finds or refuses these (`tests/specs/Outside.tla`).
   On the other hand, Apalache finds violations that need a longer sequence or a longer `1..f[x]` there, where rapalache only refuses.
 - It computes `(-2) % (-3)` as -2, but `x % (-3)` for x = -2 as 1. The source of its development version gives 1 for both, as rapalache does.
 

@@ -226,7 +226,7 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "an implication forgets one case",
         file: "trans",
-        old: "alternatives(vec![not(&a[0]), a[1].clone()])",
+        old: "alternatives(vec![not(&a[0]), and(a.clone())])",
         new: "alternatives(vec![a[1].clone()])",
     },
     Mutant {
@@ -313,25 +313,28 @@ const MUTANTS: &[Mutant] = &[
         new: r#""#,
     },
     Mutant {
-        name: "an unknown set is empty if its example is",
+        name: "an unknown set has no other elements than its example",
         file: "engine",
-        old: r#"                    out.extend(self.anything(t).ok());
-                }
-                return"#,
-        new: r#"                }
-                return"#,
+        old: r#"es.into_iter().map(|e| e.0).chain(self.pool(t)).collect()"#,
+        new: r#"es.into_iter().map(|e| e.0).collect()"#,
     },
     Mutant {
-        name: "an unknown set has only elements of its example",
-        file: "engine",
-        old: r#"self.arbitrary(e, t).unwrap_or(e)"#,
-        new: r#"{ let _ = t; e }"#,
+        name: "a violation counts even if a range is cut off",
+        file: "checker",
+        old: r#"let whole: Vec<Bool> = self.e.cut.iter().map(not).collect();"#,
+        new: r#"let whole: Vec<Bool> = vec![];"#,
+    },
+    Mutant {
+        name: "no violation because a range is cut off",
+        file: "checker",
+        old: r#"if !self.e.cut.is_empty() {"#,
+        new: r#"if false {"#,
     },
     Mutant {
         name: "f[x] is the same for all types",
         file: "engine",
-        old: r#"let key = (f, x, ty.clone());"#,
-        new: r#"let key = (f, x, Ty::Int);"#,
+        old: r#"let key = (f, x, (!shape).then(|| ty.clone()));"#,
+        new: r#"let key = { let _ = shape; (f, x, None) };"#,
     },
     Mutant {
         name: "a deadlock is certain even if the states are vague",

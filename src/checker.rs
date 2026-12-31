@@ -128,7 +128,7 @@ pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
     r.e.variants = m.variants();
 
     let result = r.search(cinit, &assumes, &init, &next, &invs);
-    // A violation is real, but without one, there can be others that need the values that are missing.
+    // A violation is real (see `Engine::cut`), but without one, there can be others that need the values that are missing.
     let vague = match &result {
         Ok(Outcome::Violation(..) | Outcome::Unknown(_)) | Err(Error::Unsupported(_)) => None,
         Ok(Outcome::Deadlock(_)) | Err(_) => r.vague_states,
@@ -400,8 +400,16 @@ impl Run<'_> {
         self.e.next = State::new();
         let (bad, vague) = bad?;
         let bad = and([cond.clone(), bad]);
-        match self.ask(&bad, Some(next)) {
+        let whole: Vec<Bool> = self.e.cut.iter().map(not).collect();
+        let certain = and([bad.clone()].into_iter().chain(whole));
+        match self.ask(&certain, Some(next)) {
             Query::No => {
+                // Without `cut`, this is what was just asked.
+                if !self.e.cut.is_empty() {
+                    if let Err(o) = self.note(&bad, false, || format!("the invariant {} after step {step}", inv.name)) {
+                        return Ok(Err(o));
+                    }
+                }
                 let vague = and([cond.clone(), vague]);
                 Ok(self.note(&vague, false, || format!("the invariant {} after step {step}", inv.name)))
             }

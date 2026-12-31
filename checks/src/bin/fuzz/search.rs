@@ -24,6 +24,8 @@ pub enum Stop {
     TooLarge,
     /// TLA+ does not say what the result is, or Apalache takes any of several.
     Unspecified,
+    /// The same, but `Spec::outside` can give a meaning to it.
+    Outside,
 }
 type Res<T> = Result<T, Stop>;
 
@@ -47,14 +49,14 @@ impl<'a> Scope<'a> {
 
     /// The value of `what`, which TLA+ does not specify. Each number `outside` stands for one of the many meanings that TLA+
     /// allows: some value of the type, and always the same for the same `what`. What is wrong for one of them is wrong.
-    fn unspecified(&self, t: &Ty, what: &[&Val]) -> Val {
+    fn unspecified(&self, t: &Ty, what: &[&Val]) -> Res<Val> {
         match *self {
             Scope::Bind(.., up) => up.unspecified(t, what),
-            Scope::State(_, None) => panic!("a condition around it rules this out"),
+            Scope::State(_, None) => Err(Stop::Outside),
             Scope::State(_, Some(outside)) => {
                 let mut h = DefaultHasher::new();
                 (outside, show(t), format!("{what:?}")).hash(&mut h);
-                any(t, &mut Random::new(h.finish()))
+                Ok(any(t, &mut Random::new(h.finish())))
             }
         }
     }
@@ -284,7 +286,10 @@ pub fn eval(e: &Ex, env: &Scope, next: Option<&State>) -> Res<Val> {
         "Sequences!Len" => Val::Int(v(0)?.seq().len() as i64),
         "Sequences!Head" => {
             let s = v(0)?;
-            s.clone().seq().first().cloned().unwrap_or_else(|| env.unspecified(&e.ty, &[&s, &Val::Int(1)]))
+            match s.clone().seq().first() {
+                Some(x) => x.clone(),
+                None => env.unspecified(&e.ty, &[&s, &Val::Int(1)])?,
+            }
         }
         "Sequences!Tail" => Val::Seq(v(0)?.seq().into_iter().skip(1).collect()),
         "Sequences!Append" => {
@@ -326,7 +331,7 @@ pub fn eval(e: &Ex, env: &Scope, next: Option<&State>) -> Res<Val> {
             let w = v(1)?;
             match w.clone().variant() {
                 (tag, x) if tag == a[0].name() => x,
-                _ => env.unspecified(&e.ty, &[&w]),
+                _ => env.unspecified(&e.ty, &[&w])?,
             }
         }
         "Variants!VariantGetOrElse" => match v(1)?.variant() {
@@ -347,7 +352,10 @@ pub fn eval(e: &Ex, env: &Scope, next: Option<&State>) -> Res<Val> {
                     (Val::Fun(f), x) => f.get(x),
                     _ => panic!("{f:?} is applied to {x:?}"),
                 };
-                r.cloned().unwrap_or_else(|| env.unspecified(&e.ty, &[&f, &x]))
+                match r {
+                    Some(r) => r.clone(),
+                    None => env.unspecified(&e.ty, &[&f, &x])?,
+                }
             }
         },
         "CHOOSE3" => {
@@ -360,9 +368,10 @@ pub fn eval(e: &Ex, env: &Scope, next: Option<&State>) -> Res<Val> {
             }
             let all = Val::Set(good.clone());
             match good.len() {
-                0 => env.unspecified(&e.ty, &[&all]),
+                0 => env.unspecified(&e.ty, &[&all])?,
+                1 => good.pop_first().unwrap(),
                 n => {
-                    let Val::Int(i) = env.unspecified(&Ty::Int, &[&all]) else { unreachable!() };
+                    let Val::Int(i) = env.unspecified(&Ty::Int, &[&all])? else { unreachable!() };
                     good.into_iter().nth(i.rem_euclid(n as i64) as usize).unwrap()
                 }
             }
