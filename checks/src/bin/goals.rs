@@ -3,6 +3,7 @@
 //! A number that could not be measured is a failure too, never a zero. The last line of the output is JSON.
 
 use serde_json::{json, Value as J};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -10,39 +11,80 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const USAGE: &str = "Usage: goals --examples=DIR [--count=3000] [--seed=1] [-- options of cargo for the mutants]
-DIR has the examples of Quint. `quint` has to be in PATH.";
+DIR has the examples of Quint. `quint` has to be in PATH.
+       goals --pins   prints the versions of Quint and of its examples";
 
 /// The value of a goal, out of how many, and what to say about it.
 type Measured = Result<(u64, u64, String), String>;
 
-fn output(c: &mut Command) -> Result<String, String> {
+/// The last line that a check prints. It exits with 0 if it found nothing wrong, and with 1 if it did.
+fn last_line(c: &mut Command) -> Result<(String, Option<i32>), String> {
     let o = c.stderr(Stdio::inherit()).output().map_err(|e| format!("{c:?}: {e}"))?;
-    Ok(String::from_utf8_lossy(&o.stdout).into_owned())
+    let text = String::from_utf8_lossy(&o.stdout);
+    print!("{text}");
+    Ok((text.trim_end().lines().last().unwrap_or("").to_string(), o.status.code()))
 }
 
-/// The number before `word` in the last line, such as 3 in "3 differences".
-fn number(text: &str, word: &str) -> Result<u64, String> {
-    let last = text.trim_end().lines().last().unwrap_or("");
-    let words: Vec<&str> = last.split([' ', ',', ';']).filter(|w| !w.is_empty()).collect();
-    words
-        .windows(2)
-        .find(|w| w[1] == word)
-        .and_then(|w| w[0].parse().ok())
-        .ok_or_else(|| format!("no number of {word} in {last:?}"))
+/// The numbers before the words in a line, such as 3 in "3 differences".
+fn numbers(line: &str) -> Vec<(u64, String)> {
+    let parts = line.split([',', ';']).filter_map(|p| p.trim().split_once(' '));
+    parts.filter_map(|(n, word)| Some((n.parse().ok()?, word.to_string()))).collect()
+}
+
+fn number(line: &str, word: &str) -> Result<u64, String> {
+    let found = numbers(line).into_iter().find(|(_, w)| w == word);
+    found.map(|(n, _)| n).ok_or_else(|| format!("no number of {word} in {line:?}"))
+}
+
+fn same_as_exit(wrong: u64, code: Option<i32>) -> Result<(), String> {
+    if code == Some((wrong > 0) as i32) { Ok(()) } else { Err(format!("{wrong} wrong, but the exit code is {code:?}")) }
+}
+
+/// Only the specs that got two answers count. If too many got none, 0 differences would say nothing.
+fn read_fuzz(line: &str, code: Option<i32>, count: u64) -> Result<(u64, u64), String> {
+    let wrong = number(line, "differences")?;
+    same_as_exit(wrong, code)?;
+    let answers = ["ok", "empty", "violation", "deadlock"];
+    let compared = numbers(line).iter().filter(|(_, w)| answers.contains(&w.as_str())).map(|(n, _)| n).sum();
+    if compared == 0 || compared * 10 < count * 9 {
+        return Err(format!("only {compared} of {count} specs were compared: {line}"));
+    }
+    Ok((wrong, compared))
+}
+
+fn read_mutants(line: &str, code: Option<i32>) -> Result<(u64, u64), String> {
+    let (all, missed) = (number(line, "mutants")?, number(line, "not noticed")?);
+    same_as_exit(missed, code)?;
+    if all == 0 { Err("no mutant was tried".into()) } else { Ok((missed, all)) }
 }
 
 fn differences(dir: &Path, count: u64, seed: u64) -> Measured {
     let (n, s) = (format!("--count={count}"), format!("--seed={seed}"));
-    let text = output(Command::new(dir.join("fuzz")).args([&n, &s, "--keep=target/fuzz"]))?;
-    print!("{text}");
-    Ok((number(&text, "differences")?, count, format!("seed {seed}")))
+    let (line, code) = last_line(Command::new(dir.join("fuzz")).args([&n, &s, "--keep=target/fuzz"]))?;
+    let (wrong, compared) = read_fuzz(&line, code, count)?;
+    Ok((wrong, compared, format!("seed {seed}, {count} made")))
 }
 
 fn unnoticed(dir: &Path, options: &[String]) -> Measured {
-    let text = output(Command::new(dir.join("mutants")).args(options))?;
-    print!("{text}");
-    let missed = number(&text, "not")?;
-    Ok((missed, number(&text, "mutants")?, String::new()))
+    let (line, code) = last_line(Command::new(dir.join("mutants")).args(options))?;
+    let (missed, all) = read_mutants(&line, code)?;
+    Ok((missed, all, String::new()))
+}
+
+/// Whether the value is good enough. A limit that cannot be read is an error, not "no limit".
+fn judge(goal: &J, value: u64) -> Result<bool, String> {
+    let known = ["id", "what", "max", "min", "target"];
+    if let Some(k) = goal.as_object().and_then(|o| o.keys().find(|k| !known.contains(&k.as_str()))) {
+        return Err(format!("unknown key {k:?} in goals.json"));
+    }
+    let limit = |k: &str| match &goal[k] {
+        J::Null => Ok(None),
+        x => x.as_u64().map(Some).ok_or_else(|| format!("{k} in goals.json is not a number from 0: {x}")),
+    };
+    match (limit("max")?, limit("min")?) {
+        (None, None) => Err("this goal has no max and no min".into()),
+        (max, min) => Ok(max.is_none_or(|m| value <= m) && min.is_none_or(|m| value >= m)),
+    }
 }
 
 fn specs(dir: &Path, found: &mut Vec<PathBuf>) -> std::io::Result<()> {
@@ -57,20 +99,28 @@ fn specs(dir: &Path, found: &mut Vec<PathBuf>) -> std::io::Result<()> {
     Ok(())
 }
 
-/// The exit code of rapalache, or `None` if it takes too long.
-fn exit_code(bin: &Path, spec: &Path) -> Option<i32> {
+/// What rapalache says about a spec, with the `quint` of PATH.
+fn try_example(bin: &Path, spec: &Path) -> &'static str {
     let mut c = Command::new(bin);
     c.args(["check", "--length=3", "--quiet"]).arg(spec).stdout(Stdio::null()).stderr(Stdio::null());
-    let mut p = c.spawn().unwrap_or_else(|e| panic!("{c:?}: {e}"));
+    // Its own process group, so that a `quint` that it started ends with it.
+    let mut p = c.env_remove("QUINT").process_group(0).spawn().unwrap_or_else(|e| panic!("{c:?}: {e}"));
     let start = Instant::now();
     loop {
         if let Some(s) = p.try_wait().unwrap() {
-            return s.code();
+            return match s.code() {
+                Some(0 | 12) => "answer",
+                Some(75) => "not supported",
+                Some(124) => "no answer in time",
+                Some(255) => "not started",
+                _ => "crashed",
+            };
         }
         if start.elapsed() > Duration::from_secs(60) {
-            p.kill().unwrap();
+            let _ = Command::new("kill").args(["-KILL", "--", &format!("-{}", p.id())]).status();
+            let _ = p.kill();
             p.wait().unwrap();
-            return None;
+            return "no answer in time";
         }
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -92,12 +142,7 @@ fn examples(dir: &Path, examples: &Path) -> Measured {
         for _ in 0..std::thread::available_parallelism().map_or(2, |n| n.get()) {
             s.spawn(|| {
                 while let Some(x) = all.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let r = match exit_code(&dir.join("rapalache"), x) {
-                        Some(0 | 12) => "answer",
-                        Some(75) => "not supported",
-                        Some(124) | None => "no answer in time",
-                        _ => "not started",
-                    };
+                    let r = try_example(&dir.join("rapalache"), x);
                     results.lock().unwrap().push((r, x));
                 }
             });
@@ -111,11 +156,33 @@ fn examples(dir: &Path, examples: &Path) -> Measured {
             println!("{r:20}{}", x.strip_prefix(examples).unwrap().display());
         }
     }
-    let note = ["not started", "not supported", "no answer in time"].map(|k| format!("{} {k}", count(k))).join(", ");
+    let note = ["not started", "not supported", "no answer in time", "crashed"].map(|k| format!("{} {k}", count(k))).join(", ");
     Ok((count("answer"), all.len() as u64, note))
 }
 
+/// The version of Quint and the commit of its examples.
+fn pins(file: &J) -> Result<String, String> {
+    let pin = |k: &str| {
+        let ok = |x: &&str| !x.is_empty() && x.chars().all(|c| c.is_ascii_alphanumeric() || ".-".contains(c));
+        file[k].as_str().filter(ok).ok_or_else(|| format!("goals.json does not say which {k}"))
+    };
+    Ok(format!("{} {}", pin("quint")?, pin("examples")?))
+}
+
 fn main() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let file = std::fs::read_to_string(root.join("goals.json")).expect("goals.json");
+    let file: J = serde_json::from_str(&file).expect("goals.json");
+    if std::env::args().skip(1).eq(["--pins"]) {
+        match pins(&file) {
+            Ok(p) => println!("{p}"),
+            Err(e) => {
+                eprintln!("{e}");
+                exit(2)
+            }
+        }
+        return;
+    }
     let (mut count, mut seed, mut dir, mut cargo) = (3000, 1, None, vec![]);
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -134,13 +201,14 @@ fn main() {
         eprintln!("{USAGE}");
         exit(2)
     };
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-    let file = std::fs::read_to_string(root.join("goals.json")).expect("goals.json");
-    let file: J = serde_json::from_str(&file).expect("goals.json");
+    let goals = file["goals"].as_array().expect("goals");
+    for id in ["differences", "unnoticed", "examples"] {
+        assert!(goals.iter().any(|g| g["id"] == id), "goals.json has no goal {id}");
+    }
     let programs = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
 
     let (mut report, mut bad) = (vec![], false);
-    for g in file["goals"].as_array().expect("goals") {
+    for g in goals {
         let id = g["id"].as_str().expect("id");
         println!("== {}", g["what"].as_str().expect("what"));
         let r = match id {
@@ -149,9 +217,9 @@ fn main() {
             "examples" => examples(&programs, &dir),
             _ => Err("nothing measures this goal".into()),
         };
+        let r = r.and_then(|(value, of, note)| Ok((value, of, note, judge(g, value)?)));
         report.push(match r {
-            Ok((value, of, note)) => {
-                let ok = g["max"].as_u64().is_none_or(|m| value <= m) && g["min"].as_u64().is_none_or(|m| value >= m);
+            Ok((value, of, note, ok)) => {
                 bad |= !ok;
                 println!("{}: {value} of {of} {note}", if ok { "ok" } else { "WORSE" });
                 json!({"id": id, "value": value, "of": of, "note": note, "ok": ok})
@@ -165,4 +233,47 @@ fn main() {
     }
     println!("{}", J::Array(report));
     exit(bad as i32);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn differences_need_specs_that_were_compared() {
+        let good = "395 deadlock, 1108 empty, 762 ok, 9 unspecified, 726 violation; 0 differences";
+        assert_eq!(read_fuzz(good, Some(0), 3000), Ok((0, 2991)));
+        assert!(read_fuzz(good, Some(101), 3000).is_err());
+        assert!(read_fuzz("1 unspecified, 299 unsupported; 0 differences", Some(0), 300).is_err());
+        assert!(read_fuzz("200 ok, 100 timeout; 0 differences", Some(0), 300).is_err());
+        assert!(read_fuzz("; 0 differences", Some(0), 0).is_err());
+        assert!(read_fuzz("seed 5: x", Some(101), 300).is_err());
+        assert_eq!(read_fuzz("300 ok; 2 differences", Some(1), 300), Ok((2, 300)));
+    }
+
+    #[test]
+    fn mutants_need_mutants() {
+        assert_eq!(read_mutants("38 mutants, 2 not noticed", Some(1)), Ok((2, 38)));
+        assert!(read_mutants("0 mutants, 0 not noticed", Some(0)).is_err());
+        assert!(read_mutants("38 mutants, 0 not noticed", Some(1)).is_err());
+        assert!(read_mutants("", Some(0)).is_err());
+    }
+
+    #[test]
+    fn a_limit_that_cannot_be_read_is_an_error() {
+        assert_eq!(judge(&json!({"max": 0}), 0), Ok(true));
+        assert_eq!(judge(&json!({"max": 0}), 1), Ok(false));
+        assert_eq!(judge(&json!({"min": 34, "target": 50}), 33), Ok(false));
+        assert_eq!(judge(&json!({"min": 34}), 34), Ok(true));
+        for g in [json!({"max": "0"}), json!({"Max": 0, "min": 0}), json!({"min": 34.0}), json!({"max": -1}), json!({})] {
+            assert!(judge(&g, 5).is_err(), "{g}");
+        }
+    }
+
+    #[test]
+    fn versions_are_never_empty() {
+        assert_eq!(pins(&json!({"quint": "0.35.1", "examples": "2cc1"})).unwrap(), "0.35.1 2cc1");
+        assert!(pins(&json!({"quint": "0.35.1"})).is_err());
+        assert!(pins(&json!({"quint": "", "examples": "2cc1"})).is_err());
+    }
 }

@@ -41,11 +41,13 @@ echo "== build and tests"
 cargo build --release ${features[@]+"${features[@]}"}
 cargo test --release ${features[@]+"${features[@]}"}
 cargo build --release -p checks
+cargo test --release -p checks --bin goals
 if [ -n "$goals" ]; then
-  version=$(sed -n 's/^ *"quint": "\(.*\)",$/\1/p' goals.json) commit=$(sed -n 's/^ *"examples": "\(.*\)",$/\1/p' goals.json)
+  read -r version commit < <(target/release/goals --pins)
   tools=$PWD/target/quint-$version examples=$PWD/target/examples-$commit
   [ -e "$tools/node_modules/.bin/quint" ] || npm install --silent --no-fund --no-audit --prefix "$tools" "@informalsystems/quint@$version"
-  if [ ! -e "$examples/examples" ]; then
+  # A download that stopped halfway would give fewer examples.
+  if [ "$(git -C "$examples" rev-parse HEAD 2>&1)" != "$commit" ] || [ -n "$(git -C "$examples" status --porcelain)" ]; then
     rm -rf "$examples"
     git init -q "$examples"
     git -C "$examples" fetch -q --depth 1 https://github.com/informalsystems/quint.git "$commit"
