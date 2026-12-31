@@ -75,6 +75,11 @@ The original is the referee: expected results come from Apalache, never from rap
 - Powersets can be compared, and stored in variables.
 - `\div` and `%` are the Euclidean ones of SMT-LIB, **as in Apalache**. For a negative divisor, they differ from those of TLA+.
 
+Two results differ from **Apalache 0.62.3**, since it seems to be wrong there. The random specs found both, and the explicit search agrees with rapalache:
+
+- With `S == {Variant("A", FALSE), Variant("B", x)}`, it reports no error for the invariant `Cardinality(VariantFilter("A", S)) > 100`.
+- It computes `(-2) % (-3)` as -2, but `x % (-3)` for x = -2 as 1. Its development version gives 1 for both, as rapalache does.
+
 ## How it works
 
 The encoding is the one of Apalache ([Konnov, Kukovec, Tran: TLA+ Model Checking Made Symbolic](https://dl.acm.org/doi/10.1145/3360549)):

@@ -9,6 +9,9 @@ Run `scripts/verify.sh`. It builds, runs the tests, and compares random specs wi
   `ev`), and add a mutant to `tests/mutants.py`. Then run `scripts/verify.sh --mutants`, which takes some minutes.
 - If the original Apalache is at hand, add `--apalache=path/to/apalache-mc`. It needs Java.
 
+  Differences where the explicit search agrees with rapalache can be mistakes of Apalache. README.md lists the known ones
+  (`VariantFilter`, division of negative constants). Make a small TLA+ spec before you say so.
+
 If there is a difference, the spec is in `target/fuzz/<seed>.json`. Find the cause, and never change an expected result to make a check pass:
 expected results come from Apalache or the explicit search. Turn the case into a small spec in `tests/specs`.
 
