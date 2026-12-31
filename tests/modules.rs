@@ -132,6 +132,7 @@ fn an_observation_that_is_not_there_is_a_mistake() {
     assert!(err.contains("Name 'nope' not found (given with --observation)"), "{err}");
     assert_eq!(run("observe --observation=high --main=other").0, 255);
     assert_eq!(run("observe --observation=high --inv=zero").0, 255);
+    assert_eq!(run("observe --observation=high --inductive-invariant=zero").0, 255);
 }
 
 #[test]
@@ -164,4 +165,33 @@ fn the_main_module_has_only_some_observations() {
     assert_eq!(code, 0, "{out}{err}");
     assert_eq!(run("partly --observation=low --observation=high --length=1").0, 1);
     assert_eq!(run("partly --observation=low --observation=high --main=partly").0, 255);
+}
+
+/// Apalache gives 0, 0, 0 for the three questions about `Even`, 0, 0, 12 for `Even` with `small` and for `Any`, and 0, 12
+/// for `Three`.
+#[test]
+fn an_inductive_invariant() {
+    // `notThree` is declared with `invariant`, so it is checked without being named.
+    let (code, out, err) = run("induct --inductive-invariant=Even");
+    assert_eq!(code, 0, "{out}{err}");
+    has(&out, &["The outcome is: NoError (in any number of steps, since Even is an inductive invariant)"]);
+    for (options, why) in [
+        ("--inductive-invariant=Even --inv=small", "does not follow"),
+        ("--inductive-invariant=Any", "does not follow"),
+        ("--inductive-invariant=Three", "a step breaks"),
+    ] {
+        let (code, out, err) = run(&format!("induct {options}"));
+        assert_eq!(code, 12, "{options}: {out}{err}");
+        assert!(out.lines().last().unwrap().contains(why), "{options}: {out}");
+    }
+    let (code, out, err) = run("induct --inductive-invariant=Nope");
+    assert_eq!(code, 255, "{out}{err}");
+    assert!(err.contains("Name 'Nope' not found"), "{err}");
+}
+
+/// Apalache gives 0 for each of the three questions.
+#[test]
+fn an_inductive_invariant_of_an_instance() {
+    let (code, out, err) = run("instance --inductive-invariant=Good --inv=safe");
+    assert_eq!(code, 0, "{out}{err}");
 }

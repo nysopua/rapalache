@@ -6,6 +6,7 @@
 
 use rapalache::checker::{check, Options, Outcome};
 use rapalache::ir::{self, Def, Error, Module};
+use std::collections::HashMap;
 use std::path::Path;
 use std::process::Command;
 use std::rc::Rc;
@@ -136,6 +137,63 @@ fn no_observation(e: &str) -> Option<&str> {
     Some(x.split_once("' not found (given with --observation)")?.0)
 }
 
+/// The name that `quint verify` gives to the inductive invariant.
+const INDUCTIVE: &str = "q::inductiveInv";
+
+/// Reads what `quint compile` gave for a module, and `other`, which is the same module with the inductive invariant
+/// instead of the others, because `quint compile` has no option for it. The result has both.
+fn read_both(json: &str, other: &str) -> Result<Module, Error> {
+    // Each has only the definitions that it needs. What has the same name must be the same, up to the numbers of the nodes.
+    let (a, b) = (declarations(json)?, declarations(other)?);
+    let same = |n: &String| n == "q::inv" || a.get(n).is_none_or(|x| *x == b[n]);
+    if let Some(n) = b.keys().find(|n| !same(n)) {
+        return Err(Error::Input(format!("quint compiles {n} in two different ways")));
+    }
+    let (mut m, other) = (ir::read_module(json)?, ir::read_module(other)?);
+    let mut found = false;
+    for d in other.defs {
+        if &*d.name == "q::inv" {
+            found = true;
+            m.defs.push(Rc::new(Def { name: INDUCTIVE.into(), ..(*d).clone() }));
+        } else if !a.contains_key(&*d.name) {
+            m.defs.push(d);
+        }
+    }
+    for (all, more) in [(&mut m.vars, other.vars), (&mut m.consts, other.consts)] {
+        all.extend(more.into_iter().filter(|x| !a.contains_key(&**x)));
+    }
+    // An ASSUME has no name here. A second time does no harm.
+    m.assumes.extend(other.assumes);
+    if found { Ok(m) } else { Err(Error::Input("quint compile left out the inductive invariant".into())) }
+}
+
+/// The declarations of the main module by their names, without the numbers of the nodes.
+fn declarations(json: &str) -> Result<HashMap<String, serde_json::Value>, Error> {
+    fn strip(j: &mut serde_json::Value) {
+        match j {
+            serde_json::Value::Array(a) => a.iter_mut().for_each(strip),
+            serde_json::Value::Object(o) => {
+                o.remove("id");
+                o.values_mut().for_each(strip);
+            }
+            _ => (),
+        }
+    }
+    let mut j = ir::json(json).map_err(|e| Error::Input(e.to_string()))?;
+    let main = j["main"].clone();
+    let modules = j["modules"].as_array_mut().and_then(|ms| ms.iter_mut().find(|m| m["name"] == main));
+    let ds = modules.and_then(|m| m["declarations"].as_array_mut());
+    let ds = ds.ok_or_else(|| Error::Input("the output of quint compile has no main module".into()))?;
+    for d in ds.iter_mut() {
+        strip(d);
+        // Notes about where the definition comes from. They depend on who uses it, and nothing reads them here.
+        if let Some(o) = d.as_object_mut() {
+            ["importedFrom", "hidden", "namespaces", "depth", "doc"].iter().for_each(|k| drop(o.remove(*k)));
+        }
+    }
+    Ok(ds.iter().filter_map(|d| Some((d["name"].as_str()?.to_string(), d.clone()))).collect())
+}
+
 /// Checks a module with `init` and `step`, or with `Init` and `Next` if it does not have both of them.
 /// `usual` says that everybody expects this module, so that only other names are worth a message.
 fn try_module(s: &Spec, module: &str, usual: bool, opt: &Options) -> Tried {
@@ -185,12 +243,19 @@ fn try_module(s: &Spec, module: &str, usual: bool, opt: &Options) -> Tried {
                 return checked(true, Err(Error::Input(e)));
             }
         };
-        let mut m = match ir::read_module(&json) {
+        let m = match &opt.inductive {
+            None => ir::read_module(&json),
+            Some(i) => compile(s, module, init, next, &Options { inv: vec![i.clone()], ..opt.clone() })
+                .map_err(Error::Input)
+                .and_then(|other| read_both(&json, &other)),
+        };
+        let mut m = match m {
             Ok(m) => m,
             Err(e) => return checked(true, Err(e)),
         };
         // `quint compile` gives these names to what it was told to check.
         let mut o = Options { init: "q::init".into(), next: "q::step".into(), inv: vec![], ..opt.clone() };
+        o.inductive = opt.inductive.as_ref().map(|_| INDUCTIVE.into());
         if !opt.observe.is_empty() {
             o.observe = match observations(&mut m, opt.observe.len()) {
                 Ok(names) => names,
@@ -211,7 +276,7 @@ fn try_module(s: &Spec, module: &str, usual: bool, opt: &Options) -> Tried {
         return match result {
             Err(e @ Error::Input(_)) if !m.consts.is_empty() && opt.cinit.is_none() => {
                 // Without a constant in what is checked, or in an ASSUME, the mistake is another one.
-                let used = m.constants_of(&["q::init", "q::step", "q::inv"]);
+                let used = m.constants_of(&["q::init", "q::step", "q::inv", INDUCTIVE]);
                 if used.is_empty() {
                     return checked(!o.inv.is_empty(), Err(e));
                 }

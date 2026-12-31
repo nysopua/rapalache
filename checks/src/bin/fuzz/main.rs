@@ -117,20 +117,27 @@ fn tail(s: &[u8]) -> String {
 
 /// The kind of result for a seed, and the difference if there is one.
 fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
-    let mut spec = gen::Gen::new(seed, o.apalache.is_none()).spec();
+    let mut gen = gen::Gen::new(seed, o.apalache.is_none());
+    // Apalache has no option for an inductive invariant.
+    let inductive = seed % 5 == 3 && o.apalache.is_none();
+    let mut spec = if inductive { gen.inductive() } else { gen.spec() };
     // Some specs look for an observation. A state satisfies it if it violates the invariant that is its negation.
     // Not `seed % 4`, which decides about the values that TLA+ does not specify: both have to come together, too.
-    let obs = (seed / 4 % 4 == 3).then(|| spec.inv.clone());
+    let obs = (!inductive && seed / 4 % 4 == 3).then(|| spec.inv.clone());
     if let Some(e) = &obs {
         spec.inv = ir::op(&ir::Ty::Bool, "NOT", vec![e.clone()]);
     }
+    let search = |spec: &ir::Spec| match &spec.ind {
+        Some(ind) => search::induction(spec, ind),
+        None => search::search(spec, o.length),
+    };
     // Most specs do not need a meaning for the values that TLA+ does not specify, and then the result must be the same.
     let outside = spec.outside.take();
-    let want = match search::search(&spec, o.length) {
+    let want = match search(&spec) {
         Err(Stop::Outside) => {
             assert!(outside.is_some(), "a condition around it rules this out");
             spec.outside = outside;
-            search::search(&spec, o.length)
+            search(&spec)
         }
         x => x,
     };
@@ -148,6 +155,7 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
     let mut c = Command::new(&o.bin);
     c.args(["check", "--quiet", "--timeout=20"]).arg(format!("--out-itf={}", itf.display())).args(&args);
     c.arg(if obs.is_some() { "--observation=Obs" } else { "--inv=Inv" });
+    c.args(inductive.then_some("--inductive-invariant=Ind"));
     let Some(q) = run(&mut c, Duration::from_secs(60)) else { return ("timeout".into(), None) };
 
     let kind = match want {
@@ -155,7 +163,11 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
         Answer::Empty => "empty",
         Answer::Violation(_) => "violation",
         Answer::Deadlock(_) => "deadlock",
+        Answer::NotAtStart => "not at the start",
+        Answer::NotKept => "not kept",
+        Answer::NotImplied => "not implied",
     };
+    let says = |t: &str| String::from_utf8_lossy(&q.stdout).contains(t);
     // The exit code of Apalache for the invariant
     let code = match q.status.code() {
         Some(0) if obs.is_some() => Some(12),
@@ -165,7 +177,10 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
     };
     let got = match code {
         Some(0) => "ok",
-        Some(12) if String::from_utf8_lossy(&q.stdout).contains("(deadlock)") => "deadlock",
+        Some(12) if says("does not hold at the start") => "not at the start",
+        Some(12) if says("a step breaks") => "not kept",
+        Some(12) if says("does not follow") => "not implied",
+        Some(12) if says("(deadlock)") => "deadlock",
         Some(12) => "violation",
         Some(75) => "unsupported",
         Some(124) => "unknown",
@@ -186,8 +201,9 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
                 (_, Ok(None)) => true,
                 (_, wrong) => wrong.is_ok(),
             },
-            ("violation", _) => false,
+            ("violation" | "not at the start" | "not kept" | "not implied", _) => false,
             ("ok", Answer::Violation(_)) | ("empty" | "failed", _) => true,
+            ("ok", Answer::NotAtStart | Answer::NotKept | Answer::NotImplied) => true,
             ("deadlock", Answer::Deadlock(n)) => steps() < n,
             // It may only be sure of the deadlock, and not of an earlier violation.
             ("deadlock", Answer::Violation(n)) => steps() < n,
@@ -202,6 +218,11 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
         result = got.into();
     } else if got != kind {
         bad = Some(format!("explicit search says {want:?}, rapalache {got}: {}", tail(&q.stderr)));
+    } else if let (Some(ind), true) = (&spec.ind, want != Answer::Ok && want != Answer::Empty) {
+        match search::replay_induction(&spec, ind, &trace(&spec, &itf), want) {
+            Ok(x) => bad = x,
+            Err(_) => result = "unspecified".into(),
+        }
     } else if let Answer::Violation(steps) | Answer::Deadlock(steps) = want {
         let t = trace(&spec, &itf);
         match search::replay(&spec, &t, got == "violation") {
@@ -229,6 +250,9 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
             bad = Some(format!("Apalache ends with {z}, rapalache with {q}: {}", tail(errors.as_bytes())));
         }
         let _ = std::fs::remove_dir_all(out);
+    }
+    if inductive {
+        result = format!("{result} by induction");
     }
     if let (Some(_), Some(keep)) = (&bad, &o.keep) {
         std::fs::create_dir_all(keep).unwrap();

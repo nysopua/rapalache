@@ -114,6 +114,8 @@ impl<'a> Prep<'a> {
             K::Op(o, _) if &**o == "PRIME" => e.clone(),
             // Shared, so it has to stay the same expression. With --cinit, it can mention a CONSTANT.
             K::Op(o, a) if &**o == "constant" && !mentions(&a[0], names) => e.clone(),
+            // Each case of --cinit gives its own values to the constants, so this is not the same in all of them.
+            K::Op(o, a) if &**o == "constant" => self.prime_names(&a[0], names),
             K::Op(o, a) => mk(e.ty.clone(), K::Op(o.clone(), a.iter().map(|x| self.prime_names(x, names)).collect())),
             K::Let(ds, b) => {
                 let ds = ds

@@ -50,7 +50,8 @@ pub enum V {
 pub type State = HashMap<Rc<str>, Id>;
 
 enum Slot {
-    Cell(Id),
+    /// With the condition under which it is vague
+    Cell(Id, Bool),
     /// A LET definition, which is translated when it is first used.
     /// With the result goes the condition under which it is vague (see `Engine::vague`).
     Lazy(E, Env, OnceCell<(Id, Bool)>),
@@ -63,7 +64,11 @@ pub struct Bind {
 pub type Env = Option<Rc<Bind>>;
 
 pub fn bind(env: &Env, name: &Rc<str>, id: Id) -> Env {
-    Some(Rc::new(Bind { name: name.clone(), slot: Slot::Cell(id), next: env.clone() }))
+    bind_vague(env, name, id, t(false))
+}
+/// Like `bind`, for a value that is vague under a condition.
+pub fn bind_vague(env: &Env, name: &Rc<str>, id: Id, vague: Bool) -> Env {
+    Some(Rc::new(Bind { name: name.clone(), slot: Slot::Cell(id, vague), next: env.clone() }))
 }
 pub fn bind_defs(env: &Env, defs: &[Rc<Def>]) -> Env {
     let mut env = env.clone();
@@ -72,6 +77,21 @@ pub fn bind_defs(env: &Env, defs: &[Rc<Def>]) -> Env {
         env = Some(Rc::new(Bind { name: d.name.clone(), slot, next: env }));
     }
     env
+}
+
+/// The expression of a LET definition, and what it can see.
+fn definition(env: &Env, name: &str) -> Option<(E, Env)> {
+    let mut e = env;
+    while let Some(b) = e {
+        if &*b.name == name {
+            return match &b.slot {
+                Slot::Lazy(x, env, _) => Some((x.clone(), env.clone())),
+                Slot::Cell(..) => None,
+            };
+        }
+        e = &b.next;
+    }
+    None
 }
 
 /// How many elements of `Engine::pool` there are for each type. More of them find more violations, but take more time.
@@ -141,6 +161,9 @@ pub struct Engine {
     pub consts: State,
     pub cur: State,
     pub next: State,
+    /// When the values in `next` are vague. A condition that reads one of them is vague as well then: if it is false for the
+    /// values that are there, it can be true for others.
+    pub vague_next: HashMap<Rc<str>, Bool>,
 }
 
 // ------------------------------------------------ terms, simplified as they are built
@@ -1351,6 +1374,11 @@ impl Engine {
         if let K::Let(ds, b) = &set.k {
             return self.pick(b, &bind_defs(env, ds));
         }
+        if let Some((e, env)) = set.as_name().and_then(|n| definition(env, n)) {
+            if is_lazy(&e) && is_specified(&e) {
+                return self.pick(&e, &env);
+            }
+        }
         match set.as_op() {
             Some(("constant", [s])) if is_lazy(s) => self.pick(s, env),
             // An element of { e: x \in S } is e for some x.
@@ -1652,7 +1680,10 @@ impl Engine {
         while let Some(b) = e {
             if b.name == *n {
                 return match &b.slot {
-                    Slot::Cell(id) => Ok(*id),
+                    Slot::Cell(id, v) => {
+                        self.note(v.clone());
+                        Ok(*id)
+                    }
                     Slot::Lazy(x, env, cache) => {
                         if cache.get().is_none() {
                             let r = self.watch(|e| e.eval(x, env))?;
@@ -1711,6 +1742,9 @@ impl Engine {
             }
             ("PRIME", [x]) => {
                 let n = x.as_name().expect("the preprocessor moves primes to the variables");
+                if let Some(v) = self.vague_next.get(n).cloned() {
+                    self.note(v);
+                }
                 match self.next.get(n) {
                     Some(id) => *id,
                     None => return input(format!("{n}' has no value here")),
@@ -2430,6 +2464,24 @@ fn is_lazy(e: &E) -> bool {
         K::Op(o, a) if &**o == "SET_MAP" => a[1..].chunks(2).any(|p| is_lazy(&p[1])),
         K::Op(o, _) => ops.contains(&&**o),
         _ => false,
+    }
+}
+
+/// Does TLA+ specify the value of `e`, so that two translations of it have the same one? This can say no too often.
+fn is_specified(e: &E) -> bool {
+    match &e.k {
+        K::Op(o, a) => {
+            let ok = match &**o {
+                "FUN_APP" => matches!(a[0].ty, Ty::Tup(_) | Ty::Rec(_)),
+                "EQ" | "NE" | "AND" | "OR" | "NOT" | "LT" | "LE" | "GT" | "GE" | "PLUS" | "MINUS" | "SET_IN" | "SET_NOT_IN"
+                | "TUPLE" | "RECORD" | "SET_ENUM" | "SET_MAP" | "SET_FILTER" | "SET_TIMES" | "SET_UNION2" | "RECORD_SET"
+                | "FUN_SET" | "INT_RANGE" | "SET_POWERSET" | "Variants!Variant" | "constant" => true,
+                _ => false,
+            };
+            ok && a.iter().all(is_specified)
+        }
+        K::Let(ds, b) => is_specified(b) && ds.iter().all(|d| is_specified(&d.body)),
+        _ => true,
     }
 }
 

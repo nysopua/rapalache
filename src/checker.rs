@@ -17,6 +17,8 @@ pub struct Options {
     pub inv: Vec<String>,
     /// Definitions to search for a state where one of them holds. Then nothing else is checked, so `inv` has to be empty.
     pub observe: Vec<String>,
+    /// Shows `inv` for executions of any length, with the help of this invariant. Then `length` does not matter.
+    pub inductive: Option<String>,
     pub cinit: Option<String>,
     pub length: usize,
     pub deadlock: bool,
@@ -30,6 +32,9 @@ pub enum Outcome {
     NoError,
     /// Like NoError, but no execution has `length` steps. The number is that of the longest one.
     TooShort(usize),
+    /// `Options::inductive` is an inductive invariant, and implies all of `inv`. So they hold in any number of steps.
+    Inductive,
+    /// The text says what is violated.
     Violation(Trace, String),
     Deadlock(Trace),
     /// The last state satisfies the definition with this place in `Options::observe`. If no execution of up to `length` steps
@@ -63,6 +68,8 @@ pub enum Value {
 
 struct Run<'a> {
     opt: &'a Options,
+    /// The invariants are known to hold in the first state, because `init` is one of them.
+    assumed: bool,
     e: Engine,
     solver: Solver,
     path: Vec<State>,
@@ -95,14 +102,93 @@ enum Query {
 }
 
 pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
-    let (r, guessed) = check_once(m, opt, false)?;
+    if !opt.observe.is_empty() && !(opt.inv.is_empty() && opt.inductive.is_none()) {
+        return input("a search for an observation checks no invariants");
+    }
+    match &opt.inductive {
+        Some(i) => check_inductive(m, opt, i),
+        None if opt.observe.is_empty() => check_bounded(m, opt, false),
+        None => check_observe(m, opt),
+    }
+}
+
+/// The three questions of `quint verify --inductive-invariant`. Together, they are a proof by induction.
+fn check_inductive(m: &Module, opt: &Options, name: &str) -> Res<Outcome> {
+    let mut prep = Prep::new(m);
+    // At the first state, invariants with primes are not checked, so this would look like a proof.
+    let body = prep.operator(name)?;
+    if has_prime(&body) {
+        return input(format!("the inductive invariant {name} mentions the next state"));
+    }
+    let mut action = false;
+    for i in &opt.inv {
+        let body = prep.operator(i)?;
+        action |= has_prime(&body);
+    }
+    let log = |s: &str| {
+        if !opt.quiet {
+            println!("{s}");
+        }
+    };
+    let base = Options { inductive: None, inv: vec![name.to_string()], ..opt.clone() };
+
+    log("Does the inductive invariant hold at the start?");
+    // With `deadlock`, it is a mistake if there is no first state. Otherwise everything would hold.
+    let r = check_bounded(m, &Options { length: 0, deadlock: true, ..base.clone() }, false)?;
+    match r {
+        Outcome::NoError | Outcome::TooShort(_) => (),
+        Outcome::Violation(t, _) => return Ok(Outcome::Violation(t, "the inductive invariant does not hold at the start".into())),
+        r => return Ok(r),
+    }
+
+    let from = |e| match e {
+        Error::Input(e) if e.contains("no value is assigned") => Error::Input(format!(
+            "{e}\nAn inductive invariant has to say first which values each variable can have, \
+             such as x \\in S (in Quint: x.in(S))"
+        )),
+        e => e,
+    };
+    let start = Options { init: name.to_string(), ..base };
+    log("Does each step keep the inductive invariant?");
+    match check_bounded(m, &Options { length: 1, ..start.clone() }, true).map_err(from)? {
+        Outcome::NoError | Outcome::TooShort(_) => (),
+        Outcome::Violation(t, _) => {
+            let why = "a step breaks the inductive invariant. Maybe no execution reaches the state before it";
+            return Ok(Outcome::Violation(t, why.into()));
+        }
+        r => return Ok(r),
+    }
+
+    if !opt.inv.is_empty() {
+        log("Does the inductive invariant imply the others?");
+        let start = Options { inv: opt.inv.clone(), length: action as usize, ..start };
+        match check_bounded(m, &start, false).map_err(from)? {
+            Outcome::NoError | Outcome::TooShort(_) => (),
+            Outcome::Violation(t, i) => {
+                let why = format!("{i}, and does not follow from the inductive invariant. Maybe no execution reaches this state");
+                return Ok(Outcome::Violation(t, why));
+            }
+            r => return Ok(r),
+        }
+    }
+    Ok(Outcome::Inductive)
+}
+
+/// Checks all executions of up to `length` steps.
+fn check_bounded(m: &Module, opt: &Options, assumed: bool) -> Res<Outcome> {
+    Ok(check_once(m, opt, assumed, false)?.0)
+}
+
+/// Searches for an observation.
+fn check_observe(m: &Module, opt: &Options) -> Res<Outcome> {
+    let (r, guessed) = check_once(m, opt, false, false)?;
     let Outcome::Observed(..) = r else { return Ok(r) };
     if !guessed {
         return Ok(r);
     }
     // Any value where TLA+ specifies none is right for a violation, since it can only find too many. But here it would claim
     // that a state is reached. So there has to be an execution that needs none of these values.
-    match check_once(m, opt, true) {
+    match check_once(m, opt, false, true) {
         Ok((r @ (Outcome::Observed(..) | Outcome::Unknown(_)), _)) => Ok(r),
         _ => unsupported(
             "an observation that is only reached with a value that TLA+ does not specify. It is f[x] for an x outside of the domain, \
@@ -114,7 +200,7 @@ pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
 
 /// With `strict`, an observation only counts if it does not depend on values that TLA+ does not specify, and any other outcome
 /// says nothing. Also returns whether there are such values.
-fn check_once(m: &Module, opt: &Options, strict: bool) -> Res<(Outcome, bool)> {
+fn check_once(m: &Module, opt: &Options, assumed: bool, strict: bool) -> Res<(Outcome, bool)> {
     let mut prep = Prep::new(m);
     let cinit = match &opt.cinit {
         Some(c) => {
@@ -130,9 +216,6 @@ fn check_once(m: &Module, opt: &Options, strict: bool) -> Res<(Outcome, bool)> {
     let next = prep.operator(&opt.next)?;
     let next = transitions(&next, &m.vars, &opt.next)?;
     let assumes = m.assumes.iter().map(|a| prep.expr(a)).collect::<Res<Vec<_>>>()?;
-    if !opt.inv.is_empty() && !opt.observe.is_empty() {
-        return input("a search for an observation checks no invariants");
-    }
     let mut invs = vec![];
     let observe = opt.observe.iter().enumerate().map(|(i, n)| (n, Some(i)));
     for (n, observes) in opt.inv.iter().map(|n| (n, None)).chain(observe) {
@@ -163,7 +246,7 @@ fn check_once(m: &Module, opt: &Options, strict: bool) -> Res<(Outcome, bool)> {
     }
     p.set_u32("random_seed", 0);
     solver.set_params(&p).map_err(|e| Error::Input(format!("Z3 refuses its parameters: {e:?}")))?;
-    let mut r = Run { opt, e: Engine::default(), solver, path: vec![], vars: m.vars.clone(), consts: m.consts.clone(), vague_states: None, vague_inv: None };
+    let mut r = Run { opt, assumed, e: Engine::default(), solver, path: vec![], vars: m.vars.clone(), consts: m.consts.clone(), vague_states: None, vague_inv: None };
     r.e.variants = m.variants();
     r.e.strict = strict;
 
@@ -172,7 +255,7 @@ fn check_once(m: &Module, opt: &Options, strict: bool) -> Res<(Outcome, bool)> {
     let vague = match &result {
         Ok(Outcome::Violation(..) | Outcome::Observed(..) | Outcome::Unknown(_)) | Err(Error::Unsupported(_)) => None,
         Ok(Outcome::Deadlock(_)) | Err(_) => r.vague_states,
-        Ok(Outcome::NoError | Outcome::TooShort(_)) => r.vague_states.or(r.vague_inv),
+        Ok(Outcome::NoError | Outcome::TooShort(_) | Outcome::Inductive) => r.vague_states.or(r.vague_inv),
     };
     match vague {
         Some(place) => unsupported(format!(
@@ -240,7 +323,8 @@ impl Run<'_> {
         for step in 0..=self.opt.length {
             let ts = if step == 0 { init } else { next };
             self.e.next = State::new();
-            let on = match self.enabled(ts, false, invs)? {
+            let known = step == 0 && self.assumed;
+            let on = match self.enabled(ts, false, if known { &[] } else { invs })? {
                 Ok(x) => x,
                 Err(o) => return Ok(o),
             };
@@ -402,6 +486,7 @@ impl Run<'_> {
         let step = self.path.len();
         for (no, tr) in ts.iter().enumerate() {
             self.e.next = State::new();
+            self.e.vague_next.clear();
             let cuts = self.e.cut.len();
             let (mut cond, mut vague) = self.watch_exec(tr, &None)?;
             if self.e.strict {
@@ -420,6 +505,8 @@ impl Run<'_> {
                 continue;
             }
             let next = std::mem::take(&mut self.e.next);
+            // From here on, `vague_states` says it.
+            self.e.vague_next.clear();
             let last = if constants { None } else { Some(&next) };
             match self.ask(&cond, last) {
                 Query::Yes(_) => (),
@@ -488,7 +575,7 @@ impl Run<'_> {
                     return Ok(Err(Outcome::Observed(*t, i)));
                 }
                 self.log(|| format!("State {step}: conjunct {i} of the invariants is violated after transition {no}"));
-                Ok(Err(Outcome::Violation(*t, inv.name.clone())))
+                Ok(Err(Outcome::Violation(*t, format!("{} is violated", inv.name))))
             }
             Query::Unknown(w) => Ok(Err(Outcome::Unknown(w))),
         }
@@ -526,17 +613,20 @@ impl Run<'_> {
         match tr {
             T::Cond(e) => self.e.holds(e, env, false, true),
             T::Assign(v, x) => {
-                let c = self.e.eval(x, env)?;
+                let (c, vague) = self.e.watch(|e| e.eval(x, env))?;
+                self.e.note(vague.clone());
                 self.e.next.insert(v.clone(), c);
+                self.e.vague_next.insert(v.clone(), vague);
                 Ok(Bool::from_bool(true))
             }
-            T::AssignIn(v, s) => match self.e.pick(s, env)? {
-                None => Ok(Bool::from_bool(false)),
-                Some((c, g)) => {
-                    self.e.next.insert(v.clone(), c);
-                    Ok(g)
-                }
-            },
+            T::AssignIn(v, s) => {
+                let (c, vague) = self.e.watch(|e| e.pick(s, env))?;
+                self.e.note(vague.clone());
+                let Some((c, g)) = c else { return Ok(Bool::from_bool(false)) };
+                self.e.next.insert(v.clone(), c);
+                self.e.vague_next.insert(v.clone(), vague);
+                Ok(g)
+            }
             T::And(ts) => {
                 let (mut r, mut vague) = (vec![], vec![]);
                 for x in ts {
@@ -551,17 +641,18 @@ impl Run<'_> {
                 self.e.note(vague_junction(true, &vague));
                 Ok(and(r))
             }
-            T::Exists(x, s, body) => match self.e.pick(s, env)? {
-                None => Ok(Bool::from_bool(false)),
-                Some((c, g)) => {
-                    if g.as_bool() == Some(false) {
-                        return Ok(g);
-                    }
-                    let (b, v) = self.watch_exec(body, &bind(env, x, c))?;
-                    self.e.note(and([g.clone(), v]));
-                    Ok(and([g, b]))
+            T::Exists(x, s, body) => {
+                let (c, vague) = self.e.watch(|e| e.pick(s, env))?;
+                self.e.note(vague.clone());
+                let Some((c, g)) = c else { return Ok(Bool::from_bool(false)) };
+                if g.as_bool() == Some(false) {
+                    return Ok(g);
                 }
-            },
+                // A next value that comes from x is as vague as x.
+                let (b, v) = self.watch_exec(body, &bind_vague(env, x, c, vague))?;
+                self.e.note(and([g.clone(), v]));
+                Ok(and([g, b]))
+            }
             T::Let(ds, body) => self.exec(body, &bind_defs(env, ds)),
         }
     }

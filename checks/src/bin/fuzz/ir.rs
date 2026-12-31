@@ -94,6 +94,8 @@ pub struct Spec {
     pub init: Ex,
     pub next: Ex,
     pub inv: Ex,
+    /// To check with `--inductive-invariant`, if there is one
+    pub ind: Option<Ex>,
     /// If the spec can use values that TLA+ does not specify: a number that decides which ones the search takes.
     pub outside: Option<u64>,
 }
@@ -148,6 +150,7 @@ pub fn module(s: &Spec, obs: Option<&Ex>) -> J {
     for (n, e) in [("Init", &s.init), ("Next", &s.next), ("Inv", &s.inv)].into_iter().chain(obs.map(|e| ("Obs", e))) {
         ds.push(decl(n, e, &mut vec![]));
     }
+    ds.extend(s.ind.iter().map(|e| decl("Ind", e, &mut vec![])));
     json!({"name": "ApalacheIR", "version": "1.0", "description": "https://apalache-mc.org/docs/adr/005adr-json.html",
            "modules": [{"kind": "TlaModule", "name": "Fuzz", "declarations": ds}]})
 }
