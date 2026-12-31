@@ -17,14 +17,6 @@ pub struct Spec {
     pub next: Option<String>,
 }
 
-impl Spec {
-    /// The module of `--main`, or the one with the name of the file, as `quint` does it.
-    pub fn default_module(&self) -> &str {
-        let file = || Path::new(&self.file).file_name().and_then(|n| n.to_str()).unwrap_or("");
-        self.main.as_deref().unwrap_or_else(|| file().strip_suffix(".qnt").unwrap_or(file()))
-    }
-}
-
 /// The result for one module.
 pub struct Checked {
     pub module: String,
@@ -78,8 +70,10 @@ fn compile(s: &Spec, module: &str, init: &str, next: &str, inv: &[String]) -> Re
 
 /// The modules that the file itself defines, without those that it imports from other files.
 fn modules(file: &str) -> Result<Vec<String>, String> {
-    let dir = std::env::temp_dir().join(format!("rapalache-parse-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    // A new directory, so that nobody else can have put something into it.
+    let time = std::time::UNIX_EPOCH.elapsed().map_or(0, |t| t.as_nanos());
+    let dir = std::env::temp_dir().join(format!("rapalache-parse-{}-{time}", std::process::id()));
+    std::fs::create_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let (out, map) = (dir.join("out.json"), dir.join("map.json"));
     let args = [
         "parse".into(),
@@ -89,7 +83,7 @@ fn modules(file: &str) -> Result<Vec<String>, String> {
     ];
     let read = |p: &Path| -> Result<serde_json::Value, String> {
         let s = std::fs::read_to_string(p).map_err(|e| format!("quint parse wrote no {}: {e}", p.display()))?;
-        serde_json::from_str(&s).map_err(|e| format!("{}: {e}", p.display()))
+        ir::json(&s).map_err(|e| format!("{}: {e}", p.display()))
     };
     let r = quint(&args).and_then(|_| Ok((read(&out)?, read(&map)?)));
     let _ = std::fs::remove_dir_all(&dir);
@@ -110,7 +104,8 @@ fn modules(file: &str) -> Result<Vec<String>, String> {
 }
 
 /// Checks a module with `init` and `step`, or with `Init` and `Next` if it does not have both of them.
-fn try_module(s: &Spec, module: &str, opt: &Options) -> Tried {
+/// `usual` says that everybody expects this module, so that only other names are worth a message.
+fn try_module(s: &Spec, module: &str, usual: bool, opt: &Options) -> Tried {
     let skipped = |why: String, error| Tried::Skipped(Skipped { module: module.into(), why, error });
     let mut missing: Vec<String> = vec![];
     let mut first = None;
@@ -148,14 +143,17 @@ fn try_module(s: &Spec, module: &str, opt: &Options) -> Tried {
         if m.defs.iter().any(|d| &*d.name == "q::inv") {
             o.inv = vec!["q::inv".into()];
         }
-        // Say it unless it is what everybody expects.
-        if module != s.default_module() || !missing.is_empty() {
+        if !usual || !missing.is_empty() {
             println!("Checking module {module} with --init={init} --step={next}");
         }
         return match check(&m, &o) {
             Err(e @ Error::Input(_)) if !m.consts.is_empty() && opt.cinit.is_none() => {
-                let names = m.consts.iter().map(|c| &**c).collect::<Vec<_>>().join(", ");
-                skipped(format!("no value for the constants {names}"), e)
+                // Without a constant in what is checked, or in an ASSUME, the mistake is another one.
+                let used = m.constants_of(&["q::init", "q::step", "q::inv"]);
+                if used.is_empty() {
+                    return checked(!o.inv.is_empty(), Err(e));
+                }
+                skipped(format!("no value for the constants {}", used.join(", ")), e)
             }
             r => checked(!o.inv.is_empty(), r),
         };
@@ -164,21 +162,32 @@ fn try_module(s: &Spec, module: &str, opt: &Options) -> Tried {
     skipped(why, Error::Input(first.unwrap_or_default()))
 }
 
-/// Checks the module that is asked for. Without `--main`, this is the one with the name of the file,
-/// or if there is nothing to check in it, all others in the file.
+/// Checks the module of `--main`. Without it, this is the only module of the file, or the one with the name of the file,
+/// as `quint` does it. If there is no such module in the file, or nothing to check in it, all others are checked.
 pub fn check_file(s: &Spec, opt: &Options) -> Result<Report, String> {
     let mut r = Report { checked: vec![], skipped: vec![], left: vec![] };
-    let main = s.default_module();
-    match try_module(s, main, opt) {
-        Tried::Checked(c) => r.checked.push(c),
-        Tried::Skipped(x) => r.skipped.push(x),
+    let mut own = if s.main.is_some() { vec![] } else { modules(&s.file)? };
+    let stem = Path::new(&s.file).file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let stem = stem.strip_suffix(".qnt").unwrap_or(stem);
+    let main = match (&s.main, own.as_slice()) {
+        (Some(m), _) => Some(m.clone()),
+        (None, [only]) => Some(only.clone()),
+        // `quint` would also take a module of another file that has this name.
+        (None, _) => own.iter().find(|m| *m == stem).cloned(),
+    };
+    if let Some(main) = main {
+        own.retain(|m| *m != main);
+        match try_module(s, &main, true, opt) {
+            Tried::Checked(c) => {
+                r.checked.push(c);
+                return Ok(r);
+            }
+            Tried::Skipped(x) => r.skipped.push(x),
+        }
     }
-    if s.main.is_some() || !r.checked.is_empty() {
-        return Ok(r);
-    }
-    let mut rest = modules(&s.file)?.into_iter().filter(|m| m != main);
+    let mut rest = own.into_iter();
     for m in rest.by_ref() {
-        match try_module(s, &m, opt) {
+        match try_module(s, &m, false, opt) {
             Tried::Skipped(x) => r.skipped.push(x),
             Tried::Checked(c) => {
                 let stop = matches!(c.result, Ok(Outcome::Violation(..) | Outcome::Deadlock(_)));

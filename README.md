@@ -15,7 +15,7 @@ With [Quint](https://quint.sh) installed (`npm i -g @informalsystems/quint`), no
 rapalache check --invariant=safety --max-steps=10 spec.qnt
 ```
 
-Without `--main`, this checks the module with the name of the file. If that one has no `init` and `step` (nor `Init` and `Next`), or needs
+Without `--main`, this checks the only module of the file, or the one with the name of the file. If that one has no `init` and `step` (nor `Init` and `Next`), or needs
 values for constants, all other modules of the file that have them are checked, and there is only no error if none of them has one.
 The output says which modules were checked, and which not. With `--inv`, each of them needs this invariant. Otherwise use `--main`.
 

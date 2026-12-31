@@ -31,9 +31,9 @@ fn all_modules_that_can_be_checked() {
     assert_eq!(code, 0, "{out}{err}");
     let checked = ["far", "near", "last"].map(|m| format!("== module {m}, --init=init --step=step"));
     has(&out, &checked.each_ref().map(|s| &**s));
-    has(&out, &["The outcome is: NoError (in all 3 modules)"]);
-    has(&err, &["Not checked: module several, no value for the constants N"]);
-    has(&err, &["Not checked: module library, quint finds no init and no Init"]);
+    has(&out, &["The outcome is: NoError (in all 3 modules that were checked)"]);
+    has(&out, &["Not checked: module several, no value for the constants N"]);
+    has(&out, &["Not checked: module library, quint finds no init and no Init"]);
     // They are in a file that this one imports.
     assert!(!(out + &err).contains("broke"));
 }
@@ -42,7 +42,7 @@ fn all_modules_that_can_be_checked() {
 fn a_violation_in_any_module_counts() {
     let (code, out, err) = run("several --inv=small");
     assert_eq!(code, 12, "{out}{err}");
-    has(&err, &["Not checked: module last, because of the error before"]);
+    has(&out, &["Not checked: module last, because of the error before"]);
     assert!(out.ends_with("The outcome is: Error (in the last of these modules)\n"), "{out}");
 }
 
@@ -64,6 +64,26 @@ fn init_and_next_if_there_is_no_step() {
     has(&out, &["Checking module machine with --init=Init --step=Next"]);
     assert_eq!(run("first --main=machine").0, 0);
     assert_eq!(run("first --inv=zero").0, 12);
+}
+
+/// `quint` would check the module `named` of the file that it imports. Apalache gives 12 for `machine` with `safe`.
+#[test]
+fn a_module_of_another_file_is_not_the_main_one() {
+    assert_eq!(run("named --inv=safe").0, 12);
+}
+
+/// `wrong` has a constant, but the mistake is that its step says nothing about z. Apalache gives 255 for it.
+#[test]
+fn a_constant_does_not_hide_another_mistake() {
+    let (code, out, err) = run("mistake");
+    assert_eq!(code, 255, "{out}{err}");
+}
+
+/// `quint parse` nests an expression deeper than the usual limit of serde_json. Apalache gives 0.
+#[test]
+fn a_long_expression() {
+    let (code, out, err) = run("long");
+    assert_eq!(code, 0, "{out}{err}");
 }
 
 /// With `--main`, nothing else is checked instead.

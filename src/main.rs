@@ -166,14 +166,14 @@ fn run_qnt(spec: &Spec, opt: &Options, out: Option<&str>) -> i32 {
         Ok(r) => r,
         Err(e) => return report(Err(ir::Error::Input(e)), opt, true, out),
     };
-    // The module that was asked for says best what is wrong if nothing can be checked.
     let nothing = r.checked.is_empty();
     for x in &r.skipped {
-        eprintln!("Not checked: module {}, {}", x.module, x.why);
+        println!("Not checked: module {}, {}", x.module, x.why);
     }
     if nothing {
-        let first = r.skipped.into_iter().next().expect("a module is checked or skipped");
-        return report(Err(first.error), opt, true, out);
+        // The module that was asked for says best what is wrong.
+        let first = r.skipped.into_iter().next().map(|x| x.error);
+        return report(Err(first.unwrap_or(ir::Error::Input("the file has no module".into()))), opt, true, out);
     }
     let several = r.checked.len() > 1;
     let mut codes = vec![];
@@ -184,13 +184,13 @@ fn run_qnt(spec: &Spec, opt: &Options, out: Option<&str>) -> i32 {
         codes.push(report(c.result, opt, c.inv, out));
     }
     for m in r.left {
-        eprintln!("Not checked: module {m}, because of the error before");
+        println!("Not checked: module {m}, because of the error before");
     }
     // An error that was found counts, even if another module could not be checked.
     let worst = [12, 255, 75, 124].into_iter().find(|c| codes.contains(c)).unwrap_or(0);
     if several {
         let text = match worst {
-            0 => format!("NoError (in all {} modules)", codes.len()),
+            0 => format!("NoError (in all {} modules that were checked)", codes.len()),
             12 => "Error (in the last of these modules)".into(),
             124 => "Unknown (Z3 gave no answer for some of these modules)".into(),
             _ => "NotChecked (some of these modules cannot be checked)".into(),
