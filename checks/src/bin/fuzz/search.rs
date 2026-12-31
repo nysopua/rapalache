@@ -511,6 +511,7 @@ fn is_temporal(e: &Ex) -> bool {
 
 impl Run<'_> {
     /// Does the property hold from state i on? `None` if this depends on what comes after the last state.
+    /// There, a comparison that reads the next state is never known.
     fn holds(&self, e: &Ex, bound: &[Bound], i: usize) -> Res<Option<bool>> {
         let next = self.states.get(i + 1);
         // Without a next state, only the parts that read it are not known. The others can decide the result, so go into it.
@@ -545,6 +546,14 @@ impl Run<'_> {
                     Some(c) => if c { x } else { y },
                     None => if x == y { x } else { None },
                 }
+            }
+            // One of the arms
+            "CASE" => {
+                let arms = a.chunks(2).map(|p| Ok(known(all([at(&p[0], i), at(&p[1], i)].into_iter(), true)?)));
+                known(all(arms, true)?)
+            }
+            "CASE_OTHER" if a.len() == 3 => {
+                self.holds(&op(&Ty::Bool, "IF_THEN_ELSE", vec![a[1].clone(), a[2].clone(), a[0].clone()]), bound, i)?
             }
             "EXISTS3" | "FORALL3" if next.is_some() || !uses_next(&a[1]) => {
                 let set = atom(&a[1], bound, &Scope::State(&self.states[i], self.outside), None)?.set();

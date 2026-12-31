@@ -442,8 +442,26 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "different temporal formulas are equal",
         file: "temporal",
-        old: "both(one(go(x, false)?, go(y, false)?), one(go(x, true)?, go(y, true)?))",
-        new: "both(one(go(x, true)?, go(y, false)?), one(go(y, true)?, go(x, false)?))",
+        old: "let differ = (o == \"NE\") != neg;\n            let pair",
+        new: "let differ = neg;\n            let pair",
+    },
+    Mutant {
+        name: "a CASE says nothing about the last state",
+        file: "temporal",
+        old: "(\"CASE\" | \"CASE_OTHER\", _) => already(&case_as_or(o, a), neg),",
+        new: "",
+    },
+    Mutant {
+        name: "a condition without a prime is read twice for the last state",
+        file: "temporal",
+        old: "return op(Ty::Bool, o, vec![c.clone(), x, y]);",
+        new: "return both(one(already(c, true), x), one(already(c, false), y));",
+    },
+    Mutant {
+        name: "an IF with temporal branches needs its condition",
+        file: "temporal",
+        old: "F::And(vec![go(x, false)?, go(y, false)?]),",
+        new: "",
     },
     Mutant {
         name: "only the last temporal property counts",

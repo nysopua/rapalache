@@ -128,7 +128,6 @@ fn build(e: &E, neg: bool, lets: &[Rc<Def>], vars: &HashSet<Rc<str>>) -> Res<F> 
         return Ok(F::Atom(close(e, lets), neg));
     }
     let go = |x: &E, n: bool| build(x, n != neg, lets, vars);
-    let both = |x: F, y: F| if neg { F::Or(vec![x, y]) } else { F::And(vec![x, y]) };
     let one = |x: F, y: F| if neg { F::And(vec![x, y]) } else { F::Or(vec![x, y]) };
     let always = |x: F| if neg { F::Eventually(Box::new(x)) } else { F::Always(Box::new(x)) };
     let eventually = |x: F| if neg { F::Always(Box::new(x)) } else { F::Eventually(Box::new(x)) };
@@ -147,17 +146,20 @@ fn build(e: &E, neg: bool, lets: &[Rc<Def>], vars: &HashSet<Rc<str>>) -> Res<F> 
             if (o == "AND") != neg { F::And(parts) } else { F::Or(parts) }
         }
         ("IMPLIES", [x, y]) => one(go(x, true)?, go(y, false)?),
-        // (x => y) /\ (y => x), or x # y
-        ("EQUIV" | "EQ", [x, y]) if x.ty == Ty::Bool => {
-            both(one(go(x, true)?, go(y, false)?), one(go(y, true)?, go(x, false)?))
+        // Both true or both false, or one of each. Never `x \/ ~x` with two copies of x: a CHOOSE can differ between them.
+        ("EQUIV" | "EQ" | "NE", [x, y]) if x.ty == Ty::Bool => {
+            let differ = (o == "NE") != neg;
+            let pair = |n: bool| Ok(F::And(vec![build(x, n, lets, vars)?, build(y, n != differ, lets, vars)?]));
+            F::Or(vec![pair(false)?, pair(true)?])
         }
-        ("NE", [x, y]) if x.ty == Ty::Bool => {
-            both(one(go(x, false)?, go(y, false)?), one(go(x, true)?, go(y, true)?))
-        }
-        // (c => x) /\ (~c => y), and the same with the negations of x and y. This way, it can hold before c is known.
+        // The last case is for a c that is not known yet.
         ("IF_THEN_ELSE", [c, x, y]) => {
             let c = |n: bool| build(c, n, lets, vars);
-            F::And(vec![F::Or(vec![c(true)?, go(x, false)?]), F::Or(vec![c(false)?, go(y, false)?])])
+            F::Or(vec![
+                F::And(vec![c(false)?, go(x, false)?]),
+                F::And(vec![c(true)?, go(y, false)?]),
+                F::And(vec![go(x, false)?, go(y, false)?]),
+            ])
         }
         ("EXISTS3" | "FORALL3", [x, s, p]) => {
             let set = close(s, lets);
@@ -180,6 +182,9 @@ fn build(e: &E, neg: bool, lets: &[Rc<Def>], vars: &HashSet<Rc<str>>) -> Res<F> 
 
 /// A condition about one state that is enough for `e`, or for its negation, whatever the next state is. For example,
 /// `x < 3 /\ x' > x` is certainly false in a state with x = 3. So this can hold in the last state, which has no step after it.
+///
+/// The rule: a comparison (or another operator that is not a Boolean one) that reads the next state is not known, even if one
+/// could work it out, as for `(IF x < 3 THEN x' ELSE 0) > x`. All Boolean operators and quantifiers around it are looked through.
 fn already(e: &E, neg: bool) -> E {
     if !has_prime(e) {
         return if neg { op(Ty::Bool, "NOT", vec![e.clone()]) } else { e.clone() };
@@ -206,8 +211,14 @@ fn already(e: &E, neg: bool) -> E {
             one(both(already(x, false), already(y, differ)), both(already(x, true), already(y, !differ)))
         }
         ("IF_THEN_ELSE", [c, x, y]) => {
-            both(one(already(c, true), already(x, neg)), one(already(c, false), already(y, neg)))
+            let (x, y) = (already(x, neg), already(y, neg));
+            if !has_prime(c) {
+                return op(Ty::Bool, o, vec![c.clone(), x, y]);
+            }
+            let known = one(both(already(c, false), x.clone()), both(already(c, true), y.clone()));
+            one(known, both(x, y))
         }
+        ("CASE" | "CASE_OTHER", _) => already(&case_as_or(o, a), neg),
         ("EXISTS3" | "FORALL3", [x, s, p]) if !has_prime(s) => {
             let o = if (o == "FORALL3") != neg { "FORALL3" } else { "EXISTS3" };
             op(Ty::Bool, o, vec![x.clone(), s.clone(), already(p, neg)])

@@ -477,11 +477,13 @@ impl Gen {
                 _ => op(BOOL, "SET_IN", vec![prime(&v), self.ex(&set(&v.1), env, 2)]),
             };
             // Together with a condition about the state, which can decide it before there is a next one
-            let o = self.r.pick(&["", "", "OR", "OR", "AND", "AND", "IMPLIES", "EQUIV", "IF_THEN_ELSE", "NOT", "EXISTS3", "FORALL3"]);
+            let o = self.r.pick(&["", "", "OR", "OR", "AND", "AND", "IMPLIES", "EQUIV", "IF_THEN_ELSE", "NOT", "EXISTS3", "FORALL3", "CASE", "CASE_OTHER"]);
             return match o {
                 "" => step,
                 "NOT" => op(BOOL, "NOT", vec![op(BOOL, "OR", vec![self.ex(BOOL, env, 2), step])]),
                 "IF_THEN_ELSE" => op(BOOL, o, vec![self.ex(BOOL, env, 2), step, self.ex(BOOL, env, 2)]),
+                "CASE" => op(BOOL, o, vec![self.ex(BOOL, env, 2), step, self.ex(BOOL, env, 2), self.ex(BOOL, env, 2)]),
+                "CASE_OTHER" => op(BOOL, o, vec![self.ex(BOOL, env, 2), self.ex(BOOL, env, 2), step]),
                 "EXISTS3" | "FORALL3" => {
                     let (u, x) = (self.ty(0), self.fresh());
                     let s = self.ex(&set(&u), env, 1);

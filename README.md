@@ -70,13 +70,16 @@ rapalache check --temporal=liveness --max-steps=10 spec.qnt
 ```
 
 A violation is an execution of up to so many steps that either breaks the property whatever comes after it, or comes back to an
-earlier state, so that the steps between them can repeat forever. Three things to know:
+earlier state, so that the steps between them can repeat forever. Four things to know:
 
 - Each step is one of `step` (or `Next`), as in Apalache. TLA+ and TLC also allow that nothing happens any more, and then
   hardly any `eventually` holds without fairness. An execution that cannot go on does not violate an `eventually` here either.
 - Fairness is not supported, neither here nor in Apalache. For Quint, `quint verify --backend tlc` supports it.
 - If no execution comes back to an earlier state, nothing can violate an `eventually`. The output says so, and the exit code is 0 as in Apalache.
   A counter that only grows is a common reason.
+- In a state with no step after it, a comparison that reads the next state is not known. `x < 3 and next(x) > x` is still false for x = 3,
+  but nothing is said about `(if (x < 3) next(x) else 0) > x`. A later step shows a violation of it, so one is missed only
+  if the execution cannot go on. Apalache says nothing about either of them there.
 
 A quantifier with a temporal operator inside needs a set that is the same in all states.
 
@@ -88,7 +91,8 @@ Three limits, all as in Apalache:
 - A `CASE` for which no condition holds has the value of its last arm, `Tail(<<>>)` is `<<>>`, and `SubSeq` takes only the places that the sequence has.
   TLA+ allows other values, so a violation that needs them is missed.
 - `f[x]` and `f[y]` can differ if x and y are equal and outside of the domain. So a violation can be reported that is none.
-  The same holds for a `CHOOSE` with several witnesses, such as `<>(x = CHOOSE y \in {1, 2}: TRUE)`: it can take another one in each state.
+  The same holds for a `CHOOSE` with several witnesses, such as `<>(x = CHOOSE y \in {1, 2}: TRUE)`: it can take another one in each state,
+  and in each place where the property is translated more than once.
 
 ## How it is tested
 

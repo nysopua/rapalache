@@ -182,3 +182,23 @@
 0 Mixed --no-deadlock --length=5 --temporal=same
 0 Mixed --no-deadlock --length=5 --temporal=isUp
 75 Mixed --no-deadlock --length=0 --temporal=can
+# With a loop, as in Apalache
+12 LastState --length=2 --next=Loop --temporal=CaseOther
+12 LastState --length=2 --next=Loop --temporal=CaseOtherOk
+12 LastState --length=2 --next=Loop --temporal=Case
+12 LastState --length=2 --next=Loop --temporal=IfStep
+0 LastState --length=2 --next=Loop --temporal=IfStepOk
+12 LastState --length=2 --next=Loop --temporal=IfTemporal
+12 LastState --length=2 --next=Loop --temporal=Inside
+0 LastState --length=2 --next=Loop --temporal=Choose
+0 LastState --length=2 --next=Loop --temporal=ChooseTemporal
+# No step is possible after x = 3, where Apalache gives 0 for all of them. The results follow from the definition in README.md.
+12 LastState --no-deadlock --length=2 --temporal=CaseOther
+0 LastState --no-deadlock --length=2 --temporal=CaseOtherOk
+12 LastState --no-deadlock --length=2 --temporal=Case
+12 LastState --no-deadlock --length=2 --temporal=IfStep
+0 LastState --no-deadlock --length=2 --temporal=IfStepOk
+12 LastState --no-deadlock --length=2 --temporal=IfTemporal
+0 LastState --no-deadlock --length=2 --temporal=Inside
+0 LastState --no-deadlock --length=2 --temporal=Choose
+0 LastState --no-deadlock --length=2 --temporal=ChooseTemporal
