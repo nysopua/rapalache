@@ -49,10 +49,10 @@ Z3 of your system, or the one in the directory `Z3_LIBRARY_PATH_OVERRIDE`.
 | Functions, sequences | `[x \in S \|-> e]`, `[S -> T]`, `EXCEPT`, `DOMAIN`, `SetAsFun`, the operators of `Sequences`, folds, `MkSeq`, `Repeat` |
 | Logic | quantifiers over sets, `CHOOSE`, `IF`, `CASE`, `LET`, operators with parameters, higher-order operators |
 | Actions | `x' = e`, `x' \in S`, `UNCHANGED`, disjunctions, quantifiers, `IF` and `CASE` over actions |
-| Checks | state invariants, action invariants, deadlocks, `--cinit`, `ASSUME` |
+| Checks | state invariants, action invariants, temporal properties, deadlocks, `--cinit`, `ASSUME` |
 
-**Not yet:** the elements of `a..b` if nothing limits a or b (as for `n \in Int`), `Gen` (`apalache::generate`), recursive operators, temporal properties,
-trace invariants, inductive invariants in one command, `--view`, TLC configuration files, simulation, and reading TLA+ without Apalache.
+**Not yet:** the elements of `a..b` if nothing limits a or b (as for `n \in Int`), `Gen` (`apalache::generate`), recursive operators, fairness (`weakFair`, `WF_x`)
+and `ENABLED`, trace invariants, inductive invariants in one command, `--view`, TLC configuration files, simulation, and reading TLA+ without Apalache.
 rapalache refuses a spec that needs one of these.
 
 `f[x]` for an x outside of the domain can be any value, and so can `Head(<<>>)`, a `CHOOSE` without a witness, and
@@ -60,6 +60,27 @@ rapalache refuses a spec that needs one of these.
 If such a value is a set, a function or a sequence, rapalache tries only a few elements in it. If it finds no violation that way,
 and the result can depend on the other elements, it refuses the spec instead of saying that there is no error. The same holds for `a..b` if a or b is
 such a value. A condition such as `x \in DOMAIN f` before `f[x]` avoids this.
+
+### Temporal properties
+
+`--temporal=NAME` checks a property with `always`, `eventually` and `leadsTo` (`[]`, `<>` and `~>`), also with actions and quantifiers inside:
+
+```
+rapalache check --temporal=liveness --max-steps=10 spec.qnt
+```
+
+A violation is an execution of up to so many steps that either breaks the property whatever comes after it, or comes back to an
+earlier state, so that the steps between them can repeat forever. Three things to know:
+
+- Each step is one of `step` (or `Next`), as in Apalache. TLA+ and TLC also allow that nothing happens any more, and then
+  hardly any `eventually` holds without fairness. An execution that cannot go on does not violate an `eventually` here either.
+- Fairness is not supported, neither here nor in Apalache. For Quint, `quint verify --backend tlc` supports it.
+- If no execution comes back to an earlier state, nothing can violate an `eventually`. The output says so, and the exit code is 0 as in Apalache.
+  A counter that only grows is a common reason.
+
+A quantifier with a temporal operator inside needs a set that is the same in all states.
+
+### Limits
 
 Three limits, all as in Apalache:
 
@@ -77,7 +98,7 @@ The original is the referee: expected results come from Apalache, never from rap
 - `tests/modules` has files with several modules, and what `quint` says about them. The results for each module come from Apalache 0.62.3.
 - `checks/src/bin/fuzz` makes random specs, and compares the result with a simple explicit-state search, which knows nothing about SMT.
   It also replays each counterexample, and checks that it is a shortest one. Some specs use values that TLA+ does not specify.
-  There, the search takes one of the meanings that TLA+ allows, and rapalache must not miss an error in it. With `--apalache=path/to/apalache-mc`, it compares with Apalache as well.
+  There, the search takes one of the meanings that TLA+ allows, and rapalache must not miss an error in it. A third of the specs have a temporal property. With `--apalache=path/to/apalache-mc`, it compares with Apalache as well.
 - `tests/specs` has specs for mistakes that the random ones did not notice when we put them into the code on purpose.
 - `checks/src/bin/mutants.rs` puts mistakes into a copy of the code, and checks that the tests or the random specs notice each of them.
 
@@ -93,6 +114,9 @@ The original is the referee: expected results come from Apalache, never from rap
   that the variables can have, and refuses the spec if there are none, or if there are too many numbers between them.
 - Sets of functions can be expanded, up to 5000 functions.
 - Powersets can be compared, and stored in variables.
+- A temporal property is also violated if the first steps break it whatever comes after them. Apalache needs a loop, so it
+  misses that `[](x < 3)` is wrong for a counter that only grows. It can also need more steps to see that something comes again in a loop.
+- Quantifiers can have temporal operators inside.
 - `\div` and `%` are the Euclidean ones of SMT-LIB, **as in Apalache**. For a negative divisor, they differ from those of TLA+.
 
 Some results differ from **Apalache 0.62.3**, which is wrong there. The random specs found the first and the last, and the explicit search
@@ -108,6 +132,8 @@ and `tests/specs/Unspecified.tla` checks them:
 - If `f[x]` outside of the domain is a set or a function, it has only about as many elements as the values of `f`, so that violations are missed,
   and a deadlock can be reported where a step is possible. rapalache finds or refuses these (`tests/specs/Outside.tla`).
   On the other hand, Apalache finds violations that need a longer sequence or a longer `1..f[x]` there, where rapalache only refuses.
+- If a temporal property has an action outside of all `[]` and `<>`, such as `x' = x + 1` alone, Apalache reads `x'` as `x` at the start.
+  So it reports violations that are none (`FirstStep` in `tests/specs/Temporal.tla`, and `Progress` in Quint's `BinSearch.qnt`).
 - It computes `(-2) % (-3)` as -2, but `x % (-3)` for x = -2 as 1. The source of its development version gives 1 for both, as rapalache does.
 
 ## How it works
@@ -123,6 +149,7 @@ a set is a list of cells that can be its elements, each with a condition for bei
 | `src/prep.rs` | applies operators, moves primes to variables | `tla-pp` |
 | `src/trans.rs` | finds the assignments and splits actions into transitions | `tla-assignments` |
 | `src/engine.rs` | translates to SMT | `tla-bmcmt`: `rules`, `CherryPick`, `LazyEquality`, `Arena` |
+| `src/temporal.rs` | when an execution violates a temporal property | `LoopEncoder`, `TableauEncoder` in `tla-pp` |
 | `src/checker.rs` | the search | `SeqModelChecker`, `TransitionExecutorImpl` |
 
 One thing differs: Apalache makes an SMT constant for each intermediate result, and constrains it. rapalache builds terms, and

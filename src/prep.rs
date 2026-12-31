@@ -2,6 +2,7 @@
 //! down to the state variables. In Apalache, this is spread over the passes Desugarer, Inline and Priming.
 
 use crate::ir::*;
+use crate::temporal::is_temporal_operator;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -62,7 +63,7 @@ pub const UNREADABLE: &str = "rapalache!Unreadable";
 
 const MAX_DEPTH: usize = 2_000;
 
-fn mentions(e: &Ex, names: &HashSet<Rc<str>>) -> bool {
+pub fn mentions(e: &Ex, names: &HashSet<Rc<str>>) -> bool {
     match &e.k {
         K::Name(n) => names.contains(n),
         K::Op(_, a) => a.iter().any(|x| mentions(x, names)),
@@ -417,6 +418,7 @@ impl<'a> Prep<'a> {
             }
             K::Op(o, _) if &**o == "constant" => Ok(e.clone()),
             K::Op(o, _) if &**o == "PRIME" => input("two primes on one expression"),
+            K::Op(o, _) if is_temporal_operator(o) => input("a prime on a temporal formula"),
             K::Op(o, a) => {
                 let a = a.iter().map(|x| self.next_state(x)).collect::<Res<_>>()?;
                 Ok(mk(e.ty.clone(), K::Op(o.clone(), a)))

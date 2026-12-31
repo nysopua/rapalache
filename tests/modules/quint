@@ -6,6 +6,7 @@ for a in "$@"; do
   case $a in
     --main=*|--init=*|--step=*) key=$key-${a#*=} ;;
     --invariant=*) key="$key-$(printf %s "${a#*=}" | tr -d '()')" ;;
+    --temporal=*) key=$key-${a#*=} ;;
     --out=*) out=${a#*=} ;;
     --source-map=*) map=${a#*=} ;;
     *.qnt) file=$(basename "$a" .qnt) ;;

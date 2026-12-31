@@ -4,6 +4,7 @@
 use crate::engine::*;
 use crate::ir::*;
 use crate::prep::{has_prime, Prep};
+use crate::temporal::{is_temporal, Property, Search, Which};
 use crate::trans::{transitions, T};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -15,6 +16,8 @@ pub struct Options {
     pub init: String,
     pub next: String,
     pub inv: Vec<String>,
+    /// Temporal properties
+    pub temporal: Vec<String>,
     pub cinit: Option<String>,
     pub length: usize,
     pub deadlock: bool,
@@ -28,6 +31,9 @@ pub enum Outcome {
     NoError,
     /// Like NoError, but no execution has `length` steps. The number is that of the longest one.
     TooShort(usize),
+    /// Like NoError, but this temporal property says that something happens at some time, and no execution of up to `length`
+    /// steps comes back to one of its states. So there was nothing that could violate it.
+    NoLoop(String),
     Violation(Trace, String),
     Deadlock(Trace),
     /// Z3 gave up, so there may be an error.
@@ -38,6 +44,8 @@ pub struct Trace {
     pub vars: Vec<Rc<str>>,
     pub consts: Vec<Rc<str>>,
     pub states: Vec<HashMap<Rc<str>, Value>>,
+    /// The last state is the same as this earlier one, and the steps between them repeat forever.
+    pub back_to: Option<usize>,
 }
 
 /// A value in a counterexample.
@@ -66,6 +74,8 @@ struct Run<'a> {
     /// Where the states depend on a value of which only a part is translated (see `Engine::note`), and where an invariant does.
     vague_states: Option<String>,
     vague_inv: Option<String>,
+    /// During a question about loops: when the last state is the same as each of the earlier ones.
+    loops: Vec<Bool>,
 }
 
 /// An invariant, split into its conjuncts, with the variables that it reads.
@@ -109,6 +119,9 @@ pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
         if e.ty != Ty::Bool {
             return input(format!("the invariant {n} is not Boolean"));
         }
+        if is_temporal(&e) {
+            return input(format!("{n} is a temporal property and not an invariant. Use --temporal={n}"));
+        }
         let mut parts = vec![];
         split_and(&e, &mut parts);
         for body in parts {
@@ -118,6 +131,15 @@ pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
         }
     }
 
+    let mut props = vec![];
+    for n in &opt.temporal {
+        let e = prep.operator(n)?;
+        if e.ty != Ty::Bool {
+            return input(format!("the temporal property {n} is not Boolean"));
+        }
+        props.push(Property::new(n, &e, &names)?);
+    }
+
     let solver = Solver::new();
     let mut p = Params::new();
     if opt.timeout > 0 {
@@ -125,15 +147,15 @@ pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
     }
     p.set_u32("random_seed", 0);
     solver.set_params(&p).map_err(|e| Error::Input(format!("Z3 refuses its parameters: {e:?}")))?;
-    let mut r = Run { opt, e: Engine::default(), solver, path: vec![], vars: m.vars.clone(), consts: m.consts.clone(), vague_states: None, vague_inv: None };
+    let mut r = Run { opt, e: Engine::default(), solver, path: vec![], vars: m.vars.clone(), consts: m.consts.clone(), vague_states: None, vague_inv: None, loops: vec![] };
     r.e.variants = m.variants();
 
-    let result = r.search(cinit, &assumes, &init, &next, &invs);
+    let result = r.search(cinit, &assumes, &init, &next, &invs, &props);
     // A violation is real (see `Engine::cut`), but without one, there can be others that need the values that are missing.
     let vague = match &result {
         Ok(Outcome::Violation(..) | Outcome::Unknown(_)) | Err(Error::Unsupported(_)) => None,
         Ok(Outcome::Deadlock(_)) | Err(_) => r.vague_states,
-        Ok(Outcome::NoError | Outcome::TooShort(_)) => r.vague_states.or(r.vague_inv),
+        Ok(Outcome::NoError | Outcome::TooShort(_) | Outcome::NoLoop(_)) => r.vague_states.or(r.vague_inv),
     };
     match vague {
         Some(place) => unsupported(format!(
@@ -167,7 +189,15 @@ fn names_in(e: &E, vars: &HashSet<Rc<str>>, out: &mut HashSet<Rc<str>>) {
 }
 
 impl Run<'_> {
-    fn search(&mut self, cinit: Option<Vec<T>>, assumes: &[E], init: &[T], next: &[T], invs: &[Inv]) -> Res<Outcome> {
+    fn search(
+        &mut self,
+        cinit: Option<Vec<T>>,
+        assumes: &[E],
+        init: &[T],
+        next: &[T],
+        invs: &[Inv],
+        props: &[Property],
+    ) -> Res<Outcome> {
         if let Some(ts) = cinit {
             let all = self.enabled(&ts, true, &[])?;
             let all = match all {
@@ -195,6 +225,9 @@ impl Run<'_> {
             Query::Unknown(w) => return Ok(Outcome::Unknown(w)),
         }
 
+        let mut props = props.iter().map(|p| p.open(&mut self.e)).collect::<Res<Vec<_>>>()?;
+        let needs_loop = props.iter().find(|p| p.needs_loop()).map(|p| p.name.clone());
+
         for step in 0..=self.opt.length {
             let ts = if step == 0 { init } else { next };
             self.e.next = State::new();
@@ -205,7 +238,8 @@ impl Run<'_> {
             self.log(|| format!("Step {step}: {} of {} transition(s) enabled", on.len(), ts.len()));
             if on.is_empty() {
                 if !self.opt.deadlock {
-                    return Ok(Outcome::TooShort(step.saturating_sub(1)));
+                    // With a loop, there would be longer executions.
+                    return Ok(needs_loop.map_or(Outcome::TooShort(step.saturating_sub(1)), Outcome::NoLoop));
                 }
                 if step == 0 {
                     return input(format!("{} allows no state", self.opt.init));
@@ -219,8 +253,76 @@ impl Run<'_> {
             let s = self.join(on)?;
             self.e.cur = s.clone();
             self.path.push(s);
+            for p in &mut props {
+                if let Err(o) = self.check_temporal(p)? {
+                    return Ok(o);
+                }
+            }
+        }
+        if let Some(name) = needs_loop {
+            // An execution with a loop can go around it until the last step, so it is enough to ask there.
+            let (_, back) = self.loops()?;
+            match self.ask(&back, None) {
+                Query::Yes(_) => (),
+                Query::No => return Ok(Outcome::NoLoop(name)),
+                Query::Unknown(w) => return Ok(Outcome::Unknown(w)),
+            }
         }
         Ok(Outcome::NoError)
+    }
+
+    /// One formula for each state before the last one, exactly one of which holds. The other result says that the last state is
+    /// the same as the one that is chosen this way.
+    fn loops(&mut self) -> Res<(Vec<Bool>, Bool)> {
+        let Some((last, before)) = self.path.split_last().filter(|x| !x.1.is_empty()) else {
+            return Ok((vec![], Bool::from_bool(false)));
+        };
+        let loops = self.e.oracle(before.len());
+        let mut same = vec![];
+        for (l, s) in loops.iter().zip(before) {
+            for v in &self.vars {
+                let q = self.e.equal(s[v], last[v])?;
+                same.push(or([not(l), q]));
+            }
+        }
+        Ok((loops, and(same)))
+    }
+
+    /// Is there an execution up to the last state that violates the property?
+    fn check_temporal(&mut self, p: &mut Search) -> Res<Result<(), Outcome>> {
+        let last = self.path.len() - 1;
+        p.extend(&mut self.e, &self.path)?;
+        let whole = and(self.e.cut.iter().map(not));
+        let mut ways = vec![(vec![], p.now(last, Which::Sure), p.now(last, Which::Maybe))];
+        if last > 0 && p.uses_loop() {
+            let (loops, back) = self.loops()?;
+            let [sure, maybe] = [Which::Sure, Which::Maybe].map(|w| and([back.clone(), p.forever(&loops, w)]));
+            ways.push((loops, sure, maybe));
+        }
+        for (loops, sure, maybe) in ways {
+            self.loops = loops;
+            let found = self.ask(&and([sure.clone(), whole.clone()]), None);
+            self.loops.clear();
+            if let Query::No = found {
+                // The solver knows this now, but it does not remember it by itself. The next question is much faster this way.
+                self.assert(&not(&and([sure.clone(), whole.clone()])));
+            }
+            match found {
+                Query::Yes(t) => {
+                    self.log(|| format!("State {last}: the temporal property {} is violated", p.name));
+                    return Ok(Err(Outcome::Violation(*t, p.name.clone())));
+                }
+                Query::Unknown(w) => return Ok(Err(Outcome::Unknown(w))),
+                Query::No if maybe == sure => (),
+                // Is it only not violated because some values are missing?
+                Query::No => {
+                    if let Err(o) = self.note(&maybe, false, || format!("the temporal property {} after step {last}", p.name)) {
+                        return Ok(Err(o));
+                    }
+                }
+            }
+        }
+        Ok(Ok(()))
     }
 
     /// Remembers the place if a value can be vague there. This needs one more question for the solver, but only for specs
@@ -285,7 +387,8 @@ impl Run<'_> {
             let all = s.iter().chain(&self.e.consts);
             all.map(|(n, id)| (n.clone(), self.value(m, *id))).collect()
         });
-        Trace { vars: self.vars.clone(), consts: self.consts.clone(), states: states.collect() }
+        let back_to = self.loops.iter().position(|l| m.eval(l, true).and_then(|b| b.as_bool()) == Some(true));
+        Trace { vars: self.vars.clone(), consts: self.consts.clone(), states: states.collect(), back_to }
     }
 
     fn value(&self, m: &Model, id: Id) -> Value {

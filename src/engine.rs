@@ -634,7 +634,7 @@ impl Engine {
         }
     }
 
-    fn elems(&mut self, set: Id) -> Res<Vec<(Id, Bool)>> {
+    pub fn elems(&mut self, set: Id) -> Res<Vec<(Id, Bool)>> {
         let s = self.expand(set)?;
         let V::Set(es) = self.cell(s).clone() else { unreachable!() };
         Ok(es)

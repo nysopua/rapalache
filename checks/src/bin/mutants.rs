@@ -365,6 +365,81 @@ const MUTANTS: &[Mutant] = &[
         new: r#"let _ = exact;"#,
     },
     Mutant {
+        name: "the state where a loop starts does not come again",
+        file: "temporal",
+        old: r#"            inside = or([inside.clone(), l.clone()]);
+            inside.clone()"#,
+        new: r#"            let before = inside.clone();
+            inside = or([inside.clone(), l.clone()]);
+            before"#,
+    },
+    Mutant {
+        name: "a loop only counts its last state",
+        file: "temporal",
+        old: "let again = or(x.iter().map(|x| and([inside.next().unwrap(), x.clone()])).collect::<Vec<_>>());",
+        new: "let _ = &mut inside; let again = Bool::from_bool(false);",
+    },
+    Mutant {
+        name: "always is true if it was so far",
+        file: "temporal",
+        old: "N::Always(_) => row(&|_| Bool::from_bool(false)),",
+        new: "N::Always(n) => until_end(n.before(last, w), Bool::from_bool(true), |a, b| and([a, b])),",
+    },
+    Mutant {
+        name: "the step after the last state violates everything",
+        file: "temporal",
+        old: "at.get(i).map_or(Bool::from_bool(false), |p| p.get(w))",
+        new: "at.get(i).map_or(Bool::from_bool(true), |p| p.get(w))",
+    },
+    Mutant {
+        name: "a loop is not used if eventually is inside of eventually",
+        file: "temporal",
+        old: "self.needs_loop() || self.negation.has(false, &|n, inside| inside && matches!(n, N::Eventually(_)))",
+        new: "self.needs_loop()",
+    },
+    Mutant {
+        name: "leads to is about the first state only",
+        file: "temporal",
+        old: "always(one(go(x, true)?, eventually(go(y, false)?)))",
+        new: "one(go(x, true)?, eventually(go(y, false)?))",
+    },
+    Mutant {
+        name: "a temporal quantifier ignores which elements are in the set",
+        file: "temporal",
+        old: "N::And(vec![N::Fixed(g), body])",
+        new: "{ let _ = g; body }",
+    },
+    Mutant {
+        name: "a violation of a temporal property counts even if a range is cut off",
+        file: "temporal",
+        old: "or([whole, not(&vague)])",
+        new: "{ let _ = whole; Bool::from_bool(true) }",
+    },
+    Mutant {
+        name: "a temporal property is never vague",
+        file: "temporal",
+        old: "maybe: or([holds, vague])",
+        new: "maybe: holds",
+    },
+    Mutant {
+        name: "a loop between different states",
+        file: "checker",
+        old: "same.push(or([not(l), q]));",
+        new: "let _ = (l, q);",
+    },
+    Mutant {
+        name: "no word about a missing loop",
+        file: "checker",
+        old: "Query::No => return Ok(Outcome::NoLoop(name)),",
+        new: "Query::No => { let _ = name; }",
+    },
+    Mutant {
+        name: "quint does not hear of the temporal properties",
+        file: "modules",
+        old: "if !opt.temporal.is_empty() {",
+        new: "if false {",
+    },
+    Mutant {
         name: "only the first module counts",
         file: "main",
         old: "codes.contains(c)",

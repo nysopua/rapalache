@@ -9,6 +9,9 @@ use rapalache::ir::{self, Error};
 use std::path::Path;
 use std::process::Command;
 
+/// The name that `quint compile` gives to all of --temporal together.
+pub const TEMPORAL: &str = "q::temporalProps";
+
 /// What the command line says about a .qnt file.
 pub struct Spec {
     pub file: String,
@@ -22,7 +25,7 @@ pub struct Checked {
     pub module: String,
     pub init: String,
     pub next: String,
-    /// Whether there was an invariant, or only deadlocks.
+    /// Whether there was an invariant or a temporal property, or only deadlocks.
     pub inv: bool,
     pub result: Result<Outcome, Error>,
 }
@@ -58,11 +61,15 @@ fn quint(args: &[String]) -> Result<Vec<u8>, String> {
 }
 
 /// Runs `quint compile`, or the program in the environment variable QUINT.
-fn compile(s: &Spec, module: &str, init: &str, next: &str, inv: &[String]) -> Result<String, String> {
+fn compile(s: &Spec, module: &str, init: &str, next: &str, opt: &Options) -> Result<String, String> {
     let mut a = vec!["compile".to_string(), "--target=json".into()];
     a.extend([format!("--main={module}"), format!("--init={init}"), format!("--step={next}")]);
+    let inv = &opt.inv;
     if !inv.is_empty() {
         a.push(format!("--invariant={}", inv.iter().map(|i| format!("({i})")).collect::<Vec<_>>().join(" and ")));
+    }
+    if !opt.temporal.is_empty() {
+        a.push(format!("--temporal={}", opt.temporal.join(",")));
     }
     a.push(s.file.clone());
     String::from_utf8(quint(&a)?).map_err(|e| e.to_string())
@@ -114,7 +121,7 @@ fn try_module(s: &Spec, module: &str, usual: bool, opt: &Options) -> Tried {
         let checked = |inv, result| {
             Tried::Checked(Checked { module: module.into(), init: init.into(), next: next.into(), inv, result })
         };
-        let json = match compile(s, module, init, next, &opt.inv) {
+        let json = match compile(s, module, init, next, opt) {
             Ok(j) => j,
             Err(e) => {
                 let absent = [init, next].into_iter().find(|x| e.contains(&format!("[QNT404] Name '{x}' not found")));
@@ -139,23 +146,27 @@ fn try_module(s: &Spec, module: &str, usual: bool, opt: &Options) -> Tried {
             Err(e) => return checked(true, Err(e)),
         };
         // `quint compile` gives these names to what it was told to check.
-        let mut o = Options { init: "q::init".into(), next: "q::step".into(), inv: vec![], ..opt.clone() };
+        let mut o = Options { init: "q::init".into(), next: "q::step".into(), inv: vec![], temporal: vec![], ..opt.clone() };
         if m.defs.iter().any(|d| &*d.name == "q::inv") {
             o.inv = vec!["q::inv".into()];
+        }
+        if m.defs.iter().any(|d| &*d.name == TEMPORAL) {
+            o.temporal = vec![TEMPORAL.into()];
         }
         if !usual || !missing.is_empty() {
             println!("Checking module {module} with --init={init} --step={next}");
         }
+        let properties = !o.inv.is_empty() || !o.temporal.is_empty();
         return match check(&m, &o) {
             Err(e @ Error::Input(_)) if !m.consts.is_empty() && opt.cinit.is_none() => {
                 // Without a constant in what is checked, or in an ASSUME, the mistake is another one.
-                let used = m.constants_of(&["q::init", "q::step", "q::inv"]);
+                let used = m.constants_of(&["q::init", "q::step", "q::inv", TEMPORAL]);
                 if used.is_empty() {
-                    return checked(!o.inv.is_empty(), Err(e));
+                    return checked(properties, Err(e));
                 }
                 skipped(format!("no value for the constants {}", used.join(", ")), e)
             }
-            r => checked(!o.inv.is_empty(), r),
+            r => checked(properties, r),
         };
     }
     let why = format!("quint finds no {}", missing.join(" and no "));

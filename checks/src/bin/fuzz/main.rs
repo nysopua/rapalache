@@ -103,10 +103,12 @@ fn value(j: &J) -> Val {
     }
 }
 
-fn trace(spec: &ir::Spec, file: &Path) -> Vec<State> {
+/// The states, and the one that the last is the same as if the trace has a loop.
+fn trace(spec: &ir::Spec, file: &Path) -> (Vec<State>, Option<usize>) {
     let j: J = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
     let state = |s: &J| spec.vars.iter().map(|(n, _)| (n.clone(), value(&s[n]))).collect();
-    j["states"].as_array().unwrap().iter().map(state).collect()
+    // The loop starts with the state after that one.
+    (j["states"].as_array().unwrap().iter().map(state).collect(), j["loop"].as_u64().map(|i| i as usize - 1))
 }
 
 fn tail(s: &[u8]) -> String {
@@ -136,7 +138,8 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
     let json = ir::module(&spec).to_string();
     let (file, itf) = (dir.join(format!("{seed}.json")), dir.join(format!("{seed}.itf.json")));
     std::fs::write(&file, &json).unwrap();
-    let args = ["--inv=Inv".to_string(), format!("--length={}", o.length), file.display().to_string()];
+    let what = if spec.prop.is_some() { "--temporal=Prop" } else { "--inv=Inv" };
+    let args = [what.to_string(), format!("--length={}", o.length), file.display().to_string()];
     let mut c = Command::new(&o.bin);
     c.args(["check", "--quiet", "--timeout=20"]).arg(format!("--out-itf={}", itf.display())).args(&args);
     let Some(q) = run(&mut c, Duration::from_secs(60)) else { return ("timeout".into(), None) };
@@ -157,11 +160,15 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
         _ => "failed",
     };
     let mut result = kind.to_string();
+    if spec.prop.is_some() {
+        result += " (temporal)";
+    }
     let mut bad = None;
+    let mut before_loop = false;
     if spec.outside.is_some() {
         // The search takes one of the meanings that TLA+ allows, and rapalache has to allow for all of them. So it can find
         // more errors, and earlier ones, but never fewer.
-        let steps = || trace(&spec, &itf).len() - 1;
+        let steps = || trace(&spec, &itf).0.len() - 1;
         let missed = match (got, want) {
             ("unsupported" | "unknown", _) | ("empty", Answer::Empty) => false,
             ("violation", _) => false,
@@ -181,8 +188,13 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
     } else if got != kind {
         bad = Some(format!("explicit search says {want:?}, rapalache {got}: {}", tail(&q.stderr)));
     } else if let Answer::Violation(steps) | Answer::Deadlock(steps) = want {
-        let t = trace(&spec, &itf);
-        match search::replay(&spec, &t, got == "violation") {
+        let (t, back) = trace(&spec, &itf);
+        // Apalache only finds violations of temporal properties that have a loop.
+        before_loop = spec.prop.is_some() && got == "violation" && back.is_none();
+        if back.is_some() {
+            result += " with a loop";
+        }
+        match search::replay(&spec, &t, back, got == "violation") {
             Ok(x) => bad = x,
             Err(_) => result = "unspecified".into(),
         }
@@ -192,12 +204,22 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
     }
     if let (Some(apalache), None, "ok" | "violation" | "deadlock") = (&o.apalache, &bad, got) {
         let out = dir.join(format!("{seed}.out"));
-        let mut c = Command::new(apalache);
-        c.env("JVM_ARGS", "-Xmx1g").arg("check").arg(format!("--out-dir={}", out.display())).args(&args);
-        let z = c.output().unwrap_or_else(|e| panic!("{apalache}: {e}"));
+        let ask = |length: usize| {
+            let mut c = Command::new(apalache);
+            c.env("JVM_ARGS", "-Xmx1g").arg("check").arg(format!("--out-dir={}", out.display()));
+            c.args([&args[0], &format!("--length={length}"), &args[2]]);
+            c.output().unwrap_or_else(|e| panic!("{apalache}: {e}"))
+        };
+        let mut z = ask(o.length);
+        if spec.prop.is_some() && got == "violation" && !before_loop && z.status.code() == Some(0) {
+            // For operators inside of each other, Apalache can need the loop a second time.
+            z = ask(2 * o.length);
+        }
         // 255 is a mistake in the input for Apalache. Here, it means one of its limits, such as SUBSET S = {...}.
         if z.status.code() == Some(255) {
             result += ", refused by Apalache";
+        } else if before_loop && z.status.code() == Some(0) {
+            result += ", which Apalache misses without a loop";
         } else if z.status.code() != q.status.code() {
             let text = String::from_utf8_lossy(&z.stdout);
             let errors: String = text.lines().filter(|l| l.contains(" E@")).collect::<Vec<_>>().join("\n");

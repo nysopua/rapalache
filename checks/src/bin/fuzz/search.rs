@@ -482,6 +482,172 @@ fn holds(spec: &Spec, s: &State) -> Res<bool> {
     eval(&spec.inv, &Scope::State(s, spec.outside), None).map(Val::bool)
 }
 
+// ---- temporal properties
+
+/// The start of an execution. With `back`, its last state is the same as the one at `back`, and it goes on from there forever.
+struct Run<'a> {
+    states: &'a [State],
+    back: Option<usize>,
+    outside: Option<u64>,
+}
+
+/// A name that is bound around a part of a temporal property.
+#[derive(Clone)]
+enum Bound {
+    /// By a quantifier: the same value in all states.
+    Value(String, Val),
+    /// By LET, which only stands for the expression. So it can have another value in each state.
+    Def(String, Ex),
+}
+
+fn is_temporal(e: &Ex) -> bool {
+    match &e.k {
+        K::Op("GLOBALLY" | "EVENTUALLY" | "LEADS_TO", _) => true,
+        K::Op(_, a) => a.iter().any(is_temporal),
+        K::Let(_, v, b) => is_temporal(v) || is_temporal(b),
+        _ => false,
+    }
+}
+
+impl Run<'_> {
+    /// Does the property hold from state i on? `None` if this depends on what comes after the last state.
+    fn holds(&self, e: &Ex, bound: &[Bound], i: usize) -> Res<Option<bool>> {
+        if !is_temporal(e) {
+            let next = self.states.get(i + 1);
+            if next.is_none() && uses_next(e) {
+                return Ok(None);
+            }
+            return atom(e, bound, &Scope::State(&self.states[i], self.outside), next).map(|v| Some(v.bool()));
+        }
+        let with = |b: Bound| [bound, &[b]].concat();
+        let (o, a) = match &e.k {
+            K::Op(o, a) => (*o, a),
+            K::Let(x, v, b) => return self.holds(b, &with(Bound::Def(x.clone(), (**v).clone())), i),
+            _ => panic!("not a temporal formula: {e:?}"),
+        };
+        let at = |x: &Ex, i: usize| self.holds(x, bound, i);
+        let known = |r: Option<bool>| r.map(|b| !b);
+        Ok(match o {
+            "GLOBALLY" => all(self.from(i).map(|j| at(&a[0], j)), self.back.is_some())?,
+            "EVENTUALLY" => known(all(self.from(i).map(|j| Ok(known(at(&a[0], j)?))), self.back.is_some())?),
+            "LEADS_TO" => {
+                let later = op(&Ty::Bool, "EVENTUALLY", vec![a[1].clone()]);
+                let each = op(&Ty::Bool, "IMPLIES", vec![a[0].clone(), later]);
+                self.holds(&op(&Ty::Bool, "GLOBALLY", vec![each]), bound, i)?
+            }
+            "NOT" => known(at(&a[0], i)?),
+            "AND" => all(a.iter().map(|x| at(x, i)), true)?,
+            "OR" => known(all(a.iter().map(|x| Ok(known(at(x, i)?))), true)?),
+            "IMPLIES" => known(all([at(&a[0], i), at(&a[1], i).map(known)].into_iter(), true)?),
+            "EQUIV" => at(&a[0], i)?.zip(at(&a[1], i)?).map(|(x, y)| x == y),
+            "IF_THEN_ELSE" => {
+                let (x, y) = (at(&a[1], i)?, at(&a[2], i)?);
+                match at(&a[0], i)? {
+                    Some(c) => if c { x } else { y },
+                    None => if x == y { x } else { None },
+                }
+            }
+            "EXISTS3" | "FORALL3" => {
+                let set = atom(&a[1], bound, &Scope::State(&self.states[i], self.outside), None)?.set();
+                let some = o == "EXISTS3";
+                let each = set.into_iter().map(|x| {
+                    let r = self.holds(&a[2], &with(Bound::Value(a[0].name().into(), x)), i)?;
+                    Ok(if some { known(r) } else { r })
+                });
+                let r = all(each, true)?;
+                if some { known(r) } else { r }
+            }
+            _ => panic!("a temporal formula in {o}"),
+        })
+    }
+
+    /// The states from i on, each of them at least once.
+    fn from(&self, i: usize) -> impl Iterator<Item = usize> {
+        let end = self.states.len() - self.back.is_some() as usize;
+        (i..end).chain(self.back.into_iter().flat_map(move |b| b..end))
+    }
+}
+
+/// Whether all of them hold. If not `complete`, there are more that are not known.
+fn all(xs: impl Iterator<Item = Res<Option<bool>>>, complete: bool) -> Res<Option<bool>> {
+    let mut r = complete.then_some(true);
+    for x in xs {
+        match x? {
+            Some(true) => (),
+            Some(false) => return Ok(Some(false)),
+            None => r = None,
+        }
+    }
+    Ok(r)
+}
+
+fn atom(e: &Ex, bound: &[Bound], env: &Scope, next: Option<&State>) -> Res<Val> {
+    match bound.split_first() {
+        None => eval(e, env, next),
+        Some((Bound::Value(n, v), rest)) => atom(e, rest, &Scope::Bind(n, v, env), next),
+        // One that is not used, or that is used with a condition, need not have a value.
+        Some((Bound::Def(n, d), rest)) => match eval(d, env, next) {
+            Ok(v) => atom(e, rest, &Scope::Bind(n, &v, env), next),
+            Err(x) => Err(x),
+        },
+    }
+}
+
+fn uses_next(e: &Ex) -> bool {
+    match &e.k {
+        K::Op(o, a) => matches!(*o, "PRIME" | "UNCHANGED") || a.iter().any(uses_next),
+        K::Let(_, v, b) => uses_next(v) || uses_next(b),
+        K::Lambda(_, b) => uses_next(b),
+        _ => false,
+    }
+}
+
+/// Does this execution violate the property, whatever comes after it, or because it can go back to an earlier state?
+fn violates(spec: &Spec, prop: &Ex, path: &[State]) -> Res<bool> {
+    let last = path.len() - 1;
+    let loops = (0..last).filter(|&i| path[i] == path[last]).map(Some);
+    for back in [None].into_iter().chain(loops) {
+        if (Run { states: path, back, outside: spec.outside }).holds(prop, &[], 0)? == Some(false) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+const MAX_PATHS: usize = 1500;
+
+/// As `search`, for a temporal property. It depends on all of an execution, so this goes through the executions and not
+/// only through the states.
+fn search_paths(spec: &Spec, prop: &Ex, length: usize) -> Res<Answer> {
+    let mut paths: Vec<Vec<State>> = initial(spec)?.into_iter().collect::<BTreeSet<_>>().into_iter().map(|s| vec![s]).collect();
+    if paths.is_empty() {
+        return Ok(Answer::Empty);
+    }
+    for step in 0..=length {
+        if paths.len() > MAX_PATHS {
+            return Err(Stop::TooLarge);
+        }
+        for p in &paths {
+            if violates(spec, prop, p)? {
+                return Ok(Answer::Violation(step));
+            }
+        }
+        if step == length {
+            break;
+        }
+        let mut longer = vec![];
+        for p in &paths {
+            let next: BTreeSet<State> = successors(spec, &p[step])?.into_iter().collect();
+            longer.extend(next.into_iter().map(|s| [&p[..], &[s]].concat()));
+        }
+        paths = longer;
+        if paths.is_empty() {
+            return Ok(Answer::Deadlock(step));
+        }
+    }
+    Ok(Answer::Ok)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Answer {
     Ok,
@@ -495,6 +661,9 @@ pub enum Answer {
 const MAX_STATES: usize = 3000;
 
 pub fn search(spec: &Spec, length: usize) -> Res<Answer> {
+    if let Some(p) = &spec.prop {
+        return search_paths(spec, p, length);
+    }
     let few = |s: BTreeSet<State>| if s.len() > MAX_STATES { Err(Stop::TooLarge) } else { Ok(s) };
     let mut layer = few(initial(spec)?.into_iter().collect())?;
     if layer.is_empty() {
@@ -522,8 +691,9 @@ pub fn search(spec: &Spec, length: usize) -> Res<Answer> {
 }
 
 /// What is wrong with the trace, if it is not an execution of the spec that ends in a violation, if there should be one.
+/// `back` is the state that the last one is the same as, if the violation needs a loop.
 /// This can stop where `search` did not: `search` ends at the first violation, and the trace can lead to another one.
-pub fn replay(spec: &Spec, trace: &[State], violation: bool) -> Res<Option<String>> {
+pub fn replay(spec: &Spec, trace: &[State], back: Option<usize>, violation: bool) -> Res<Option<String>> {
     let Some(last) = trace.last() else { return Ok(Some("the trace is empty".into())) };
     if !initial(spec)?.contains(&trace[0]) {
         return Ok(Some("the first state is not initial".into()));
@@ -532,6 +702,14 @@ pub fn replay(spec: &Spec, trace: &[State], violation: bool) -> Res<Option<Strin
         if !successors(spec, &s[0])?.contains(&s[1]) {
             return Ok(Some(format!("step {} is not possible", i + 1)));
         }
+    }
+    if back.is_some_and(|i| trace[i] != *last) {
+        return Ok(Some("the last state is not the one that the loop starts with".into()));
+    }
+    if let (true, Some(p)) = (violation, &spec.prop) {
+        let run = Run { states: trace, back, outside: spec.outside };
+        let ok = run.holds(p, &[], 0)? == Some(false);
+        return Ok((!ok).then(|| "the trace does not violate the temporal property".into()));
     }
     if violation && holds(spec, last)? {
         return Ok(Some("the last state satisfies the invariant".into()));

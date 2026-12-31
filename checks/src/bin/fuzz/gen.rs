@@ -49,6 +49,8 @@ pub struct Gen {
     own: bool,
     /// Also use `f[x]` outside of the domain, and the like.
     outside: Option<u64>,
+    /// Make a temporal property.
+    temporal: bool,
 }
 
 const BOOL: &Ty = &Ty::Bool;
@@ -57,7 +59,7 @@ const INT: &Ty = &Ty::Int;
 impl Gen {
     pub fn new(seed: u64, own: bool) -> Self {
         // What Apalache does with such values is not a reference.
-        Gen { r: Random(seed), names: 0, own, outside: (own && seed % 4 == 0).then_some(seed) }
+        Gen { r: Random(seed), names: 0, own, outside: (own && seed % 4 == 0).then_some(seed), temporal: seed % 3 == 0 }
     }
 
     fn fresh(&mut self) -> String {
@@ -462,8 +464,50 @@ impl Gen {
         }
     }
 
+    /// A temporal property: its atoms are about a state or a step.
+    fn property(&mut self, vars: &Env, env: &Env, d: i32) -> Ex {
+        if d <= 0 {
+            if self.r.chance(0.6) {
+                return self.ex(BOOL, env, 2);
+            }
+            let v = self.r.pick(vars);
+            let step = match self.r.range(0, 2) {
+                0 => op(BOOL, "UNCHANGED", vec![name(&v.1, &v.0)]),
+                1 => op(BOOL, "EQ", vec![prime(&v), self.ex(&v.1, env, 1)]),
+                _ => op(BOOL, "SET_IN", vec![prime(&v), self.ex(&set(&v.1), env, 2)]),
+            };
+            return if self.r.chance(0.5) { op(BOOL, "OR", vec![step, self.ex(BOOL, env, 2)]) } else { step };
+        }
+        let e = d - 1;
+        let (always, eventually) = ("GLOBALLY", "EVENTUALLY");
+        let o = self.r.pick(&[
+            always, always, always, eventually, eventually, eventually, "LEADS_TO", "AND", "OR", "NOT", "IMPLIES", "EQUIV",
+            "IF_THEN_ELSE", "EXISTS3", "FORALL3", "LET",
+        ]);
+        let n = match o {
+            "GLOBALLY" | "EVENTUALLY" | "NOT" => 1,
+            "IF_THEN_ELSE" => 3,
+            "EXISTS3" | "FORALL3" => {
+                // The set is the same in all states.
+                let (u, x) = (self.ty(0), self.fresh());
+                let s = self.leaf(&set(&u), &vec![]);
+                return op(BOOL, o, vec![name(&u, &x), s, self.property(vars, &with(env, &[(&x, &u)]), e)]);
+            }
+            "LET" => {
+                let (u, x) = (self.ty(1), self.fresh());
+                let v = self.ex(&u, env, 2);
+                let b = self.property(vars, &with(env, &[(&x, &u)]), e);
+                return Ex { ty: Ty::Bool, k: K::Let(x, Box::new(v), Box::new(b)) };
+            }
+            _ => 2,
+        };
+        op(BOOL, o, (0..n).map(|_| self.property(vars, env, e)).collect())
+    }
+
     pub fn spec(&mut self) -> Spec {
-        let vars: Env = (0..self.r.range(1, 3)).map(|i| (format!("v{i}"), self.ty(2))).collect();
+        // With fewer values, more executions come back to an earlier state.
+        let (most, deep) = if self.temporal { (2, 1) } else { (3, 2) };
+        let vars: Env = (0..self.r.range(1, most)).map(|i| (format!("v{i}"), self.ty(deep))).collect();
         let init = vars.iter().map(|(n, t)| self.assign(name(t, n), &vec![])).collect();
         let next = (0..self.r.range(1, 3)).map(|_| self.action(&vars)).collect();
         let depth = self.r.range(2, 4) as i32;
@@ -471,6 +515,10 @@ impl Gen {
         if self.r.chance(0.6) {
             inv = op(BOOL, "OR", vec![inv, self.ex(BOOL, &vars, 3)]);
         }
-        Spec { vars, init: op(BOOL, "AND", init), next: op(BOOL, "OR", next), inv, outside: self.outside }
+        let prop = self.temporal.then(|| {
+            let d = self.r.range(1, 3) as i32;
+            self.property(&vars, &vars, d)
+        });
+        Spec { vars, init: op(BOOL, "AND", init), next: op(BOOL, "OR", next), inv, prop, outside: self.outside }
     }
 }

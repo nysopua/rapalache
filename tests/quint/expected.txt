@@ -68,3 +68,8 @@
 0 vote --no-deadlock --length=3
 0 play_rock_paper_scissors --no-deadlock --length=3
 0 secret_santa --no-deadlock --length=3
+12 weakFairnessTemporal --length=5
+12 prisonersTemporal --length=5
+12 coinTemporal --length=5
+12 ewd840Temporal --length=3
+0 two_layered_cacheTemporal --length=5
