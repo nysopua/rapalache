@@ -38,6 +38,12 @@ Stuck ==
   \/ x = 0 /\ x' = 3 /\ UNCHANGED <<s, rest>>
   \/ x = 3 /\ Cardinality(f[x]) = 4 /\ UNCHANGED <<x, s, rest>>
 
+\* The condition on s' is false for all sets that rapalache tries, but f[3] can have five elements.
+TakeBig == x' = 3 /\ s' = (IF x = 0 THEN s ELSE f[x]) /\ (x = 0 \/ Cardinality(s') = 5) /\ UNCHANGED rest
+TakeBigIn == x' = 3 /\ s' \in (IF x = 0 THEN {s} ELSE {f[x]}) /\ (x = 0 \/ Cardinality(s') = 5) /\ UNCHANGED rest
+\* The condition comes after f[x], but it does not depend on it.
+TakeLate == x' \in 1..3 /\ s' = (IF x = 0 THEN s ELSE f[x]) /\ (x = 0 \/ x \in DOMAIN f) /\ UNCHANGED rest
+
 \* The condition is in the action, and f[x] is only used inside of the domain.
 Guarded == x' \in 1..3 /\ (x \in DOMAIN f => s' = f[x]) /\ s' \in SUBSET {1, 2} /\ UNCHANGED rest
 \* Each step reads and writes f, so the possible elements of f must not double each time.

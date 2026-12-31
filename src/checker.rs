@@ -4,7 +4,7 @@
 use crate::engine::*;
 use crate::ir::*;
 use crate::prep::{has_prime, Prep};
-use crate::trans::{transitions, T};
+use crate::trans::{transitions, Vars, T};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use z3::ast::{Bool, Int};
@@ -479,9 +479,18 @@ impl Run<'_> {
             },
             T::And(ts) => {
                 let (mut r, mut vague) = (vec![], vec![]);
+                // The variables whose next value can be vague, and when. A part that reads one of them is vague as well then: if
+                // it is false for the values that are there, it can be true for others.
+                let mut open: Vec<(Vars, Bool)> = vec![];
                 for x in ts {
                     let (b, v) = self.watch_exec(x, env)?;
-                    vague.push((b.clone(), v));
+                    let v = or([v].into_iter().chain(open.iter().filter(|o| x.reads(&o.0)).map(|o| o.1.clone())));
+                    vague.push((b.clone(), v.clone()));
+                    let mut vars = Vars::new();
+                    x.assigned(&mut vars);
+                    if v.as_bool() != Some(false) && !vars.is_empty() {
+                        open.push((vars, v));
+                    }
                     if b.as_bool() == Some(false) {
                         self.e.note(vague_junction(true, &vague));
                         return Ok(b);

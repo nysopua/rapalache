@@ -339,6 +339,12 @@ const MUTANTS: &[Mutant] = &[
         new: r#"Ok(Outcome::Deadlock(_)) | Err(_) => None,"#,
     },
     Mutant {
+        name: "a condition on a vague next value is certain",
+        file: "checker",
+        old: "if v.as_bool() != Some(false) && !vars.is_empty() {",
+        new: "if false {",
+    },
+    Mutant {
         name: "vague states are forgotten",
         file: "checker",
         old: r#"r.vague_states.or(r.vague_inv)"#,
