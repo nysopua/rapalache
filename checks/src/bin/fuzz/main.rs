@@ -193,9 +193,10 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
             _ if spec.prop.is_some() => format!("{got} but {kind} (temporal)"),
             _ => got.into(),
         };
-    } else if got != kind && !(got == "violation" && want == Answer::Undecided) {
+    } else if got != kind && !(got == "violation" && spec.prop.is_some()) {
         bad = Some(format!("explicit search says {want:?}, rapalache {got}: {}", tail(&q.stderr)));
-    } else if let Answer::Violation(_) | Answer::Deadlock(_) | Answer::Undecided = want {
+    } else if got == "violation" || got == "deadlock" {
+        // `search` does not see each violation of a temporal property that is certain, so `replay` judges those.
         let (t, back) = trace(&spec, &itf);
         // Apalache only finds violations of temporal properties that have a loop.
         before_loop = spec.prop.is_some() && got == "violation" && back.is_none();
@@ -207,7 +208,6 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
             Err(_) => result = "unspecified".into(),
         }
         if let (None, Answer::Violation(steps) | Answer::Deadlock(steps)) = (&bad, want) {
-            // `replay` can see that a violation is certain where `search` does not.
             let shorter = spec.prop.is_some() && got == "violation" && t.len() < steps + 1;
             if t.len() != steps + 1 && !shorter {
                 bad = Some(format!("the shortest error is after {steps} steps, the trace has {}", t.len() - 1));

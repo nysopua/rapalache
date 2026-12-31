@@ -328,7 +328,6 @@ impl N {
 
     /// When this holds in each of the states from 0 to `last`, whatever comes after `last`.
     fn before(&self, last: usize, w: Which) -> Vec<Bool> {
-        let row = |f: &dyn Fn(usize) -> Bool| (0..=last).map(f).collect();
         match self {
             N::Fixed(b) => vec![b.clone(); last + 1],
             // The step after the last state is not known, only what holds for all of them.
@@ -338,7 +337,7 @@ impl N {
             }
             N::And(ns) => columns(ns.iter().map(|n| n.before(last, w)).collect(), last + 1, and),
             N::Or(ns) => columns(ns.iter().map(|n| n.before(last, w)).collect(), last + 1, or),
-            N::Always(_) => row(&|_| Bool::from_bool(false)),
+            N::Always(_) => vec![Bool::from_bool(false); last + 1],
             N::Eventually(n) => until_end(n.before(last, w), Bool::from_bool(false), |a, b| or([a, b])),
         }
     }

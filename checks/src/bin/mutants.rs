@@ -382,7 +382,7 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "always is true if it was so far",
         file: "temporal",
-        old: "N::Always(_) => row(&|_| Bool::from_bool(false)),",
+        old: "N::Always(_) => vec![Bool::from_bool(false); last + 1],",
         new: "N::Always(n) => until_end(n.before(last, w), Bool::from_bool(true), |a, b| and([a, b])),",
     },
     Mutant {

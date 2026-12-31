@@ -50,5 +50,7 @@ First == x = 0
 FirstBad == x = 1
 FirstStep == x' = x + 1
 FirstStepBox == [][x = 0 => x' = x + 1]_x
+\* Refused although the first part is always enough: a part that is not supported must never look like a checked one.
+CanOr == x < 9 \/ ENABLED Next
 Fair == WF_x(Next) => <>(x = 2)
 ====

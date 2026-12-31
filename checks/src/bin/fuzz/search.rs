@@ -505,6 +505,13 @@ enum Bound {
     Def(String, Ex),
 }
 
+impl Bound {
+    fn name(&self) -> &str {
+        let (Bound::Value(n, _) | Bound::Def(n, _)) = self;
+        n
+    }
+}
+
 fn is_temporal(e: &Ex) -> bool {
     match &e.k {
         K::Op("GLOBALLY" | "EVENTUALLY" | "LEADS_TO", _) => true,
@@ -662,16 +669,10 @@ fn undecided(spec: &Spec, prop: &Ex, path: &[State]) -> Res<bool> {
     let last = path.last().unwrap();
     let mut tries = vec![State::new()];
     let mut compared = vec![];
-    compared_with_next(prop, &[], &mut compared);
+    compared_with_next(prop, &[], &[], &Scope::State(last, spec.outside), last, &mut compared);
     for (n, t) in &spec.vars {
         let mut vs = vec![last[n].clone()];
-        for (_, member, e) in compared.iter().filter(|c| c.0 == *n) {
-            match eval(e, &Scope::State(last, spec.outside), Some(last)) {
-                Ok(v) if *member => vs.extend(v.set()),
-                Ok(v) => vs.push(v),
-                Err(_) => (),
-            }
-        }
+        vs.extend(compared.iter().filter(|c| c.0 == *n).map(|c| c.1.clone()));
         vs.extend(path.iter().map(|s| s[n].clone()).chain(some_values(t)));
         tries = tries.iter().flat_map(|s| vs.iter().map(move |v| with(s, n, v.clone()))).collect();
     }
@@ -686,29 +687,44 @@ fn undecided(spec: &Spec, prop: &Ex, path: &[State]) -> Res<bool> {
     Ok(true)
 }
 
-/// The expressions in `v' = e` and `v' \in e`, for each variable v. With true, e is the set. `outside` are names that are bound
-/// around `e`, or that may be: those with them are left out.
-fn compared_with_next<'a>(e: &'a Ex, outside: &[&'a str], out: &mut Vec<(&'a str, bool, &'a Ex)>) {
+/// Finds the values of e in `v' = e` and those in e in `v' \in e`, for each variable v, in the state `last`. `outside` are names
+/// that are bound around `e` with a value that is not known here, or that may be: expressions with them are left out.
+fn compared_with_next<'a>(e: &'a Ex, bound: &[Bound], outside: &[&'a str], last: &Scope, state: &State, out: &mut Vec<(&'a str, Val)>) {
     match &e.k {
+        K::Op("EXISTS3" | "FORALL3", a) if !uses_any(&a[1], outside) => {
+            let set = atom(&a[1], bound, last, Some(state)).map(Val::set).unwrap_or_default();
+            for x in set.into_iter().take(8) {
+                let bound = [bound, &[Bound::Value(a[0].name().into(), x)]].concat();
+                compared_with_next(&a[2], &bound, outside, last, state, out);
+            }
+        }
         K::Op(o, a) => {
-            let names = a.iter().filter_map(|x| if let K::Name(n) = &x.k { Some(&**n) } else { None }).filter(|n| !n.starts_with('v'));
+            let names = a.iter().filter_map(|x| if let K::Name(n) = &x.k { Some(&**n) } else { None });
+            let names = names.filter(|n| !n.starts_with('v') && !bound.iter().any(|b| b.name() == *n));
             let outside: Vec<&str> = outside.iter().copied().chain(names).collect();
             if let (true, [x, y]) = (["EQ", "NE", "SET_IN"].contains(o), &a[..]) {
                 // In `e \in v'`, e is not a value of v.
                 for (x, y) in [(x, y), (y, x)].into_iter().take(if *o == "SET_IN" { 1 } else { 2 }) {
-                    if let K::Op("PRIME", v) = &x.k {
-                        if !uses_any(y, &outside) {
-                            out.push((v[0].name(), *o == "SET_IN", y));
-                        }
+                    let K::Op("PRIME", v) = &x.k else { continue };
+                    if uses_any(y, &outside) {
+                        continue;
+                    }
+                    match atom(y, bound, last, Some(state)) {
+                        Ok(vs) if *o == "SET_IN" => out.extend(vs.set().into_iter().map(|y| (v[0].name(), y))),
+                        Ok(y) => out.push((v[0].name(), y)),
+                        Err(_) => (),
                     }
                 }
             }
-            a.iter().for_each(|x| compared_with_next(x, &outside, out));
+            a.iter().for_each(|x| compared_with_next(x, bound, &outside, last, state, out));
         }
         K::Let(n, v, b) => {
-            let outside = [outside, &[&**n]].concat();
-            compared_with_next(v, &outside, out);
-            compared_with_next(b, &outside, out);
+            compared_with_next(v, bound, outside, last, state, out);
+            if uses_any(v, outside) {
+                compared_with_next(b, bound, &[outside, &[&**n]].concat(), last, state, out);
+            } else {
+                compared_with_next(b, &[bound, &[Bound::Def(n.clone(), (**v).clone())]].concat(), outside, last, state, out);
+            }
         }
         // Its parameters are not known here.
         _ => (),

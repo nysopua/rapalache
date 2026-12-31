@@ -148,6 +148,7 @@
 # Apalache does not support these either.
 75 Temporal --length=6 --temporal=Moving
 75 Temporal --length=6 --temporal=Fair
+75 Temporal --length=2 --inv=CanOr
 255 Temporal --length=6 --inv=Reaches
 12 Temporal --length=3 --temporal=Avoids
 12 Temporal --length=3 --next=Round --temporal=Avoids
