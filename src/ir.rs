@@ -32,7 +32,7 @@ pub fn input<T>(m: impl Into<String>) -> Res<T> {
 }
 
 /// Type 1.2 of Apalache, as far as rapalache looks at it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Ty {
     Int,
     Bool,

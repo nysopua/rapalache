@@ -6,6 +6,9 @@ use crate::ir::*;
 pub struct Random(u64);
 
 impl Random {
+    pub fn new(seed: u64) -> Self {
+        Random(seed)
+    }
     fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let z = (self.0 ^ (self.0 >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -19,10 +22,10 @@ impl Random {
         self.unit() < p
     }
     /// From `a` to `b`, both included.
-    fn range(&mut self, a: i64, b: i64) -> i64 {
+    pub fn range(&mut self, a: i64, b: i64) -> i64 {
         a + (self.next() % (b - a + 1) as u64) as i64
     }
-    fn pick<T: Clone>(&mut self, xs: &[T]) -> T {
+    pub fn pick<T: Clone>(&mut self, xs: &[T]) -> T {
         xs[self.range(0, xs.len() as i64 - 1) as usize].clone()
     }
 }
@@ -44,6 +47,8 @@ pub struct Gen {
     names: usize,
     /// Also use operators that Apalache does not have.
     own: bool,
+    /// Also use `f[x]` outside of the domain, and the like.
+    outside: Option<u64>,
 }
 
 const BOOL: &Ty = &Ty::Bool;
@@ -51,7 +56,8 @@ const INT: &Ty = &Ty::Int;
 
 impl Gen {
     pub fn new(seed: u64, own: bool) -> Self {
-        Gen { r: Random(seed), names: 0, own }
+        // What Apalache does with such values is not a reference.
+        Gen { r: Random(seed), names: 0, own, outside: (own && seed % 4 == 0).then_some(seed) }
     }
 
     fn fresh(&mut self) -> String {
@@ -348,6 +354,9 @@ impl Gen {
         if self.own {
             ks.push("fold right");
         }
+        if self.outside.is_some() {
+            ks.extend(["choose"; 2]);
+        }
         let k = self.r.pick(&ks);
         if k.starts_with("fold") {
             let (u, acc, x) = (self.ty(1), self.fresh(), self.fresh());
@@ -359,6 +368,11 @@ impl Gen {
                 ("rapalache!FoldRight", lambda(vec![x, acc], body))
             };
             return op(t, o, vec![f, self.ex(t, env, e), self.ex(&seq(&u), env, e)]);
+        }
+        if k == "choose" {
+            let x = self.fresh();
+            let (s, p) = (self.ex(&set(t), env, e), self.ex(BOOL, &with(env, &[(&x, t)]), e));
+            return op(t, "CHOOSE3", vec![name(t, &x), s, p]);
         }
         let v = Ty::Var(vec![("A", self.ty(0)), ("B", t.clone())]);
         if k == "variant" {
@@ -388,7 +402,11 @@ impl Gen {
             }
         };
         let from = Box::new(self.ex(&u, env, e));
-        let body = op(t, "IF_THEN_ELSE", vec![ok, get, self.ex(t, env, e)]);
+        let body = if self.outside.is_some() && self.r.chance(0.7) {
+            get
+        } else {
+            op(t, "IF_THEN_ELSE", vec![ok, get, self.ex(t, env, e)])
+        };
         Ex { ty: t.clone(), k: K::Let(x, from, Box::new(body)) }
     }
 
@@ -453,6 +471,6 @@ impl Gen {
         if self.r.chance(0.6) {
             inv = op(BOOL, "OR", vec![inv, self.ex(BOOL, &vars, 3)]);
         }
-        Spec { vars, init: op(BOOL, "AND", init), next: op(BOOL, "OR", next), inv }
+        Spec { vars, init: op(BOOL, "AND", init), next: op(BOOL, "OR", next), inv, outside: self.outside }
     }
 }

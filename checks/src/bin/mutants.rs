@@ -202,7 +202,7 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "a CHOOSE from nothing has a fixed value",
         file: "engine",
-        old: "return self.anything(&e.ty);",
+        old: "return self.unspecified(None, &e.ty, t(true));",
         new: "return self.default(&e.ty);",
     },
     Mutant {
@@ -270,6 +270,80 @@ const MUTANTS: &[Mutant] = &[
         file: "engine",
         old: r#"let n = ite_int(&self.compare("LT", &all, &n), &all, &n);"#,
         new: r#"let n = { let _ = n; all };"#,
+    },
+    Mutant {
+        name: "a value without limits is not noted",
+        file: "engine",
+        old: r#"        if self.has_elements(r) {
+            self.note(when);
+        }"#,
+        new: r#"        let _ = when;"#,
+    },
+    Mutant {
+        name: "only the first use of f[x] is noted",
+        file: "engine",
+        old: r#"        if let Some((r, v)) = self.apps.get(&key).cloned() {
+            self.note(v);"#,
+        new: r#"        if let Some((r, _)) = self.apps.get(&key).cloned() {"#,
+    },
+    Mutant {
+        name: "only the first use of a LET is noted",
+        file: "engine",
+        old: r#"                        let (id, v) = cache.get().unwrap().clone();
+                        self.note(v);"#,
+        new: r#"                        let (id, _) = cache.get().unwrap().clone();"#,
+    },
+    Mutant {
+        name: "a vague part is ignored if another part is open",
+        file: "engine",
+        old: r#"or([if conj { b.clone() } else { not(b) }, v.clone()])"#,
+        new: r#"and([if conj { b.clone() } else { not(b) }, not(v)])"#,
+    },
+    Mutant {
+        name: "a disjunction is vague like a conjunction",
+        file: "engine",
+        old: r#"or([if conj { b.clone() } else { not(b) }, v.clone()])"#,
+        new: r#"{ let _ = conj; or([b.clone(), v.clone()]) }"#,
+    },
+    Mutant {
+        name: "a range with an end that has no limits is empty",
+        file: "engine",
+        old: r#"            self.note(some);
+"#,
+        new: r#""#,
+    },
+    Mutant {
+        name: "an unknown set is empty if its example is",
+        file: "engine",
+        old: r#"                    out.extend(self.anything(t).ok());
+                }
+                return"#,
+        new: r#"                }
+                return"#,
+    },
+    Mutant {
+        name: "an unknown set has only elements of its example",
+        file: "engine",
+        old: r#"self.arbitrary(e, t).unwrap_or(e)"#,
+        new: r#"{ let _ = t; e }"#,
+    },
+    Mutant {
+        name: "f[x] is the same for all types",
+        file: "engine",
+        old: r#"let key = (f, x, ty.clone());"#,
+        new: r#"let key = (f, x, Ty::Int);"#,
+    },
+    Mutant {
+        name: "a deadlock is certain even if the states are vague",
+        file: "checker",
+        old: r#"Ok(Outcome::Deadlock(_)) | Err(_) => r.vague_states,"#,
+        new: r#"Ok(Outcome::Deadlock(_)) | Err(_) => None,"#,
+    },
+    Mutant {
+        name: "vague states are forgotten",
+        file: "checker",
+        old: r#"r.vague_states.or(r.vague_inv)"#,
+        new: r#"r.vague_inv"#,
     },
 ];
 

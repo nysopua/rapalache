@@ -1,0 +1,70 @@
+------------------------------ MODULE Outside ------------------------------
+\* A set, a function or a sequence that TLA+ does not specify can have any number of elements. rapalache tries a few of them.
+\* If it finds no violation and the result can depend on the others, it refuses the spec, and never says that there is no error.
+EXTENDS Integers, Sequences, FiniteSets, Apalache
+VARIABLES
+  \* @type: Int;
+  x,
+  \* @type: Set(Int);
+  s,
+  \* @type: Int -> Set(Int);
+  f,
+  \* @type: Int -> Set(Int);
+  empty,
+  \* @type: Int -> (Int -> Int);
+  g,
+  \* @type: Int -> Seq(Int);
+  q,
+  \* @type: Int -> Int;
+  h
+\* @type: () => <<Int -> Set(Int), Int -> Set(Int), Int -> (Int -> Int), Int -> Seq(Int), Int -> Int>>;
+rest == <<f, empty, g, q, h>>
+\* @type: () => Seq(Set(Int));
+NoSets == <<>>
+\* @type: () => Seq(Int);
+NoInts == <<>>
+
+Init ==
+  /\ x = 0 /\ s = {}
+  /\ f = [i \in {1, 2} |-> {i}] /\ empty = [i \in {1, 2} |-> {}]
+  /\ g = [i \in {1, 2} |-> [j \in {i} |-> j]]
+  /\ q = [i \in {1, 2} |-> <<i>>] /\ h = [i \in {1, 2} |-> i]
+\* 3 is not in the domains.
+Next == x' \in 1..3 /\ UNCHANGED <<s, rest>>
+Take == x' \in 1..3 /\ s' = (IF x = 0 THEN s ELSE f[x]) /\ UNCHANGED rest
+TakeInside == x' \in 1..3 /\ s' = (IF x \in DOMAIN f THEN f[x] ELSE {}) /\ UNCHANGED rest
+\* After x = 3, there is a step only if f[3] has four elements. It can have them, so there is no deadlock in all cases.
+Stuck ==
+  \/ x = 0 /\ x' = 3 /\ UNCHANGED <<s, rest>>
+  \/ x = 3 /\ Cardinality(f[x]) = 4 /\ UNCHANGED <<x, s, rest>>
+
+SetBad == x = 0 \/ 7 \notin f[x]
+EmptyBad == x = 0 \/ 7 \notin empty[x]
+FunBad == x = 0 \/ 7 \notin DOMAIN g[x]
+SeqBad == x = 0 \/ Len(q[x]) = 0 \/ q[x][1] /= 7
+ChooseBad == x = 0 \/ 7 \notin (CHOOSE c \in {{x}, {x + 1}}: x > 5)
+TakeBad == 7 \notin s
+\* These need more elements than rapalache tries.
+CardBad == x = 0 \/ Cardinality(f[x]) /= 5
+LenBad == x = 0 \/ Len(q[x]) /= 7
+FunCardBad == x = 0 \/ Cardinality(DOMAIN g[x]) /= 5
+ChooseCardBad == x = 0 \/ Cardinality(CHOOSE c \in {{x}, {x + 1}}: x > 5) /= 5
+HeadBad == x = 0 \/ Cardinality(Head(NoSets)) /= 5
+RangeBad == x = 0 \/ Cardinality(1..h[x]) /= 7
+LetBad == LET y == f[x] IN x = 0 \/ Cardinality(y) /= 5
+TakeCardBad == Cardinality(s) /= 5
+\* Here, the value does not matter.
+InOk == x \in DOMAIN f => Cardinality(f[x]) = 1
+OrderOk == Cardinality(f[x]) = 1 \/ x \notin DOMAIN f
+IfOk == Cardinality(IF x \in DOMAIN f THEN f[x] ELSE {1}) = 1
+CaseOk == Cardinality(CASE x \in DOMAIN f -> f[x] [] OTHER -> {1}) = 1
+AllOk == \A i \in 0..3: i \in DOMAIN f => Cardinality(f[i]) = 1
+FilterOk == Cardinality({i \in 0..3: i \in DOMAIN f /\ Cardinality(f[i]) = 1}) = 2
+MapOk == Cardinality({f[i]: i \in DOMAIN f}) = 2
+LetOk == LET y == f[x] IN x \in DOMAIN f => Cardinality(y) = 1
+ExceptOk == DOMAIN [f EXCEPT ![x] = f[x] \union {3}] = {1, 2}
+RangeOk == x \in DOMAIN h => Cardinality(1..h[x]) = x
+TakeOk == Cardinality(s) <= 1
+\* Both sequences are empty, but their elements have different types.
+HeadOk == Head(NoInts) = Head(NoInts) /\ (x > 5 => Head(NoSets) = {})
+=============================================================================

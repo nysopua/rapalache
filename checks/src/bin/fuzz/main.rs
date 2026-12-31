@@ -148,7 +148,23 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
     };
     let mut result = kind.to_string();
     let mut bad = None;
-    if got == "unsupported" || got == "unknown" {
+    if spec.outside.is_some() {
+        // The search takes one of the meanings that TLA+ allows, and rapalache has to allow for all of them. So it can find
+        // more errors, and earlier ones, but never fewer.
+        let steps = || trace(&spec, &itf).len() - 1;
+        let missed = match (got, want) {
+            ("unsupported" | "unknown", _) | ("empty", Answer::Empty) => false,
+            ("violation", _) => false,
+            ("ok", Answer::Violation(_)) | ("empty" | "failed", _) => true,
+            ("deadlock", Answer::Deadlock(n)) => steps() < n,
+            ("deadlock", Answer::Ok | Answer::Violation(_)) => true,
+            _ => false,
+        };
+        if missed {
+            bad = Some(format!("one meaning of the spec gives {want:?}, rapalache {got}: {}", tail(&q.stderr)));
+        }
+        result = format!("{kind} for one meaning: {got}");
+    } else if got == "unsupported" || got == "unknown" {
         result = got.into();
     } else if got != kind {
         bad = Some(format!("explicit search says {want:?}, rapalache {got}: {}", tail(&q.stderr)));

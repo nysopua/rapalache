@@ -94,6 +94,8 @@ pub struct Spec {
     pub init: Ex,
     pub next: Ex,
     pub inv: Ex,
+    /// If the spec can use values that TLA+ does not specify: a number that decides which ones the search takes.
+    pub outside: Option<u64>,
 }
 
 fn node(ty: &str, kind: &str, rest: J) -> J {

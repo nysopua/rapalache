@@ -59,3 +59,34 @@
 12 Ranges --no-deadlock --length=3 --inv=ProductBad
 0 Ranges --no-deadlock --length=3 --inv=SeqOk
 12 Ranges --no-deadlock --length=3 --inv=SeqBad
+# A set, a function or a sequence that TLA+ does not specify. Apalache 0.62.3 gives the same
+12 Outside --no-deadlock --length=2 --next=Next --inv=SetBad
+12 Outside --no-deadlock --length=2 --next=Next --inv=FunBad
+12 Outside --no-deadlock --length=2 --next=Next --inv=SeqBad
+12 Outside --no-deadlock --length=2 --next=Next --inv=ChooseBad
+12 Outside --no-deadlock --length=2 --next=Take --inv=TakeBad
+0 Outside --no-deadlock --length=2 --next=Next --inv=InOk
+0 Outside --no-deadlock --length=2 --next=Next --inv=OrderOk
+0 Outside --no-deadlock --length=2 --next=Next --inv=IfOk
+0 Outside --no-deadlock --length=2 --next=Next --inv=CaseOk
+0 Outside --no-deadlock --length=2 --next=Next --inv=AllOk
+0 Outside --no-deadlock --length=2 --next=Next --inv=FilterOk
+0 Outside --no-deadlock --length=2 --next=Next --inv=MapOk
+0 Outside --no-deadlock --length=2 --next=Next --inv=LetOk
+0 Outside --no-deadlock --length=2 --next=Next --inv=ExceptOk
+0 Outside --no-deadlock --length=2 --next=Next --inv=RangeOk
+0 Outside --no-deadlock --length=2 --next=Next --inv=HeadOk
+0 Outside --no-deadlock --length=2 --next=TakeInside --inv=TakeOk
+# Apalache 0.62.3 misses this one. Any set is possible, so also one with 7 in it
+12 Outside --no-deadlock --length=2 --next=Next --inv=EmptyBad
+# These are violated, and rapalache has to refuse them (75) if it does not find it. Apalache 0.62.3 finds LenBad and RangeBad, and misses the others
+75 Outside --no-deadlock --length=2 --next=Next --inv=LenBad
+75 Outside --no-deadlock --length=2 --next=Next --inv=RangeBad
+75 Outside --no-deadlock --length=2 --next=Next --inv=CardBad
+75 Outside --no-deadlock --length=2 --next=Next --inv=FunCardBad
+75 Outside --no-deadlock --length=2 --next=Next --inv=ChooseCardBad
+75 Outside --no-deadlock --length=2 --next=Next --inv=HeadBad
+75 Outside --no-deadlock --length=2 --next=Next --inv=LetBad
+75 Outside --no-deadlock --length=2 --next=Take --inv=TakeCardBad
+# Apalache 0.62.3 reports a deadlock, but a set with four elements allows a step
+75 Outside --length=2 --next=Stuck
