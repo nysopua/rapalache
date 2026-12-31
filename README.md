@@ -79,8 +79,9 @@ earlier state, so that the steps between them can repeat forever. Four things to
   A counter that only grows is a common reason.
 - The last state has no step after it, but it can already break the property. `always(x < 3 and next(x) > x)` is wrong at x = 3,
   whatever the next state is. rapalache reports it, while Apalache needs a step. Where this may be so but is not certain, as for
-  `always((if (x < 3) next(x) else 0) > x)`, the result is "unsupported". To find this out, it tries some next states. If one of them
-  agrees with the property, all is fine. So it can refuse a property without need, but does not say "no error" for one that the last state breaks.
+  `always((if (x < 3) next(x) else 0) > x)`, the result is "unsupported". To find this out, it tries some next states, such as those that
+  `step` gives. If one of them agrees with the property, all is fine. So it can refuse a property without need, but does not say "no error" for
+  one that the last state breaks.
   Only the one next state counts here: that something goes wrong two steps later is found when the search gets there.
 
 A quantifier with a temporal operator inside needs a set that is the same in all states.

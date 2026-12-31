@@ -38,6 +38,19 @@ fn with(env: &Env, more: &[(&str, &Ty)]) -> Env {
     r
 }
 
+/// `e` with `new` for each `x`. All bound names differ.
+fn replace(e: &Ex, x: &str, new: &Ex) -> Ex {
+    let go = |e: &Ex| replace(e, x, new);
+    let k = match &e.k {
+        K::Name(n) if **n == *x => return new.clone(),
+        K::Op(o, a) => K::Op(o, a.iter().map(go).collect()),
+        K::Let(n, v, b) => K::Let(n.clone(), Box::new(go(v)), Box::new(go(b))),
+        K::Lambda(ps, b) => K::Lambda(ps.clone(), Box::new(go(b))),
+        k => k.clone(),
+    };
+    Ex { ty: e.ty.clone(), k }
+}
+
 fn prime(v: &(String, Ty)) -> Ex {
     op(&v.1, "PRIME", vec![name(&v.1, &v.0)])
 }
@@ -471,7 +484,13 @@ impl Gen {
                 return self.ex(BOOL, env, 2);
             }
             let v = self.r.pick(vars);
-            let step = match self.r.range(0, 6) {
+            let step = match self.r.range(0, 9) {
+                // Any condition, with the next value of a variable somewhere in it
+                7.. => {
+                    let x = self.fresh();
+                    let p = self.ex(BOOL, &with(env, &[(&x, &v.1)]), 3);
+                    replace(&p, &x, &prime(&v))
+                }
                 // The next state inside of a value, a set or a guard, where it is harder to see what the state before decides
                 3 => {
                     let (c, y) = (self.ex(BOOL, env, 1), self.ex(&v.1, env, 1));

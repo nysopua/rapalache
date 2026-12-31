@@ -14,6 +14,7 @@
 use crate::engine::*;
 use crate::ir::*;
 use crate::prep::{has_prime, mentions};
+use crate::trans::T;
 use std::collections::HashSet;
 use std::rc::Rc;
 use z3::ast::Bool;
@@ -310,7 +311,8 @@ impl N {
             N::Or(ns) => ns.iter().fold(vec![State::new()], |r, n| cross(r, n.ways_out(e))),
             N::And(ns) => ns.iter().flat_map(|n| n.ways_out(e)).take(MOST).collect(),
             N::Always(n) | N::Eventually(n) => n.ways_out(e),
-            N::Atom { body, env, neg, .. } => ways(body, !neg, env, e),
+            // The atom holds where `body` is not `neg`.
+            N::Atom { body, env, neg, .. } => ways(body, *neg, env, e),
         }
     }
 
@@ -434,13 +436,13 @@ fn ways(e: &E, want: bool, env: &Env, g: &mut Engine) -> Vec<State> {
         }
         ("CASE" | "CASE_OTHER", _) => ways(&case_as_or(o, a), want, env, g),
         ("EXISTS3" | "FORALL3", [x, s, p]) => {
-            let mut elems = guess(g, |g| g.eval(s, env).and_then(|s| g.elems(s))).unwrap_or_default();
+            let mut elems = some_elems(s, env, g);
             if has_prime(s) {
                 // The next state can have others in this set, as in `\E y \in s': s' = s \union {y}`.
-                elems.extend(guess(g, |g| g.anything(&x.ty)).map(|c| (c, Bool::from_bool(true))));
+                elems.extend(guess(g, |g| g.anything(&x.ty)));
             }
             let x = x.as_name().expect("the preprocessor makes each bound variable a name");
-            let r: Vec<State> = elems.into_iter().take(MOST).flat_map(|(c, _)| ways(p, want, &bind(env, x, c), g)).take(MOST).collect();
+            let r: Vec<State> = elems.into_iter().flat_map(|c| ways(p, want, &bind(env, x, c), g)).take(MOST).collect();
             if has_prime(s) { either(steps(s, env, g), r) } else { r }
         }
         _ => {
@@ -449,8 +451,7 @@ fn ways(e: &E, want: bool, env: &Env, g: &mut Engine) -> Vec<State> {
                 let Some(n) = next_name(x) else { continue };
                 let mut try_all = |vs: Vec<Id>| r.extend(vs.into_iter().map(|v| State::from([(n.clone(), v)])));
                 if o == "SET_IN" {
-                    let elems = guess(g, |g| g.eval(y, env).and_then(|s| g.elems(s))).unwrap_or_default();
-                    try_all(elems.into_iter().take(MOST).map(|x| x.0).collect());
+                    try_all(some_elems(y, env, g));
                 } else if x.ty == y.ty {
                     try_all(guess(g, |g| Ok(vec![g.eval(y, env)?])).unwrap_or_default());
                     if x.ty == Ty::Int {
@@ -465,6 +466,29 @@ fn ways(e: &E, want: bool, env: &Env, g: &mut Engine) -> Vec<State> {
             r
         }
     }
+}
+
+/// Next states that a step can lead to, whether or not its conditions hold. `next` has the variables that have a value so far.
+fn results(t: &T, env: &Env, next: State, last: &State, g: &mut Engine) -> Vec<State> {
+    let with = |name: &Rc<str>, vs: Vec<Id>| vs.into_iter().map(|v| next.iter().map(|(n, v)| (n.clone(), *v)).chain([(name.clone(), v)]).collect()).collect();
+    // A later part of the step can read what an earlier one gives.
+    g.next = last.iter().chain(&next).map(|(n, v)| (n.clone(), *v)).collect();
+    match t {
+        T::Cond(_) => vec![next],
+        T::Assign(n, e) => with(n, guess(g, |g| Ok(vec![g.eval(e, env)?])).unwrap_or_default()),
+        T::AssignIn(n, s) => with(n, some_elems(s, env, g)),
+        T::And(ts) => ts.iter().fold(vec![next], |r, t| r.into_iter().flat_map(|n| results(t, env, n, last, g)).take(MOST).collect()),
+        T::Exists(x, s, t) => {
+            some_elems(s, env, g).into_iter().flat_map(|c| results(t, &bind(env, x, c), next.clone(), last, g)).take(MOST).collect()
+        }
+        T::Let(ds, t) => results(t, &bind_defs(env, ds), next, last, g),
+    }
+}
+
+/// Some values that can be in a set, whether or not they are in this one
+fn some_elems(s: &E, env: &Env, g: &mut Engine) -> Vec<Id> {
+    let elems = guess(g, |g| g.eval(s, env).and_then(|s| g.elems(s))).unwrap_or_default();
+    elems.into_iter().take(MOST).map(|x| x.0).collect()
 }
 
 fn next_name(e: &E) -> Option<&Rc<str>> {
@@ -553,7 +577,8 @@ impl Search {
     ///
     /// If they do, then with each single next state as well. So this tries some next states, and only where the property is
     /// violated with all of them, it is not decided. More of them mean fewer refusals, and never a missed violation.
-    pub fn undecided(&mut self, e: &mut Engine, path: &[State]) -> Res<Bool> {
+    /// Most properties are about what the steps of the spec do. So its own steps are tried, too, even where they are not possible.
+    pub fn undecided(&mut self, e: &mut Engine, path: &[State], steps: &[T]) -> Res<Bool> {
         let no = Bool::from_bool(false);
         if !self.negation.has(false, &|n, _| matches!(n, N::Atom { now: Some(_), .. })) {
             return Ok(no);
@@ -562,7 +587,8 @@ impl Search {
         // The other states of the execution are likely to be possible values, too.
         let mut tries = vec![last.clone()];
         let old = (std::mem::replace(&mut e.cur, last.clone()), std::mem::replace(&mut e.next, last.clone()));
-        let ways = self.negation.ways_out(e);
+        let mut ways = self.negation.ways_out(e);
+        ways.extend(steps.iter().take(MOST).flat_map(|t| results(t, &None, State::new(), last, e)).take(2 * MOST));
         (e.cur, e.next) = old;
         for w in ways {
             let next: State = last.iter().chain(&w).map(|(n, v)| (n.clone(), *v)).collect();

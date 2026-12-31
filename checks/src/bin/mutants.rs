@@ -482,6 +482,12 @@ const MUTANTS: &[Mutant] = &[
         new: "if false {",
     },
     Mutant {
+        name: "the steps of the spec are not tried as next states",
+        file: "temporal",
+        old: "steps.iter().take(MOST)",
+        new: "steps.iter().take(0)",
+    },
+    Mutant {
         name: "only the last temporal property counts",
         file: "checker",
         old: "for p in &mut props {",

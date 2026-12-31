@@ -263,7 +263,7 @@ impl Run<'_> {
             self.e.cur = s.clone();
             self.path.push(s);
             for p in &mut props {
-                if let Err(o) = self.check_temporal(p)? {
+                if let Err(o) = self.check_temporal(p, next)? {
                     return Ok(o);
                 }
             }
@@ -298,7 +298,7 @@ impl Run<'_> {
     }
 
     /// Is there an execution up to the last state that violates the property?
-    fn check_temporal(&mut self, p: &mut Search) -> Res<Result<(), Outcome>> {
+    fn check_temporal(&mut self, p: &mut Search, next: &[T]) -> Res<Result<(), Outcome>> {
         let last = self.path.len() - 1;
         p.extend(&mut self.e, &self.path)?;
         let whole = and(self.e.cut.iter().map(not));
@@ -332,7 +332,7 @@ impl Run<'_> {
             }
         }
         if self.undecided.is_none() {
-            let open = p.undecided(&mut self.e, &self.path)?;
+            let open = p.undecided(&mut self.e, &self.path, next)?;
             if open.as_bool() != Some(false) {
                 match self.ask(&open, None) {
                     Query::No => (),

@@ -125,7 +125,7 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
     // Most specs do not need a meaning for the values that TLA+ does not specify, and then the result must be the same.
     let outside = spec.outside.take();
     let want = match search::search(&spec, length) {
-        Err(Stop::Outside) => {
+        Err(Stop::Outside) if outside.is_some() || spec.prop.is_none() => {
             assert!(outside.is_some(), "a condition around it rules this out");
             spec.outside = outside;
             search::search(&spec, length)
@@ -193,9 +193,9 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
             _ if spec.prop.is_some() => format!("{got} but {kind} (temporal)"),
             _ => got.into(),
         };
-    } else if got != kind {
+    } else if got != kind && !(got == "violation" && want == Answer::Undecided) {
         bad = Some(format!("explicit search says {want:?}, rapalache {got}: {}", tail(&q.stderr)));
-    } else if let Answer::Violation(steps) | Answer::Deadlock(steps) = want {
+    } else if let Answer::Violation(_) | Answer::Deadlock(_) | Answer::Undecided = want {
         let (t, back) = trace(&spec, &itf);
         // Apalache only finds violations of temporal properties that have a loop.
         before_loop = spec.prop.is_some() && got == "violation" && back.is_none();
@@ -206,8 +206,12 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
             Ok(x) => bad = x,
             Err(_) => result = "unspecified".into(),
         }
-        if bad.is_none() && t.len() != steps + 1 {
-            bad = Some(format!("the shortest error is after {steps} steps, the trace has {}", t.len() - 1));
+        if let (None, Answer::Violation(steps) | Answer::Deadlock(steps)) = (&bad, want) {
+            // `replay` can see that a violation is certain where `search` does not.
+            let shorter = spec.prop.is_some() && got == "violation" && t.len() < steps + 1;
+            if t.len() != steps + 1 && !shorter {
+                bad = Some(format!("the shortest error is after {steps} steps, the trace has {}", t.len() - 1));
+            }
         }
     }
     if let (Some(apalache), None, "ok" | "violation" | "deadlock") = (&o.apalache, &bad, got) {
