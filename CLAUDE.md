@@ -33,7 +33,6 @@ A change is **large** if it needs more than one commit, or if it changes what co
 
 Work goes round: `verify` fails and you fix it, the review shows something and you go back, the person sees the evidence and the intent changes.
 If it comes back for the same reason a third time, stop fixing. The intent or an assumption is probably wrong, so ask the person.
-If the skill `quiver` is there (it is not part of this repository), record each step with it, so that the person can see where the work stands.
 
 Work in parallel as much as the task allows, with threads of a Claude Code Project if there is one. Give each thread its own branch and its own part.
 Before a push to `main`, rebase on the latest `main` and run `verify` again, because another thread may have changed it.
