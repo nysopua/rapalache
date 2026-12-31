@@ -63,6 +63,9 @@ struct Run<'a> {
     path: Vec<State>,
     vars: Vec<Rc<str>>,
     consts: Vec<Rc<str>>,
+    /// Where the states depend on a value of which only a part is translated (see `Engine::note`), and where an invariant does.
+    vague_states: Option<String>,
+    vague_inv: Option<String>,
 }
 
 /// An invariant, split into its conjuncts, with the variables that it reads.
@@ -122,56 +125,24 @@ pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
     }
     p.set_u32("random_seed", 0);
     solver.set_params(&p).map_err(|e| Error::Input(format!("Z3 refuses its parameters: {e:?}")))?;
-    let mut r = Run { opt, e: Engine::default(), solver, path: vec![], vars: m.vars.clone(), consts: m.consts.clone() };
+    let mut r = Run { opt, e: Engine::default(), solver, path: vec![], vars: m.vars.clone(), consts: m.consts.clone(), vague_states: None, vague_inv: None };
     r.e.variants = m.variants();
 
-    if let Some(ts) = cinit {
-        let all = r.enabled(&ts, true, &[])?;
-        let all = match all {
-            Ok(x) => x,
-            Err(o) => return Ok(o),
-        };
-        if all.is_empty() {
-            return input("--cinit allows no values of the constants");
-        }
-        r.e.consts = r.join(all)?;
+    let result = r.search(cinit, &assumes, &init, &next, &invs);
+    // A violation is real (see `Engine::cut`), but without one, there can be others that need the values that are missing.
+    let vague = match &result {
+        Ok(Outcome::Violation(..) | Outcome::Unknown(_)) | Err(Error::Unsupported(_)) => None,
+        Ok(Outcome::Deadlock(_)) | Err(_) => r.vague_states,
+        Ok(Outcome::NoError | Outcome::TooShort(_)) => r.vague_states.or(r.vague_inv),
+    };
+    match vague {
+        Some(place) => unsupported(format!(
+            "a set, a function or a sequence that TLA+ does not specify, if the result depends on it. \
+             It is f[x] for an x outside of the domain, Head(<<>>), a CHOOSE without a witness, or a..b with such a number. \
+             It matters for {place}. A condition before it helps, such as x \\in DOMAIN f (in Quint: f.keys().contains(x))"
+        )),
+        None => result,
     }
-    for a in &assumes {
-        let b = r.e.holds(a, &None, false, true)?;
-        r.assert(&b);
-    }
-    match r.ask(&Bool::from_bool(true), None) {
-        Query::Yes(_) => (),
-        Query::No => return input("no values of the constants satisfy the ASSUMEs"),
-        Query::Unknown(w) => return Ok(Outcome::Unknown(w)),
-    }
-
-    for step in 0..=opt.length {
-        let ts = if step == 0 { &init } else { &next };
-        r.e.next = State::new();
-        let on = match r.enabled(ts, false, &invs)? {
-            Ok(x) => x,
-            Err(o) => return Ok(o),
-        };
-        r.log(|| format!("Step {step}: {} of {} transition(s) enabled", on.len(), ts.len()));
-        if on.is_empty() {
-            if !opt.deadlock {
-                return Ok(Outcome::TooShort(step.saturating_sub(1)));
-            }
-            if step == 0 {
-                return input(format!("{} allows no state", opt.init));
-            }
-            return match r.ask(&Bool::from_bool(true), None) {
-                Query::Yes(t) => Ok(Outcome::Deadlock(*t)),
-                Query::No => unreachable!("the path was satisfiable before"),
-                Query::Unknown(w) => Ok(Outcome::Unknown(w)),
-            };
-        }
-        let s = r.join(on)?;
-        r.e.cur = s.clone();
-        r.path.push(s);
-    }
-    Ok(Outcome::NoError)
 }
 
 fn split_and(e: &E, out: &mut Vec<E>) {
@@ -196,6 +167,78 @@ fn names_in(e: &E, vars: &HashSet<Rc<str>>, out: &mut HashSet<Rc<str>>) {
 }
 
 impl Run<'_> {
+    fn search(&mut self, cinit: Option<Vec<T>>, assumes: &[E], init: &[T], next: &[T], invs: &[Inv]) -> Res<Outcome> {
+        if let Some(ts) = cinit {
+            let all = self.enabled(&ts, true, &[])?;
+            let all = match all {
+                Ok(x) => x,
+                Err(o) => return Ok(o),
+            };
+            if all.is_empty() {
+                return input("--cinit allows no values of the constants");
+            }
+            self.e.consts = self.join(all)?;
+        }
+        for a in assumes {
+            let (b, vague) = self.e.watch(|e| e.holds(a, &None, false, true))?;
+            if let Err(o) = self.note(&vague, true, || "an ASSUME".into()) {
+                return Ok(o);
+            }
+            if self.vague_states.is_none() {
+                self.e.cut.clear();
+            }
+            self.assert(&b);
+        }
+        match self.ask(&Bool::from_bool(true), None) {
+            Query::Yes(_) => (),
+            Query::No => return input("no values of the constants satisfy the ASSUMEs"),
+            Query::Unknown(w) => return Ok(Outcome::Unknown(w)),
+        }
+
+        for step in 0..=self.opt.length {
+            let ts = if step == 0 { init } else { next };
+            self.e.next = State::new();
+            let on = match self.enabled(ts, false, invs)? {
+                Ok(x) => x,
+                Err(o) => return Ok(o),
+            };
+            self.log(|| format!("Step {step}: {} of {} transition(s) enabled", on.len(), ts.len()));
+            if on.is_empty() {
+                if !self.opt.deadlock {
+                    return Ok(Outcome::TooShort(step.saturating_sub(1)));
+                }
+                if step == 0 {
+                    return input(format!("{} allows no state", self.opt.init));
+                }
+                return match self.ask(&Bool::from_bool(true), None) {
+                    Query::Yes(t) => Ok(Outcome::Deadlock(*t)),
+                    Query::No => unreachable!("the path was satisfiable before"),
+                    Query::Unknown(w) => Ok(Outcome::Unknown(w)),
+                };
+            }
+            let s = self.join(on)?;
+            self.e.cur = s.clone();
+            self.path.push(s);
+        }
+        Ok(Outcome::NoError)
+    }
+
+    /// Remembers the place if a value can be vague there. This needs one more question for the solver, but only for specs
+    /// that can have such values.
+    fn note(&mut self, vague: &Bool, states: bool, place: impl Fn() -> String) -> Result<(), Outcome> {
+        let known = if states { &self.vague_states } else { &self.vague_inv };
+        if known.is_some() || vague.as_bool() == Some(false) {
+            return Ok(());
+        }
+        match self.ask(vague, None) {
+            Query::No => return Ok(()),
+            Query::Unknown(w) => return Err(Outcome::Unknown(w)),
+            Query::Yes(_) => (),
+        }
+        *(if states { &mut self.vague_states } else { &mut self.vague_inv }) = Some(place());
+        Ok(())
+    }
+
     fn log(&self, m: impl Fn() -> String) {
         if !self.opt.quiet {
             println!("{}", m());
@@ -315,7 +358,16 @@ impl Run<'_> {
         let step = self.path.len();
         for (no, tr) in ts.iter().enumerate() {
             self.e.next = State::new();
-            let cond = self.exec(tr, &None)?;
+            let cuts = self.e.cut.len();
+            let (cond, vague) = self.watch_exec(tr, &None)?;
+            let place = || if step == 0 { "the first state".to_string() } else { format!("step {step}") };
+            if let Err(o) = self.note(&vague, true, place) {
+                return Ok(Err(o));
+            }
+            if self.vague_states.is_none() {
+                // The states do not depend on any of these.
+                self.e.cut.truncate(cuts);
+            }
             if cond.as_bool() == Some(false) {
                 continue;
             }
@@ -338,12 +390,13 @@ impl Run<'_> {
 
     fn check_inv(&mut self, step: usize, no: usize, i: usize, inv: &Inv, cond: &Bool, next: &State) -> Res<Result<(), Outcome>> {
         let old = self.e.cur.clone();
+        let cuts = self.e.cut.len();
         let bad = if inv.action {
             if step == 0 {
                 return Ok(Ok(()));
             }
             self.e.next = next.clone();
-            self.e.holds(&inv.body, &None, true, true)
+            self.e.watch(|e| e.holds(&inv.body, &None, true, true))
         } else {
             // A step that leaves all variables of the invariant alone cannot break it.
             if step > 0 && inv.vars.iter().all(|v| old.get(v) == next.get(v)) {
@@ -351,13 +404,28 @@ impl Run<'_> {
             }
             self.e.cur = next.clone();
             self.e.next = State::new();
-            self.e.holds(&inv.body, &None, true, true)
+            self.e.watch(|e| e.holds(&inv.body, &None, true, true))
         };
         self.e.cur = old;
         self.e.next = State::new();
-        let bad = and([cond.clone(), bad?]);
-        match self.ask(&bad, Some(next)) {
-            Query::No => Ok(Ok(())),
+        let (bad, vague) = bad?;
+        let bad = and([cond.clone(), bad]);
+        let cut = std::mem::take(&mut self.e.cut);
+        let whole: Vec<Bool> = cut.iter().map(not).collect();
+        // The ranges of the invariant do not matter either where its result is not vague.
+        let exact = and(whole[..cuts].iter().cloned().chain([not(&vague)]));
+        self.e.cut = cut[..cuts].to_vec();
+        let certain = and([bad.clone(), and(whole)]);
+        let mut found = self.ask(&certain, Some(next));
+        if matches!(found, Query::No) && cut.len() > cuts {
+            found = self.ask(&and([bad.clone(), exact]), Some(next));
+        }
+        match found {
+            Query::No => {
+                // If only `cut` rules a violation out, the invariant or an earlier state is vague there.
+                let vague = and([cond.clone(), vague]);
+                Ok(self.note(&vague, false, || format!("the invariant {} after step {step}", inv.name)))
+            }
             Query::Yes(t) => {
                 self.log(|| format!("State {step}: conjunct {i} of the invariants is violated after transition {no}"));
                 Ok(Err(Outcome::Violation(*t, inv.name.clone())))
@@ -385,6 +453,14 @@ impl Run<'_> {
         Ok(s)
     }
 
+    /// `exec`, and when its result is vague. `exec` goes through `self.e`, so it cannot be an argument of `Engine::watch`.
+    fn watch_exec(&mut self, tr: &T, env: &Env) -> Res<(Bool, Bool)> {
+        let before = self.e.start_watch();
+        let r = self.exec(tr, env);
+        let vague = self.e.end_watch(before);
+        Ok((r?, vague))
+    }
+
     /// Executes a transition: sets the next values, and returns the condition under which it is possible.
     fn exec(&mut self, tr: &T, env: &Env) -> Res<Bool> {
         match tr {
@@ -402,14 +478,17 @@ impl Run<'_> {
                 }
             },
             T::And(ts) => {
-                let mut r = vec![];
+                let (mut r, mut vague) = (vec![], vec![]);
                 for x in ts {
-                    let b = self.exec(x, env)?;
+                    let (b, v) = self.watch_exec(x, env)?;
+                    vague.push((b.clone(), v));
                     if b.as_bool() == Some(false) {
+                        self.e.note(vague_junction(true, &vague));
                         return Ok(b);
                     }
                     r.push(b);
                 }
+                self.e.note(vague_junction(true, &vague));
                 Ok(and(r))
             }
             T::Exists(x, s, body) => match self.e.pick(s, env)? {
@@ -418,7 +497,8 @@ impl Run<'_> {
                     if g.as_bool() == Some(false) {
                         return Ok(g);
                     }
-                    let b = self.exec(body, &bind(env, x, c))?;
+                    let (b, v) = self.watch_exec(body, &bind(env, x, c))?;
+                    self.e.note(and([g.clone(), v]));
                     Ok(and([g, b]))
                 }
             },

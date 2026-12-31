@@ -202,7 +202,7 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "a CHOOSE from nothing has a fixed value",
         file: "engine",
-        old: "return self.anything(&e.ty);",
+        old: "return self.unspecified(None, &e.ty, t(true));",
         new: "return self.default(&e.ty);",
     },
     Mutant {
@@ -226,7 +226,7 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "an implication forgets one case",
         file: "trans",
-        old: "alternatives(vec![not(&a[0]), a[1].clone()])",
+        old: "alternatives(vec![not(&a[0]), and(a.clone())])",
         new: "alternatives(vec![a[1].clone()])",
     },
     Mutant {
@@ -270,6 +270,99 @@ const MUTANTS: &[Mutant] = &[
         file: "engine",
         old: r#"let n = ite_int(&self.compare("LT", &all, &n), &all, &n);"#,
         new: r#"let n = { let _ = n; all };"#,
+    },
+    Mutant {
+        name: "a value without limits is not noted",
+        file: "engine",
+        old: r#"        if self.has_elements(r) {
+            self.note(when);
+        }"#,
+        new: r#"        let _ = when;"#,
+    },
+    Mutant {
+        name: "only the first use of f[x] is noted",
+        file: "engine",
+        old: r#"        if let Some((r, v, cut)) = self.apps.get(&key).cloned() {
+            self.cut.extend(cut);
+            self.note(v);"#,
+        new: r#"        if let Some((r, _, cut)) = self.apps.get(&key).cloned() {
+            self.cut.extend(cut);"#,
+    },
+    Mutant {
+        name: "only the first use of a LET is noted",
+        file: "engine",
+        old: r#"                        let (id, v) = cache.get().unwrap().clone();
+                        self.note(v);"#,
+        new: r#"                        let (id, _) = cache.get().unwrap().clone();"#,
+    },
+    Mutant {
+        name: "a vague part is ignored if another part is open",
+        file: "engine",
+        old: r#"or([if conj { b.clone() } else { not(b) }, v.clone()])"#,
+        new: r#"and([if conj { b.clone() } else { not(b) }, not(v)])"#,
+    },
+    Mutant {
+        name: "a disjunction is vague like a conjunction",
+        file: "engine",
+        old: r#"or([if conj { b.clone() } else { not(b) }, v.clone()])"#,
+        new: r#"{ let _ = conj; or([b.clone(), v.clone()]) }"#,
+    },
+    Mutant {
+        name: "a range with an end that has no limits is empty",
+        file: "engine",
+        old: r#"            self.note(some);
+"#,
+        new: r#""#,
+    },
+    Mutant {
+        name: "an unknown set has no other elements than its example",
+        file: "engine",
+        old: r#"es.into_iter().map(|e| e.0).chain(self.pool(t)).collect()"#,
+        new: r#"es.into_iter().map(|e| e.0).collect()"#,
+    },
+    Mutant {
+        name: "a violation counts even if a range is cut off",
+        file: "checker",
+        old: r#"let whole: Vec<Bool> = cut.iter().map(not).collect();"#,
+        new: r#"let whole: Vec<Bool> = cut.iter().map(|_| Bool::from_bool(true)).collect();"#,
+    },
+    Mutant {
+        name: "f[x] is the same for all types",
+        file: "engine",
+        old: r#"let key = (f, x, (!plain).then(|| ty.clone()));"#,
+        new: r#"let key = (f, x, None);"#,
+    },
+    Mutant {
+        name: "a deadlock is certain even if the states are vague",
+        file: "checker",
+        old: r#"Ok(Outcome::Deadlock(_)) | Err(_) => r.vague_states,"#,
+        new: r#"Ok(Outcome::Deadlock(_)) | Err(_) => None,"#,
+    },
+    Mutant {
+        name: "vague states are forgotten",
+        file: "checker",
+        old: r#"r.vague_states.or(r.vague_inv)"#,
+        new: r#"r.vague_inv"#,
+    },
+    Mutant {
+        name: "f[x] has another value for each way to write its type",
+        file: "engine",
+        old: r#"if !plain && !ty.is_known() {"#,
+        new: r#"if false {"#,
+    },
+    Mutant {
+        name: "only the first use of f[x] with an unknown type is uncertain",
+        file: "engine",
+        old: r#"self.cut.extend(cut);
+            self.note(v);"#,
+        new: r#"let _ = cut;
+            self.note(v);"#,
+    },
+    Mutant {
+        name: "a range that does not matter hides violations",
+        file: "checker",
+        old: r#"found = self.ask(&and([bad.clone(), exact]), Some(next));"#,
+        new: r#"let _ = exact;"#,
     },
     Mutant {
         name: "only the first module counts",

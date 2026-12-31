@@ -140,7 +140,8 @@ fn split(e: &E, done: &Vars, all: &Vars) -> R<Vec<(T, Vars)>> {
                 conjunction(vec![], items, done, all)
             }
             "OR" => alternatives(a.clone()),
-            "IMPLIES" => alternatives(vec![not(&a[0]), a[1].clone()]),
+            // With its condition, so that f[x] in b does not matter if a rules it out
+            "IMPLIES" => alternatives(vec![not(&a[0]), and(a.clone())]),
             "IF_THEN_ELSE" => {
                 alternatives(vec![and(vec![a[0].clone(), a[1].clone()]), and(vec![not(&a[0]), a[2].clone()])])
             }

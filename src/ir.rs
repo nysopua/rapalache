@@ -33,7 +33,7 @@ pub fn input<T>(m: impl Into<String>) -> Res<T> {
 }
 
 /// Type 1.2 of Apalache, as far as rapalache looks at it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Ty {
     Int,
     Bool,
@@ -50,6 +50,20 @@ pub enum Ty {
     Variant(Vec<(String, Ty)>),
     /// Anything else, as it was written: operators, type variables, open rows, ...
     Other(String),
+}
+
+impl Ty {
+    /// Is it a type without anything that is not known, such as a type variable?
+    pub fn is_known(&self) -> bool {
+        match self {
+            Ty::Int | Ty::Bool | Ty::Str | Ty::Const(_) => true,
+            Ty::Set(t) | Ty::Seq(t) => t.is_known(),
+            Ty::Fun(s, t) => s.is_known() && t.is_known(),
+            Ty::Tup(ts) => ts.iter().all(Ty::is_known),
+            Ty::Rec(ts) | Ty::Variant(ts) => ts.iter().all(|t| t.1.is_known()),
+            Ty::Other(_) => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

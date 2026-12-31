@@ -1,7 +1,9 @@
 //! Evaluates expressions, and searches all states of a spec. This knows nothing about SMT.
 
+use crate::gen::Random;
 use crate::ir::*;
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Val {
@@ -22,6 +24,8 @@ pub enum Stop {
     TooLarge,
     /// TLA+ does not say what the result is, or Apalache takes any of several.
     Unspecified,
+    /// The same, but `Spec::outside` can give a meaning to it.
+    Outside,
 }
 type Res<T> = Result<T, Stop>;
 
@@ -30,15 +34,30 @@ pub type State = BTreeMap<String, Val>;
 /// The values of names: those of the variables, and of the names that are bound around the expression.
 #[derive(Clone, Copy)]
 pub enum Scope<'a> {
-    State(&'a State),
+    /// With `Spec::outside`
+    State(&'a State, Option<u64>),
     Bind(&'a str, &'a Val, &'a Scope<'a>),
 }
 
 impl<'a> Scope<'a> {
     fn get(&self, n: &str) -> &'a Val {
         match *self {
-            Scope::State(s) => s.get(n).unwrap_or_else(|| panic!("no value for {n}")),
+            Scope::State(s, _) => s.get(n).unwrap_or_else(|| panic!("no value for {n}")),
             Scope::Bind(x, v, up) => if x == n { v } else { up.get(n) },
+        }
+    }
+
+    /// The value of `what`, which TLA+ does not specify. Each number `outside` stands for one of the many meanings that TLA+
+    /// allows: some value of the type, and always the same for the same `what`. What is wrong for one of them is wrong.
+    fn unspecified(&self, t: &Ty, what: &[&Val]) -> Res<Val> {
+        match *self {
+            Scope::Bind(.., up) => up.unspecified(t, what),
+            Scope::State(_, None) => Err(Stop::Outside),
+            Scope::State(_, Some(outside)) => {
+                let mut h = DefaultHasher::new();
+                (outside, show(t), format!("{what:?}")).hash(&mut h);
+                Ok(any(t, &mut Random::new(h.finish())))
+            }
         }
     }
 }
@@ -61,6 +80,25 @@ impl Val {
         match self {
             Val::Var(n, x) => (n, *x),
             v => panic!("not a variant: {v:?}"),
+        }
+    }
+}
+
+/// Some value of a type. Its sets can have more elements than those in the spec.
+fn any(t: &Ty, r: &mut Random) -> Val {
+    let n = r.range(0, 4);
+    match t {
+        Ty::Int => Val::Int(r.range(-4, 7)),
+        Ty::Bool => Val::Bool(r.range(0, 1) == 1),
+        Ty::Str => Val::Str(r.pick(&["u", "v", "w", "other"]).into()),
+        Ty::Set(u) => Val::Set((0..n).map(|_| any(u, r)).collect()),
+        Ty::Seq(u) => Val::Seq((0..n).map(|_| any(u, r)).collect()),
+        Ty::Fun(k, v) => Val::Fun((0..n).map(|_| (any(k, r), any(v, r))).collect()),
+        Ty::Tup(ts) => Val::Tup(ts.iter().map(|u| any(u, r)).collect()),
+        Ty::Rec(fs) => Val::Rec(fs.iter().map(|(n, u)| (n.to_string(), any(u, r))).collect()),
+        Ty::Var(os) => {
+            let (n, u) = r.pick(os);
+            Val::Var(n.into(), Box::new(any(&u, r)))
         }
     }
 }
@@ -246,7 +284,13 @@ pub fn eval(e: &Ex, env: &Scope, next: Option<&State>) -> Res<Val> {
             f => f.fun().into_keys().collect(),
         }),
         "Sequences!Len" => Val::Int(v(0)?.seq().len() as i64),
-        "Sequences!Head" => v(0)?.seq()[0].clone(),
+        "Sequences!Head" => {
+            let s = v(0)?;
+            match s.clone().seq().first() {
+                Some(x) => x.clone(),
+                None => env.unspecified(&e.ty, &[&s, &Val::Int(1)])?,
+            }
+        }
         "Sequences!Tail" => Val::Seq(v(0)?.seq().into_iter().skip(1).collect()),
         "Sequences!Append" => {
             let mut s = v(0)?.seq();
@@ -284,9 +328,11 @@ pub fn eval(e: &Ex, env: &Scope, next: Option<&State>) -> Res<Val> {
         "Variants!Variant" => Val::Var(a[0].name().into(), Box::new(v(1)?)),
         "Variants!VariantTag" => Val::Str(v(0)?.variant().0),
         "Variants!VariantGetUnsafe" => {
-            let (tag, x) = v(1)?.variant();
-            assert_eq!(tag, a[0].name(), "a condition around it checks the tag");
-            x
+            let w = v(1)?;
+            match w.clone().variant() {
+                (tag, x) if tag == a[0].name() => x,
+                _ => env.unspecified(&e.ty, &[&w])?,
+            }
         }
         "Variants!VariantGetOrElse" => match v(1)?.variant() {
             (tag, x) if tag == a[0].name() => x,
@@ -297,10 +343,39 @@ pub fn eval(e: &Ex, env: &Scope, next: Option<&State>) -> Res<Val> {
             Val::Set(all.filter(|x| x.0 == a[0].name()).map(|x| x.1).collect())
         }
         "FUN_APP" => match v(0)? {
-            Val::Seq(s) | Val::Tup(s) => s[n(1)? as usize - 1].clone(),
+            Val::Tup(s) => s[n(1)? as usize - 1].clone(),
             Val::Rec(f) => f[a[1].name()].clone(),
-            f => f.fun()[&v(1)?].clone(),
+            f => {
+                let x = v(1)?;
+                let r = match (&f, &x) {
+                    (Val::Seq(s), Val::Int(i)) => i.checked_sub(1).and_then(|i| s.get(usize::try_from(i).ok()?)),
+                    (Val::Fun(f), x) => f.get(x),
+                    _ => panic!("{f:?} is applied to {x:?}"),
+                };
+                match r {
+                    Some(r) => r.clone(),
+                    None => env.unspecified(&e.ty, &[&f, &x])?,
+                }
+            }
         },
+        "CHOOSE3" => {
+            // Which element it is depends only on the set of those that are possible.
+            let mut good = BTreeSet::new();
+            for x in set(1)? {
+                if bind(&a[0], &x, &a[2])?.bool() {
+                    good.insert(x);
+                }
+            }
+            let all = Val::Set(good.clone());
+            match good.len() {
+                0 => env.unspecified(&e.ty, &[&all])?,
+                1 => good.pop_first().unwrap(),
+                n => {
+                    let Val::Int(i) = env.unspecified(&Ty::Int, &[&all])? else { unreachable!() };
+                    good.into_iter().nth(i.rem_euclid(n as i64) as usize).unwrap()
+                }
+            }
+        }
         "EXCEPT" => {
             let K::Op(_, at) = &a[1].k else { panic!("not an index: {:?}", a[1]) };
             let (mut f, i, x) = (v(0)?, eval(&at[0], env, next)?, v(2)?);
@@ -398,13 +473,13 @@ fn with(s: &State, n: &str, v: Val) -> State {
 }
 
 fn initial(spec: &Spec) -> Res<Vec<State>> {
-    extend(&spec.init, &Scope::State(&State::new()), State::new(), true)
+    extend(&spec.init, &Scope::State(&State::new(), spec.outside), State::new(), true)
 }
 fn successors(spec: &Spec, s: &State) -> Res<Vec<State>> {
-    extend(&spec.next, &Scope::State(s), State::new(), false)
+    extend(&spec.next, &Scope::State(s, spec.outside), State::new(), false)
 }
 fn holds(spec: &Spec, s: &State) -> Res<bool> {
-    eval(&spec.inv, &Scope::State(s), None).map(Val::bool)
+    eval(&spec.inv, &Scope::State(s, spec.outside), None).map(Val::bool)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

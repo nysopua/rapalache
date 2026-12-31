@@ -51,7 +51,8 @@ pub type State = HashMap<Rc<str>, Id>;
 enum Slot {
     Cell(Id),
     /// A LET definition, which is translated when it is first used.
-    Lazy(E, Env, OnceCell<Id>),
+    /// With the result goes the condition under which it is vague (see `Engine::vague`).
+    Lazy(E, Env, OnceCell<(Id, Bool)>),
 }
 pub struct Bind {
     name: Rc<str>,
@@ -72,6 +73,8 @@ pub fn bind_defs(env: &Env, defs: &[Rc<Def>]) -> Env {
     env
 }
 
+/// How many elements of `Engine::pool` there are for each type. More of them find more violations, but take more time.
+const POOL: usize = 2;
 const MAX_POWERSET: usize = 12;
 const MAX_FUNCTIONS: usize = 5_000;
 const MAX_PRODUCT: usize = 200_000;
@@ -101,10 +104,14 @@ pub struct Engine {
     ids: HashMap<V, Id>,
     eqs: HashMap<(Id, Id), Bool>,
     /// Results of `f[x]` and `SetAsFun(S)`, which can have choices, but have to be the same each time.
-    apps: HashMap<(Id, Id), Id>,
+    /// The type is in the key if the cells do not say all about it: `<<>>` and `Variant("A", 1)` can have several types.
+    apps: HashMap<(Id, Id, Option<Ty>), (Id, Bool, Vec<Bool>)>,
+    /// For each type, elements about which nothing is known. All sets and functions that TLA+ does not specify share them.
+    /// With new ones for each, the sets would double with each step of `f' = [f EXCEPT ![i] = f[i] \union {x}]`.
+    pool: HashMap<Ty, Vec<Id>>,
     as_fun: HashMap<Id, Id>,
     /// Definitions that are the same in all states, by their address. The expression is kept, so the address stays its own.
-    constants: HashMap<*const Ex, (E, Id)>,
+    constants: HashMap<*const Ex, (E, Id, Bool, Vec<Bool>)>,
     pub strings: Vec<String>,
     /// The variant types of the spec, for values whose own type is not known.
     pub variants: Vec<Ty>,
@@ -112,14 +119,28 @@ pub struct Engine {
     /// What is known about the constants for integers, from the place where they were made.
     known: HashMap<Int, Known>,
     limits: HashMap<Int, Limits>,
+    /// Does the value depend on one that TLA+ does not specify?
+    unlimited: HashMap<Int, bool>,
     /// Constraints on the constants for choices. They always have a solution, whatever else holds.
     pub side: Vec<Bool>,
+    /// Conditions under which the translation has only some of the values that are possible: if TLA+ does not specify a set,
+    /// a function or a sequence, it can have any number of elements, but here only a few. A violation is still a
+    /// violation then (except for `cut`), but its absence says nothing. If none of them holds, nothing is missing. See `watch`.
+    vague: Vec<Bool>,
+    /// When a range or a sequence does not have elements that it must have, since nothing limits its length. This is not one of
+    /// the values that are possible, so a violation does not count then. It does not say whether that matters, as `vague` does.
+    /// The checker takes those out that cannot matter any more.
+    pub cut: Vec<Bool>,
     pub consts: State,
     pub cur: State,
     pub next: State,
 }
 
 // ------------------------------------------------ terms, simplified as they are built
+
+fn t_any() -> Bool {
+    Bool::fresh_const("any")
+}
 
 fn t(b: bool) -> Bool {
     Bool::from_bool(b)
@@ -203,6 +224,16 @@ fn eq_int(a: &Int, b: &Int) -> Bool {
     a.eq(b)
 }
 
+/// When is a conjunction (or a disjunction) vague? The parts come with their own conditions for that.
+/// A part that is certainly false (or true) decides the result, whatever the vague ones are.
+pub fn vague_junction(conj: bool, parts: &[(Bool, Bool)]) -> Bool {
+    if parts.iter().all(|p| p.1.as_bool() == Some(false)) {
+        return t(false);
+    }
+    let open = parts.iter().map(|(b, v)| or([if conj { b.clone() } else { not(b) }, v.clone()]));
+    and([or(parts.iter().map(|p| p.1.clone()))].into_iter().chain(open))
+}
+
 /// Rules out the evaluation of a big product before it starts.
 fn small(n: usize) -> Res<()> {
     if n > MAX_PRODUCT {
@@ -212,6 +243,34 @@ fn small(n: usize) -> Res<()> {
 }
 
 impl Engine {
+    /// Says that the translation misses possible values if `c` holds.
+    pub fn note(&mut self, c: Bool) {
+        if c.as_bool() != Some(false) && self.vague.last() != Some(&c) {
+            self.vague.push(c);
+        }
+    }
+
+    /// The result of `f`, and when it is vague. The caller has to `note` this for the cases where it uses the result.
+    pub fn watch<T>(&mut self, f: impl FnOnce(&mut Self) -> Res<T>) -> Res<(T, Bool)> {
+        let before = self.start_watch();
+        let r = f(self);
+        let vague = self.end_watch(before);
+        Ok((r?, vague))
+    }
+    pub fn start_watch(&mut self) -> Vec<Bool> {
+        std::mem::take(&mut self.vague)
+    }
+    pub fn end_watch(&mut self, before: Vec<Bool>) -> Bool {
+        or(std::mem::replace(&mut self.vague, before))
+    }
+
+    /// Runs `f`, whose result is only used if `c` holds.
+    fn under<T>(&mut self, c: &Bool, f: impl FnOnce(&mut Self) -> Res<T>) -> Res<T> {
+        let (r, v) = self.watch(f)?;
+        self.note(and([c.clone(), v]));
+        Ok(r)
+    }
+
     pub fn cell(&self, id: Id) -> &V {
         &self.cells[id as usize]
     }
@@ -516,7 +575,7 @@ impl Engine {
                 if m.as_bool() == Some(false) {
                     return Ok(m);
                 }
-                let p = self.holds(p, &bind(env, v.as_name().unwrap(), x), false, false)?;
+                let p = self.under(&m, |e| e.holds(p, &bind(env, v.as_name().unwrap(), x), false, false))?;
                 return Ok(and([m, p]));
             }
             _ => (),
@@ -663,8 +722,17 @@ impl Engine {
 
     /// `f[x]` for a function or a sequence. Outside of the domain, nothing is known about the result.
     fn apply(&mut self, f: Id, x: Id, ty: &Ty) -> Res<Id> {
-        if let Some(r) = self.apps.get(&(f, x)) {
-            return Ok(*r);
+        let result = match self.cell(f) {
+            V::Fun(ps) => ps.first().map(|p| p.1),
+            V::Seq(xs, _) => xs.first().copied(),
+            _ => None,
+        };
+        let plain = result.is_some_and(|r| self.is_plain_type(r));
+        let key = (f, x, (!plain).then(|| ty.clone()));
+        if let Some((r, v, cut)) = self.apps.get(&key).cloned() {
+            self.cut.extend(cut);
+            self.note(v);
+            return Ok(r);
         }
         let (mut gs, mut cs) = (vec![], vec![]);
         match (self.cell(f).clone(), self.cell(x).clone()) {
@@ -685,8 +753,16 @@ impl Engine {
             }
             _ => return input(format!("{} is applied to {}", self.kind(f), self.kind(x))),
         }
-        let r = self.choose_known(gs, cs, ty)?;
-        self.apps.insert((f, x), r);
+        let (none, mut cut) = (not(&or(gs.iter().cloned())), vec![]);
+        let (r, mut v) = self.watch(|e| e.choose_known(gs, cs, ty))?;
+        if !plain && !ty.is_known() {
+            // The same f[x] can be there with its whole type, and then it has another value.
+            cut.push(none.clone());
+            v = or([v, none]);
+        }
+        self.cut.extend(cut.iter().cloned());
+        self.apps.insert(key, (r, v.clone(), cut));
+        self.note(v);
         Ok(r)
     }
 
@@ -698,10 +774,11 @@ impl Engine {
             return Ok(cs[i]);
         }
         if cs.is_empty() {
-            return self.anything(ty);
+            return self.unspecified(None, ty, t(true));
         }
-        cs.push(self.arbitrary(cs[0], ty)?);
-        gs.push(not(&or(gs.iter().cloned())));
+        let none = not(&or(gs.iter().cloned()));
+        cs.push(self.unspecified(self.largest(&cs), ty, none.clone())?);
+        gs.push(none);
         self.merge(&gs, &cs)
     }
 
@@ -1001,13 +1078,58 @@ impl Engine {
         }
     }
 
-    /// A value of a type, about which nothing is known. But sets, functions and sequences are empty.
+    /// Of cells of one type, one with the most possible elements.
+    fn largest(&self, cells: &[Id]) -> Option<Id> {
+        cells.iter().copied().max_by_key(|c| match self.cell(*c) {
+            V::Set(x) => x.len(),
+            V::Fun(x) => x.len(),
+            V::Seq(x, _) => x.len(),
+            _ => 0,
+        })
+    }
+
+    /// The result of an operator if `when` holds, and TLA+ does not specify it then.
+    fn unspecified(&mut self, like: Option<Id>, ty: &Ty, when: Bool) -> Res<Id> {
+        let r = match like {
+            Some(like) => self.arbitrary(like, ty)?,
+            None => self.anything(ty)?,
+        };
+        if self.has_elements(r) {
+            self.note(when);
+        }
+        Ok(r)
+    }
+
+    /// Do the cells say all about the type of the value?
+    fn is_plain_type(&self, id: Id) -> bool {
+        match self.cell(id) {
+            V::B(_) | V::I(_) | V::S(_) => true,
+            V::Tup(xs) => xs.iter().all(|x| self.is_plain_type(*x)),
+            V::Rec(xs) => xs.iter().all(|x| self.is_plain_type(x.1)),
+            _ => false,
+        }
+    }
+
+    /// Is there a set, a function or a sequence in the value? Then a cell cannot stand for all values of the type.
+    fn has_elements(&self, id: Id) -> bool {
+        match self.cell(id) {
+            V::B(_) | V::I(_) | V::S(_) => false,
+            V::Tup(xs) => xs.iter().any(|x| self.has_elements(*x)),
+            V::Rec(xs) => xs.iter().any(|x| self.has_elements(x.1)),
+            V::Variant(_, xs) => xs.iter().any(|x| self.has_elements(x.1)),
+            _ => true,
+        }
+    }
+
+    /// A value of a type, about which nothing is known. But sets, functions and sequences have only a few elements.
+    /// Use `unspecified` for the result of an operator.
     fn anything(&mut self, ty: &Ty) -> Res<Id> {
         let d = self.default(ty)?;
         self.arbitrary(d, ty)
     }
 
-    /// A value about which nothing is known, but its shape: a set has some of the elements of `like`, and so on.
+    /// A value about which nothing is known, but its shape: a set has some of the elements of `like` and of `pool`, and
+    /// so on. So the caller has to `note` when it is used, as `unspecified` does.
     /// The type may be unknown. Then the tags of a variant come from the only type in the spec that has those of `like`.
     fn arbitrary(&mut self, like: Id, ty: &Ty) -> Res<Id> {
         let unknown = Ty::Other("unknown".into());
@@ -1032,21 +1154,46 @@ impl Engine {
                 }
                 V::Rec(out)
             }
-            (V::Set(es), _) => V::Set(es.into_iter().map(|(e, _)| (e, Bool::fresh_const("any"))).collect()),
+            (V::Set(es), _) => {
+                let t = if let Ty::Set(t) = ty { t } else { &unknown };
+                let all: Vec<Id> = es.into_iter().map(|e| e.0).chain(self.pool(t)).collect();
+                let all: Vec<_> = all.into_iter().map(|e| (e, t_any())).collect();
+                return Ok(self.add_set(all));
+            }
             (V::Fun(ps), _) => {
-                let t = if let Ty::Fun(_, t) = ty { t } else { &unknown };
+                let (s, t) = if let Ty::Fun(s, t) = ty { (&**s, &**t) } else { (&unknown, &unknown) };
                 let mut out = vec![];
                 for (k, v, g) in ps {
                     // Not in more places than before, so that the arguments stay different.
-                    out.push((k, self.arbitrary(v, t)?, and([g, Bool::fresh_const("any")])));
+                    out.push((k, self.arbitrary(v, t)?, and([g, t_any()])));
+                }
+                for k in self.pool(s) {
+                    let v = match out.first() {
+                        _ if out.iter().any(|p| p.0 == k) => continue,
+                        Some(p) => self.arbitrary(p.1, t)?,
+                        None => match self.anything(t) {
+                            Ok(v) => v,
+                            Err(_) => break,
+                        },
+                    };
+                    let mut c = vec![t_any()];
+                    for (l, _, h) in &out {
+                        c.push(not(&and([h.clone(), self.equal(k, *l)?])));
+                    }
+                    out.push((k, v, and(c)));
                 }
                 V::Fun(out)
             }
             (V::Seq(xs, _), _) => {
                 let t = if let Ty::Seq(t) = ty { t } else { &unknown };
-                let n = self.fresh_int("any", Known::Between(Int::from_i64(0), Int::from_u64(xs.len() as u64)));
-                self.side.push(and([n.ge(Int::from_i64(0)), n.le(Int::from_u64(xs.len() as u64))]));
-                V::Seq(xs.into_iter().map(|x| self.arbitrary(x, t)).collect::<Res<_>>()?, n)
+                let mut out = xs.into_iter().map(|x| self.arbitrary(x, t)).collect::<Res<Vec<_>>>()?;
+                if out.is_empty() {
+                    out.extend(self.anything(t).ok());
+                }
+                let all = Int::from_u64(out.len() as u64);
+                let n = self.fresh_int("any", Known::Between(Int::from_i64(0), all.clone()));
+                self.side.push(and([n.ge(Int::from_i64(0)), n.le(&all)]));
+                V::Seq(out, n)
             }
             (V::Variant(_, xs), Ty::Other(_)) => {
                 let has = |t: &&Ty| match t {
@@ -1079,6 +1226,16 @@ impl Engine {
             _ => return unsupported(format!("a value of type {ty:?} about which nothing is known")),
         };
         Ok(self.add(v))
+    }
+
+    /// Some elements of a type about which nothing is known. None if the type is not known.
+    fn pool(&mut self, ty: &Ty) -> Vec<Id> {
+        if let Some(r) = self.pool.get(ty) {
+            return r.clone();
+        }
+        let r: Vec<Id> = (0..POOL).filter_map(|_| self.anything(ty).ok()).collect();
+        self.pool.insert(ty.clone(), r.clone());
+        r
     }
 
     fn default(&mut self, ty: &Ty) -> Res<Id> {
@@ -1158,7 +1315,8 @@ impl Engine {
                     inner = bind(&inner, p[0].as_name().unwrap(), x);
                     gs.push(g);
                 }
-                Ok(Some((self.eval(&a[0], &inner)?, and(gs))))
+                let g = and(gs);
+                Ok(Some((self.under(&g, |e| e.eval(&a[0], &inner))?, g)))
             }
             Some(("FUN_SET", [d, r])) => {
                 let d = self.eval(d, env)?;
@@ -1200,7 +1358,7 @@ impl Engine {
             }
             Some(("SET_FILTER", [v, s, p])) => {
                 let Some((x, g)) = self.pick(s, env)? else { return Ok(None) };
-                let p = self.holds(p, &bind(env, v.as_name().unwrap(), x), false, false)?;
+                let p = self.under(&g, |e| e.holds(p, &bind(env, v.as_name().unwrap(), x), false, false))?;
                 Ok(Some((x, and([g, p]))))
             }
             _ => {
@@ -1350,12 +1508,41 @@ impl Engine {
         }
     }
 
+    /// Does the value depend on one that TLA+ does not specify, so that `limits` may leave it out?
+    fn is_unlimited(&mut self, i: &Int) -> bool {
+        if let Some(r) = self.unlimited.get(i) {
+            return *r;
+        }
+        let r = match self.known.get(i).cloned() {
+            Some(Known::Equal(x)) => self.is_unlimited(&x),
+            Some(Known::Between(a, b)) => self.is_unlimited(&a) || self.is_unlimited(&b),
+            Some(Known::Natural) => false,
+            Some(Known::Any) => true,
+            None => i.children().iter().filter_map(|x| x.as_int()).any(|x| self.is_unlimited(&x)),
+        };
+        self.unlimited.insert(i.clone(), r);
+        r
+    }
+
     /// The numbers from `a` to `b`, each with the condition that it is one of them.
     fn interval(&mut self, a: &Int, b: &Int) -> Res<Vec<(Id, Bool)>> {
-        let (Some(from), Some(to)) = (self.limits(a), self.limits(b)) else { return Ok(vec![]) };
+        let some = self.compare("LE", a, b);
+        let unlimited = self.is_unlimited(a) || self.is_unlimited(b);
+        let (Some(from), Some(to)) = (self.limits(a), self.limits(b)) else {
+            self.cut.push(some.clone());
+            self.note(some);
+            return Ok(vec![]);
+        };
         let (Some(from), Some(to)) = (from.0, to.1) else {
             return unsupported("the elements of a..b, if nothing limits the values of a and b");
         };
+        if unlimited {
+            let less = self.compare("LT", a, &Int::from_i128(from));
+            let more = self.compare("GT", b, &Int::from_i128(to));
+            let cut = and([some, or([less, more])]);
+            self.cut.push(cut.clone());
+            self.note(cut);
+        }
         if from > to {
             return Ok(vec![]);
         }
@@ -1418,11 +1605,13 @@ impl Engine {
                 return match &b.slot {
                     Slot::Cell(id) => Ok(*id),
                     Slot::Lazy(x, env, cache) => {
-                        if let Some(id) = cache.get() {
-                            return Ok(*id);
+                        if cache.get().is_none() {
+                            let r = self.watch(|e| e.eval(x, env))?;
+                            let _ = cache.set(r);
                         }
-                        let id = self.eval(x, env)?;
-                        Ok(*cache.get_or_init(|| id))
+                        let (id, v) = cache.get().unwrap().clone();
+                        self.note(v);
+                        Ok(id)
                     }
                 };
             }
@@ -1459,11 +1648,16 @@ impl Engine {
         Ok(match (o, a) {
             ("constant", [x]) => {
                 let key = Rc::as_ptr(e);
-                if let Some((_, id)) = self.constants.get(&key) {
-                    return Ok(*id);
+                if let Some((_, id, v, cut)) = self.constants.get(&key).cloned() {
+                    self.note(v);
+                    self.cut.extend(cut);
+                    return Ok(id);
                 }
-                let id = self.eval(x, &None)?;
-                self.constants.insert(key, (e.clone(), id));
+                let before = self.cut.len();
+                let (id, v) = self.watch(|e| e.eval(x, &None))?;
+                let cut = self.cut[before..].to_vec();
+                self.constants.insert(key, (e.clone(), id, v.clone(), cut));
+                self.note(v);
                 id
             }
             ("PRIME", [x]) => {
@@ -1490,7 +1684,8 @@ impl Engine {
                     Some(false) => return self.eval(y, env),
                     None => (),
                 }
-                let (x, y) = (self.eval(x, env)?, self.eval(y, env)?);
+                let x = self.under(&c, |e| e.eval(x, env))?;
+                let y = self.under(&not(&c), |e| e.eval(y, env))?;
                 self.merge(&[c.clone(), not(&c)], &[x, y])?
             }
             ("CASE" | "CASE_OTHER", _) if e.ty != Ty::Bool => {
@@ -1502,19 +1697,20 @@ impl Engine {
                 for (i, p) in arms.chunks(2).enumerate() {
                     if other.is_none() && i == n - 1 {
                         gs.push(before.clone());
-                        cs.push(self.eval(&p[1], env)?);
+                        cs.push(self.under(&before, |e| e.eval(&p[1], env))?);
                         break;
                     }
-                    let g = self.holds(&p[0], env, false, false)?;
+                    let g = self.under(&before, |e| e.holds(&p[0], env, false, false))?;
                     if g.as_bool() != Some(false) {
-                        gs.push(and([before.clone(), g.clone()]));
-                        cs.push(self.eval(&p[1], env)?);
+                        let here = and([before.clone(), g.clone()]);
+                        cs.push(self.under(&here, |e| e.eval(&p[1], env))?);
+                        gs.push(here);
                     }
                     before = and([before, not(&g)]);
                 }
                 if let Some(x) = other {
+                    cs.push(self.under(&before, |e| e.eval(x, env))?);
                     gs.push(before);
-                    cs.push(self.eval(x, env)?);
                 }
                 self.merge(&gs, &cs)?
             }
@@ -1562,7 +1758,16 @@ impl Engine {
                 let mut f = self.eval(&a[0], env)?;
                 for p in a[1..].chunks(2) {
                     let Some(("TUPLE", path)) = p[0].as_op() else { return unsupported("this form of EXCEPT") };
-                    let v = self.eval(&p[1], env)?;
+                    let (v, vague) = self.watch(|e| e.eval(&p[1], env))?;
+                    // Outside of the domain, EXCEPT changes nothing. So in [f EXCEPT ![k] = f[k] + 1], f[k] matters only inside.
+                    if let (V::Fun(ps), false) = (self.cell(f).clone(), vague.as_bool() == Some(false)) {
+                        let k = self.eval(&path[0], env)?;
+                        let own = self.add_set(ps.into_iter().map(|p| (p.0, p.2)));
+                        let inside = self.member(k, own)?;
+                        self.note(and([inside, vague]));
+                    } else {
+                        self.note(vague);
+                    }
                     f = self.update(f, path, v, env)?;
                 }
                 f
@@ -1573,7 +1778,7 @@ impl Engine {
                 self.product(&a[1..], env, &mut |this, env, g| {
                     let ks = names.iter().map(|n| this.lookup(n, env)).collect::<Res<Vec<_>>>()?;
                     let k = if ks.len() == 1 { ks[0] } else { this.add(V::Tup(ks)) };
-                    ps.push((k, this.eval(&a[0], env)?, g));
+                    ps.push((k, this.under(&g, |e| e.eval(&a[0], env))?, g));
                     Ok(())
                 })?;
                 self.function(ps)?
@@ -1631,8 +1836,9 @@ impl Engine {
                 let (xs, n) = self.sequence(s)?;
                 let mut r = self.add(V::Seq(vec![], Int::from_i64(0)));
                 for (i, y) in xs.into_iter().enumerate() {
-                    let g = self.holds(p, &bind(env, x.as_name().unwrap(), y), false, false)?;
-                    let g = and([self.below(i, &n), g]);
+                    let here = self.below(i, &n);
+                    let g = self.under(&here, |e| e.holds(p, &bind(env, x.as_name().unwrap(), y), false, false))?;
+                    let g = and([here, g]);
                     let more = self.append(r, y)?;
                     r = self.either(&g, more, r)?;
                 }
@@ -1643,8 +1849,8 @@ impl Engine {
                 // The places after the end have elements as well, which do not matter.
                 let places = self.interval(&Int::from_i64(1), &n)?;
                 let mut xs = vec![];
-                for (i, _) in places {
-                    xs.push(self.eval(body, &bind(env, x.as_name().unwrap(), i))?);
+                for (i, g) in places {
+                    xs.push(self.under(&g, |e| e.eval(body, &bind(env, x.as_name().unwrap(), i)))?);
                 }
                 let (zero, all) = (Int::from_i64(0), Int::from_u64(xs.len() as u64));
                 let n = ite_int(&self.compare("LT", &n, &zero), &zero, &n);
@@ -1671,7 +1877,7 @@ impl Engine {
                 for (y, g) in steps {
                     if g.as_bool() != Some(false) {
                         let env = bind(&bind(env, acc.as_name().unwrap(), r), x.as_name().unwrap(), y);
-                        let more = self.eval(body, &env)?;
+                        let more = self.under(&g, |e| e.eval(body, &env))?;
                         r = self.either(&g, more, r)?;
                     }
                 }
@@ -1697,7 +1903,7 @@ impl Engine {
                         let is = self.has_tag(&i, n);
                         self.choose_known(vec![is], vec![x.1], &e.ty)?
                     }
-                    None => self.anything(&e.ty)?,
+                    None => self.unspecified(None, &e.ty, t(true))?,
                 }
             }
             // The same, where a condition around it says that the variant has the tag.
@@ -1710,12 +1916,13 @@ impl Engine {
                 }
             }
             ("Variants!VariantGetOrElse", [tag, v, d]) => {
-                let (v, d) = (self.eval(v, env)?, self.eval(d, env)?);
+                let v = self.eval(v, env)?;
                 let n = literal_name(tag)?;
                 let (i, xs) = self.variant(v)?;
+                let is = self.has_tag(&i, n);
+                let d = self.under(&not(&is), |e| e.eval(d, env))?;
                 match xs.iter().find(|x| *x.0 == *n) {
                     Some(x) => {
-                        let is = self.has_tag(&i, n);
                         self.either(&is, x.1, d)?
                     }
                     None => d,
@@ -1775,7 +1982,7 @@ impl Engine {
                 let x = x.as_name().unwrap();
                 let mut es = vec![];
                 for (c, g) in self.elems(s)? {
-                    let h = self.holds(p, &bind(env, x, c), false, false)?;
+                    let h = self.under(&g, |e| e.holds(p, &bind(env, x, c), false, false))?;
                     es.push((c, and([g, h])));
                 }
                 self.add_set(es)
@@ -1784,7 +1991,7 @@ impl Engine {
                 let mut es = vec![];
                 self.product(&a[1..], env, &mut |this, env, g| {
                     if g.as_bool() != Some(false) {
-                        es.push((this.eval(&a[0], env)?, g));
+                        es.push((this.under(&g, |e| e.eval(&a[0], env))?, g));
                     }
                     Ok(())
                 })?;
@@ -1847,16 +2054,17 @@ impl Engine {
                 };
                 let es = self.elems(set)?;
                 if es.is_empty() {
-                    return self.anything(&e.ty);
+                    return self.unspecified(None, &e.ty, t(true));
                 }
                 // The last choice is for the empty set. Then nothing is known about the result.
-                let any = self.arbitrary(es[0].0, &e.ty)?;
-                let o = self.oracle(es.len() + 1);
                 let empty = and(es.iter().map(|x| not(&x.1)));
+                let cells: Vec<Id> = es.iter().map(|x| x.0).collect();
+                let any = self.unspecified(self.largest(&cells), &e.ty, empty.clone())?;
+                let o = self.oracle(es.len() + 1);
                 let ok = o.iter().zip(es.iter().map(|x| x.1.clone()).chain([empty]));
                 let ok = or(ok.map(|(o, g)| and([o.clone(), g])));
                 self.side.push(ok);
-                let cells: Vec<Id> = es.iter().map(|x| x.0).chain([any]).collect();
+                let cells: Vec<Id> = cells.into_iter().chain([any]).collect();
                 self.merge(&o, &cells)?
             }
             _ if e.ty == Ty::Bool => {
@@ -1959,14 +2167,17 @@ impl Engine {
         // A conjunction or a disjunction stops at the first part that decides it.
         let parts = |this: &mut Self, conj: bool, ps: &[(&E, bool)]| -> Res<Bool> {
             let conj = conj != neg;
-            let mut r = vec![];
+            let (mut r, mut vague) = (vec![], vec![]);
             for (p, n) in ps {
-                let b = this.holds(p, env, *n != neg, witness)?;
+                let (b, v) = this.watch(|e| e.holds(p, env, *n != neg, witness))?;
+                vague.push((b.clone(), v));
                 if b.as_bool() == Some(!conj) {
+                    this.note(vague_junction(conj, &vague));
                     return Ok(b);
                 }
                 r.push(b);
             }
+            this.note(vague_junction(conj, &vague));
             Ok(if conj { and(r) } else { or(r) })
         };
         let atom = match (o, a) {
@@ -1981,7 +2192,8 @@ impl Engine {
                     Some(false) => return self.holds(y, env, neg, witness),
                     None => (),
                 }
-                let (x, y) = (self.holds(x, env, neg, witness)?, self.holds(y, env, neg, witness)?);
+                let x = self.under(&c, |e| e.holds(x, env, neg, witness))?;
+                let y = self.under(&not(&c), |e| e.holds(y, env, neg, witness))?;
                 return Ok(ite_bool(&c, &x, &y));
             }
             ("CASE" | "CASE_OTHER", _) => {
@@ -2002,20 +2214,24 @@ impl Engine {
                     if g.as_bool() == Some(false) {
                         return Ok(g);
                     }
-                    let b = self.holds(p, &bind(env, x, c), neg_body, true)?;
+                    let b = self.under(&g, |e| e.holds(p, &bind(env, x, c), neg_body, true))?;
                     return Ok(and([g, b]));
                 }
                 let exists = (o == "EXISTS3") != neg;
                 let s = self.eval(s, env)?;
-                let mut r = vec![];
+                let (mut r, mut vague) = (vec![], vec![]);
                 for (c, g) in self.elems(s)? {
-                    let b = self.holds(p, &bind(env, x, c), neg_body, witness)?;
+                    let (b, v) = self.watch(|e| e.holds(p, &bind(env, x, c), neg_body, witness))?;
+                    let v = and([g.clone(), v]);
                     let b = if exists { and([g, b]) } else { or([not(&g), b]) };
+                    vague.push((b.clone(), v));
                     if b.as_bool() == Some(exists) {
+                        self.note(vague_junction(!exists, &vague));
                         return Ok(b);
                     }
                     r.push(b);
                 }
+                self.note(vague_junction(!exists, &vague));
                 return Ok(if exists { or(r) } else { and(r) });
             }
             ("EQUIV", [x, y]) => {

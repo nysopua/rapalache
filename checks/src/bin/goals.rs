@@ -244,6 +244,9 @@ mod tests {
         let good = "395 deadlock, 1108 empty, 762 ok, 9 unspecified, 726 violation; 0 differences";
         assert_eq!(read_fuzz(good, Some(0), 3000), Ok((0, 2991)));
         assert!(read_fuzz(good, Some(101), 3000).is_err());
+        // Only a part of the result was compared for these.
+        let some = "280 ok, 15 ok for one meaning: ok, 5 ok for one meaning: unsupported; 0 differences";
+        assert_eq!(read_fuzz(some, Some(0), 300), Ok((0, 280)));
         assert!(read_fuzz("1 unspecified, 299 unsupported; 0 differences", Some(0), 300).is_err());
         assert!(read_fuzz("200 ok, 100 timeout; 0 differences", Some(0), 300).is_err());
         assert!(read_fuzz("; 0 differences", Some(0), 0).is_err());
