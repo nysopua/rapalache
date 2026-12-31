@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Checks everything that can show a wrong answer of rapalache. Takes about a minute after the first build.
-#   scripts/verify.sh [--count=N] [--seed=N] [--mutants] [--apalache=path/to/apalache-mc]
+#   scripts/verify.sh [--count=N] [--seed=N] [--mutants] [--goals] [--apalache=path/to/apalache-mc]
+#   --goals measures the goals in goals.json, the mutants among them. It gets Quint and its examples, so it needs npm and git.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-count=3000 seed=$RANDOM mutants= apalache=
+count=3000 seed=$RANDOM mutants= goals= apalache=
 for a in "$@"; do
   case $a in
     --count=*) count=${a#*=} ;;
     --seed=*) seed=${a#*=} ;;
     --mutants) mutants=1 ;;
+    --goals) goals=1 ;;
     --apalache=*) apalache=${a#*=} ;;
     *) echo "unknown option $a" >&2; exit 2 ;;
   esac
@@ -39,8 +41,23 @@ echo "== build and tests"
 cargo build --release ${features[@]+"${features[@]}"}
 cargo test --release ${features[@]+"${features[@]}"}
 cargo build --release -p checks
-echo "== $count random specs from seed $seed"
-target/release/fuzz --count="$count" --seed="$seed" --keep=target/fuzz
+if [ -n "$goals" ]; then
+  version=$(sed -n 's/^ *"quint": "\(.*\)",$/\1/p' goals.json) commit=$(sed -n 's/^ *"examples": "\(.*\)",$/\1/p' goals.json)
+  tools=$PWD/target/quint-$version examples=$PWD/target/examples-$commit
+  [ -e "$tools/node_modules/.bin/quint" ] || npm install --silent --no-fund --no-audit --prefix "$tools" "@informalsystems/quint@$version"
+  if [ ! -e "$examples/examples" ]; then
+    rm -rf "$examples"
+    git init -q "$examples"
+    git -C "$examples" fetch -q --depth 1 https://github.com/informalsystems/quint.git "$commit"
+    git -C "$examples" checkout -q FETCH_HEAD
+  fi
+  PATH=$tools/node_modules/.bin:$PATH target/release/goals --count="$count" --seed="$seed" --examples="$examples/examples" \
+    ${features[@]+-- "${features[@]}"}
+  mutants=
+else
+  echo "== $count random specs from seed $seed"
+  target/release/fuzz --count="$count" --seed="$seed" --keep=target/fuzz
+fi
 if [ -n "$apalache" ]; then
   echo "== 40 random specs against Apalache"
   target/release/fuzz --count=40 --seed="$seed" --keep=target/fuzz --apalache="$apalache"

@@ -69,6 +69,8 @@ The original is the referee: expected results come from Apalache, never from rap
 
 `scripts/verify.sh` runs the tests and 3000 random specs, and with `--mutants` also the mutants.
 
+`goals.json` says how we see that rapalache succeeds, such as how many official examples of Quint give an answer. `scripts/verify.sh --goals` measures it.
+
 ## Differences from Apalache on purpose
 
 - Conjuncts can come in any order: `x = y' /\ y' = 1` is fine, while Apalache wants the assignment to `y'` first.

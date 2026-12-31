@@ -18,9 +18,10 @@ The person decides two things: whether the intent is right, and whether the evid
 A change is **large** if it needs more than one commit, or if it changes what counts as right (expected results, `checks`, or when the answer is `NoError`).
 
 1. **Intent.** Before a large change or a new feature, say in your own words
-   which problem the person wants to solve, and then in three lines the goal, what is left out, and how we will see that it is done.
+   which problem the person wants to solve, and then in three lines the goal, what is left out, and how we will see that it is done
+   (which number of `project-goals` moves, if one does).
    Then wait for a yes. Do small tasks at once. The person can also ask for the first part alone, with `/in-your-own-words`.
-2. **Work.** Tasks are goals, not steps. Decide the details, go on until `verify` passes, and ask only about the scope or about what cannot be undone.
+2. **Work.** Tasks are goals, not steps. Decide the details with `design-principles`, and by running something (`empirical-research`). Go on until `verify` passes, and ask only about the scope or about what cannot be undone.
 3. **Evidence.** Run `verify` here, push, and wait for the CI on GitHub. It is a second opinion from another machine, so a run here does not replace it.
    - Large: push a branch and open a pull request. In a new session or a subagent that did not write the change, run `/code-review` on it.
      Take only findings shown by running something (a spec, a test, a mutant), and list the others as not shown. Do not merge: the person does.
@@ -29,6 +30,10 @@ A change is **large** if it needs more than one commit, or if it changes what co
    and what was not checked. Say the last one even if it is awkward.
    If the change affects when the answer is `NoError`, also show which lines to read (`file:line`, as few as possible), and explain them
    with a comparison to TypeScript. The person knows TypeScript well, and Rust less. For other changes, do not ask the person to read code.
+
+Work goes round: `verify` fails and you fix it, the review shows something and you go back, the person sees the evidence and the intent changes.
+If it comes back for the same reason a third time, stop fixing. The intent or an assumption is probably wrong, so ask the person.
+With the tools for artifacts at hand, record each step with the skill `quiver`, so that the person can see where the work stands.
 
 Work in parallel as much as the task allows, with threads of a Claude Code Project if there is one. Give each thread its own branch and its own part.
 Before a push to `main`, rebase on the latest `main` and run `verify` again, because another thread may have changed it.
