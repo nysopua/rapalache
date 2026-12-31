@@ -180,6 +180,12 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
         let steps = || trace(&spec, &itf).len() - 1;
         let missed = match (got, want) {
             ("unsupported" | "unknown", _) | ("empty", Answer::Empty) => false,
+            // An observation has to be reached for each meaning.
+            ("violation", w) if obs.is_some() => match (w, search::replay(&spec, &trace(&spec, &itf), true)) {
+                (Answer::Violation(n), Ok(None)) => steps() < n,
+                (_, Ok(None)) => true,
+                (_, wrong) => wrong.is_ok(),
+            },
             ("violation", _) => false,
             ("ok", Answer::Violation(_)) | ("empty" | "failed", _) => true,
             ("deadlock", Answer::Deadlock(n)) => steps() < n,
@@ -202,7 +208,8 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
             Ok(x) => bad = x,
             Err(_) => result = "unspecified".into(),
         }
-        if bad.is_none() && t.len() != steps + 1 {
+        // The one that rapalache takes for an observation can be longer, if a shorter one needs a value that TLA+ does not specify.
+        if bad.is_none() && (t.len() < steps + 1 || t.len() > steps + 1 && obs.is_none()) {
             bad = Some(format!("the shortest error is after {steps} steps, the trace has {}", t.len() - 1));
         }
     }

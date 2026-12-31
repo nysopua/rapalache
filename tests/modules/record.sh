@@ -26,6 +26,8 @@ for f in several broken first named mistake long observe; do
   done
 done
 for m in still other stuck grows last; do
-  for o in high huge nope; do observe $m $o; done
+  for o in high huge odd nope; do observe $m $o; done
   observe $m huge zero
+  observe $m high odd
+  observe $m high nope
 done

@@ -206,12 +206,14 @@ fn run_qnt(spec: &Spec, opt: &Options, out: Option<&str>) -> i32 {
         return report(Err(first.unwrap_or(ir::Error::Input("the file has no module".into()))), opt, true, out);
     }
     let several = r.checked.len() > 1;
-    let mut codes = vec![];
+    let (mut codes, mut searched) = (vec![], vec![]);
     for c in r.checked {
         if several {
             println!("== module {}, --init={} --step={}", c.module, c.init, c.next);
         }
-        codes.push(report(c.result, opt, c.inv, out));
+        let opt = Options { observe: c.observe, ..opt.clone() };
+        codes.push(report(c.result, &opt, c.inv, out));
+        searched.extend(opt.observe);
     }
     for m in r.left {
         let why = if opt.observe.is_empty() { "error" } else { "observation" };
@@ -220,6 +222,11 @@ fn run_qnt(spec: &Spec, opt: &Options, out: Option<&str>) -> i32 {
     // An error that was found counts, even if another module could not be checked. The same holds for an observation.
     let order: &[i32] = if opt.observe.is_empty() { &[12, 255, 75, 124, 0] } else { &[0, 255, 75, 124, NOT_REACHED] };
     let worst = *order.iter().find(|c| codes.contains(c)).expect("report() gives no other code");
+    let nowhere: Vec<&str> = opt.observe.iter().filter(|x| !searched.contains(x)).map(|x| &**x).collect();
+    if worst == NOT_REACHED && !nowhere.is_empty() {
+        let e = format!("no module that was checked has all names of the observation {}", nowhere.join(", "));
+        return report(Err(ir::Error::Input(e)), opt, true, out);
+    }
     if several {
         let text = match worst {
             0 if !opt.observe.is_empty() => "Reached (in the last of these modules)".into(),

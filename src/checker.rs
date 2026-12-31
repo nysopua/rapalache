@@ -95,6 +95,26 @@ enum Query {
 }
 
 pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
+    let (r, guessed) = check_once(m, opt, false)?;
+    let Outcome::Observed(..) = r else { return Ok(r) };
+    if !guessed {
+        return Ok(r);
+    }
+    // Any value where TLA+ specifies none is right for a violation, since it can only find too many. But here it would claim
+    // that a state is reached. So there has to be an execution that needs none of these values.
+    match check_once(m, opt, true) {
+        Ok((r @ (Outcome::Observed(..) | Outcome::Unknown(_)), _)) => Ok(r),
+        _ => unsupported(
+            "an observation that is only reached with a value that TLA+ does not specify. It is f[x] for an x outside of the domain, \
+             Head(<<>>), a division by 0, or a CHOOSE without a witness or with several of them. \
+             A condition before it helps, such as x \\in DOMAIN f (in Quint: f.keys().contains(x))",
+        ),
+    }
+}
+
+/// With `strict`, an observation only counts if it does not depend on values that TLA+ does not specify, and any other outcome
+/// says nothing. Also returns whether there are such values.
+fn check_once(m: &Module, opt: &Options, strict: bool) -> Res<(Outcome, bool)> {
     let mut prep = Prep::new(m);
     let cinit = match &opt.cinit {
         Some(c) => {
@@ -121,6 +141,9 @@ pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
             return input(format!("the {} {n} is not Boolean", if observes.is_some() { "observation" } else { "invariant" }));
         }
         if observes.is_some() {
+            if has_prime(&e) {
+                return unsupported(format!("the next state in the observation {n}. It has to be about one state"));
+            }
             // A state satisfies the observation if it violates this. So all that holds for invariants also holds here.
             e = op(Ty::Bool, "NOT", vec![e]);
         }
@@ -142,6 +165,7 @@ pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
     solver.set_params(&p).map_err(|e| Error::Input(format!("Z3 refuses its parameters: {e:?}")))?;
     let mut r = Run { opt, e: Engine::default(), solver, path: vec![], vars: m.vars.clone(), consts: m.consts.clone(), vague_states: None, vague_inv: None };
     r.e.variants = m.variants();
+    r.e.strict = strict;
 
     let result = r.search(cinit, &assumes, &init, &next, &invs);
     // A violation is real (see `Engine::cut`), but without one, there can be others that need the values that are missing.
@@ -156,7 +180,7 @@ pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
              It is f[x] for an x outside of the domain, Head(<<>>), a CHOOSE without a witness, or a..b with such a number. \
              It matters for {place}. A condition before it helps, such as x \\in DOMAIN f (in Quint: f.keys().contains(x))"
         )),
-        None => result,
+        None => result.map(|x| (x, r.e.guessed)),
     }
 }
 
@@ -195,7 +219,10 @@ impl Run<'_> {
             self.e.consts = self.join(all)?;
         }
         for a in assumes {
-            let (b, vague) = self.e.watch(|e| e.holds(a, &None, false, true))?;
+            let (mut b, mut vague) = self.e.watch(|e| e.holds(a, &None, false, true))?;
+            if self.e.strict {
+                b = and([b, not(&std::mem::replace(&mut vague, Bool::from_bool(false)))]);
+            }
             if let Err(o) = self.note(&vague, true, || "an ASSUME".into()) {
                 return Ok(o);
             }
@@ -376,7 +403,11 @@ impl Run<'_> {
         for (no, tr) in ts.iter().enumerate() {
             self.e.next = State::new();
             let cuts = self.e.cut.len();
-            let (cond, vague) = self.watch_exec(tr, &None)?;
+            let (mut cond, mut vague) = self.watch_exec(tr, &None)?;
+            if self.e.strict {
+                // So the states never depend on such a value.
+                cond = and([cond, not(&std::mem::replace(&mut vague, Bool::from_bool(false)))]);
+            }
             let place = || if step == 0 { "the first state".to_string() } else { format!("step {step}") };
             if let Err(o) = self.note(&vague, true, place) {
                 return Ok(Err(o));
@@ -427,6 +458,14 @@ impl Run<'_> {
         self.e.next = State::new();
         let (bad, vague) = bad?;
         let bad = and([cond.clone(), bad]);
+        if self.e.strict {
+            self.e.cut.truncate(cuts);
+            return Ok(match self.ask(&and([bad, not(&vague)]), Some(next)) {
+                Query::Yes(t) => Err(Outcome::Observed(*t, inv.observes.expect("only a search for an observation is strict"))),
+                Query::No => Ok(()),
+                Query::Unknown(w) => Err(Outcome::Unknown(w)),
+            });
+        }
         let cut = std::mem::take(&mut self.e.cut);
         let whole: Vec<Bool> = cut.iter().map(not).collect();
         // The ranges of the invariant do not matter either where its result is not vague.

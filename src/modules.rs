@@ -25,6 +25,8 @@ pub struct Checked {
     pub next: String,
     /// Whether there was an invariant, or only deadlocks.
     pub inv: bool,
+    /// The observations that the module has, and that were searched for.
+    pub observe: Vec<String>,
     pub result: Result<Outcome, Error>,
 }
 
@@ -128,6 +130,12 @@ fn modules(file: &str) -> Result<Vec<String>, String> {
     Ok(found)
 }
 
+/// The name in an observation that the module does not have, if `quint` says so.
+fn no_observation(e: &str) -> Option<&str> {
+    let (_, x) = e.split_once("[QNT404] Name '")?;
+    Some(x.split_once("' not found (given with --observation)")?.0)
+}
+
 /// Checks a module with `init` and `step`, or with `Init` and `Next` if it does not have both of them.
 /// `usual` says that everybody expects this module, so that only other names are worth a message.
 fn try_module(s: &Spec, module: &str, usual: bool, opt: &Options) -> Tried {
@@ -137,7 +145,7 @@ fn try_module(s: &Spec, module: &str, usual: bool, opt: &Options) -> Tried {
     for (i, n) in [("init", "step"), ("Init", "Next")] {
         let (init, next) = (s.init.as_deref().unwrap_or(i), s.next.as_deref().unwrap_or(n));
         let checked = |inv, result| {
-            Tried::Checked(Checked { module: module.into(), init: init.into(), next: next.into(), inv, result })
+            Tried::Checked(Checked { module: module.into(), init: init.into(), next: next.into(), inv, observe: opt.observe.clone(), result })
         };
         let json = match compile(s, module, init, next, opt) {
             Ok(j) => j,
@@ -157,8 +165,21 @@ fn try_module(s: &Spec, module: &str, usual: bool, opt: &Options) -> Tried {
                     return skipped("the file has no such module".into(), Error::Input(e));
                 }
                 // An observation is often in only one of the modules. It is enough to reach it there.
-                let name = e.split_once("[QNT404] Name '").and_then(|(_, x)| x.split_once("' not found (given with --observation)"));
-                if let Some((x, _)) = name {
+                if let Some(x) = no_observation(&e) {
+                    if opt.observe.len() > 1 {
+                        // The module can still have the others.
+                        let one = |x: &String| Options { observe: vec![x.clone()], ..opt.clone() };
+                        let lacks = |x: &&String| {
+                            compile(s, module, init, next, &one(x)).is_err_and(|e| no_observation(&e).is_some())
+                        };
+                        let (no, yes): (Vec<&String>, Vec<&String>) = opt.observe.iter().partition(lacks);
+                        if !no.is_empty() && !yes.is_empty() {
+                            let no: Vec<&str> = no.iter().map(|x| &***x).collect();
+                            println!("Not searched for in module {module}, which does not have all of its names: {}", no.join(", "));
+                            let yes = yes.into_iter().cloned().collect();
+                            return try_module(s, module, usual, &Options { observe: yes, ..opt.clone() });
+                        }
+                    }
                     return skipped(format!("quint finds no {x}"), Error::Input(e));
                 }
                 return checked(true, Err(Error::Input(e)));
@@ -181,10 +202,11 @@ fn try_module(s: &Spec, module: &str, usual: bool, opt: &Options) -> Tried {
         if !usual || !missing.is_empty() {
             println!("Checking module {module} with --init={init} --step={next}");
         }
+        // The names that the person gave are clearer than those from `observations`.
+        let own_names = |e: String| o.observe.iter().zip(&opt.observe).rev().fold(e, |e, (n, x)| e.replace(n, x));
         let result = check(&m, &o).map_err(|e| match e {
-            // The names that the person gave are clearer than those from `observations`.
-            Error::Unsupported(e) => Error::Unsupported(o.observe.iter().zip(&opt.observe).rev().fold(e, |e, (n, x)| e.replace(n, x))),
-            e => e,
+            Error::Unsupported(e) => Error::Unsupported(own_names(e)),
+            Error::Input(e) => Error::Input(own_names(e)),
         });
         return match result {
             Err(e @ Error::Input(_)) if !m.consts.is_empty() && opt.cinit.is_none() => {

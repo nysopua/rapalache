@@ -1,4 +1,4 @@
-// `high` holds in some state of `grows` only. `other` does not have it.
+// `high` holds in some state of `grows` only. `other` does not have it. Only `stuck` has `odd`, which never holds.
 module still {
   var x: int
   action init = x' = 0
@@ -19,6 +19,7 @@ module stuck {
   action init = x' = 0
   action step = all { x < 1, x' = x + 1 }
   val high = x > 1
+  val odd = x == -1
 }
 
 module grows {

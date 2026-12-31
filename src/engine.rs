@@ -109,7 +109,8 @@ pub struct Engine {
     /// For each type, elements about which nothing is known. All sets and functions that TLA+ does not specify share them.
     /// With new ones for each, the sets would double with each step of `f' = [f EXCEPT ![i] = f[i] \union {x}]`.
     pool: HashMap<Ty, Vec<Id>>,
-    as_fun: HashMap<Id, Id>,
+    /// With the condition under which TLA+ leaves the choice open
+    as_fun: HashMap<Id, (Id, Bool)>,
     /// Definitions that are the same in all states, by their address. The expression is kept, so the address stays its own.
     constants: HashMap<*const Ex, (E, Id, Bool, Vec<Bool>)>,
     pub strings: Vec<String>,
@@ -127,6 +128,11 @@ pub struct Engine {
     /// a function or a sequence, it can have any number of elements, but here only a few. A violation is still a
     /// violation then (except for `cut`), but its absence says nothing. If none of them holds, nothing is missing. See `watch`.
     vague: Vec<Bool>,
+    /// Makes each value vague that TLA+ does not specify, also a number. What holds and is not vague then holds for all meanings
+    /// of the spec, while otherwise a violation is one for some meaning.
+    pub strict: bool,
+    /// Whether there was such a value that can matter.
+    pub guessed: bool,
     /// When a range or a sequence does not have elements that it must have, since nothing limits its length. This is not one of
     /// the values that are possible, so a violation does not count then. It does not say whether that matters, as `vague` does.
     /// The checker takes those out that cannot matter any more.
@@ -245,6 +251,7 @@ fn small(n: usize) -> Res<()> {
 impl Engine {
     /// Says that the translation misses possible values if `c` holds.
     pub fn note(&mut self, c: Bool) {
+        self.guessed |= c.as_bool() != Some(false);
         if c.as_bool() != Some(false) && self.vague.last() != Some(&c) {
             self.vague.push(c);
         }
@@ -683,8 +690,9 @@ impl Engine {
 
     /// `SetAsFun(S)` for a set of pairs. If several pairs have the same argument, the solver chooses one.
     fn set_as_fun(&mut self, set: Id) -> Res<Id> {
-        if let Some(r) = self.as_fun.get(&set) {
-            return Ok(*r);
+        if let Some((r, open)) = self.as_fun.get(&set).cloned() {
+            self.guess(open);
+            return Ok(r);
         }
         let mut pairs = vec![];
         for (p, g) in self.elems(set)? {
@@ -693,13 +701,16 @@ impl Engine {
                 _ => return input("SetAsFun needs a set of pairs"),
             }
         }
-        let mut unclear = false;
-        for (i, (k, v, _)) in pairs.iter().enumerate() {
-            for (l, w, _) in &pairs[..i] {
-                unclear |= self.equal(*k, *l)?.as_bool() != Some(false) && self.equal(*v, *w)?.as_bool() != Some(true);
+        let mut open = vec![];
+        for (i, (k, v, g)) in pairs.iter().enumerate() {
+            for (l, w, h) in &pairs[..i] {
+                let (same, other) = (self.equal(*k, *l)?, not(&self.equal(*v, *w)?));
+                if same.as_bool() != Some(false) && other.as_bool() != Some(false) {
+                    open.push(and([g.clone(), h.clone(), same, other]));
+                }
             }
         }
-        let r = if unclear {
+        let r = if !open.is_empty() {
             // The pair with the lowest rank wins. If ranks are equal, it is the first of them.
             let rank: Vec<Int> = pairs.iter().map(|_| Int::fresh_const("rank")).collect();
             let mut out = vec![];
@@ -716,7 +727,9 @@ impl Engine {
         } else {
             self.function(pairs)?
         };
-        self.as_fun.insert(set, r);
+        let open = or(open);
+        self.as_fun.insert(set, (r, open.clone()));
+        self.guess(open);
         Ok(r)
     }
 
@@ -1096,8 +1109,33 @@ impl Engine {
         };
         if self.has_elements(r) {
             self.note(when);
+        } else {
+            self.guess(when);
         }
         Ok(r)
+    }
+
+    /// A value is used that TLA+ does not specify if `when` holds, but that can be any of its type here.
+    fn guess(&mut self, when: Bool) {
+        if when.as_bool() != Some(false) {
+            self.guessed = true;
+            if self.strict {
+                self.note(when);
+            }
+        }
+    }
+
+    /// A CASE without OTHER has no value if `before` holds, but not the guard of its last arm.
+    fn no_arm(&mut self, last: &E, before: &Bool, env: &Env) -> Res<()> {
+        if before.as_bool() == Some(false) {
+            return Ok(());
+        }
+        self.guessed = true;
+        if self.strict {
+            let g = self.under(before, |e| e.holds(last, env, false, false))?;
+            self.guess(and([before.clone(), not(&g)]));
+        }
+        Ok(())
     }
 
     /// Do the cells say all about the type of the value?
@@ -1420,6 +1458,9 @@ impl Engine {
             }
             return Ok(r);
         }
+        if matches!(o, "DIV" | "MOD") {
+            self.guess(eq_int(b, &Int::from_i64(0)));
+        }
         let big = a.kind() == AstKind::Numeral && b.kind() == AstKind::Numeral;
         let r = match o {
             "PLUS" => Int::add(&[a, b]),
@@ -1696,6 +1737,7 @@ impl Engine {
                 let mut before = t(true);
                 for (i, p) in arms.chunks(2).enumerate() {
                     if other.is_none() && i == n - 1 {
+                        self.no_arm(&p[0], &before, env)?;
                         gs.push(before.clone());
                         cs.push(self.under(&before, |e| e.eval(&p[1], env))?);
                         break;
@@ -1824,11 +1866,16 @@ impl Engine {
             ("Sequences!Tail", [s]) => {
                 let s = self.eval(s, env)?;
                 let n = self.sequence(s)?.1;
+                self.guess(eq_int(&n, &Int::from_i64(0)));
                 self.slice(s, &Int::from_i64(1), &n)?
             }
             ("Sequences!SubSeq", [s, x, y]) => {
                 let (s, x, y) = (self.eval(s, env)?, self.integer(x, env)?, self.integer(y, env)?);
                 let x = self.arith("MINUS", &x, &Int::from_i64(1))?;
+                let n = self.sequence(s)?.1;
+                let outside = or([self.compare("LT", &x, &Int::from_i64(0)), self.compare("GT", &y, &n)]);
+                let some = self.compare("LT", &x, &y);
+                self.guess(and([some, outside]));
                 self.slice(s, &x, &y)?
             }
             ("Sequences!SelectSeq", [x, p, s]) => {
@@ -2046,7 +2093,8 @@ impl Engine {
                 self.add(V::I(sum))
             }
             ("CHOOSE3", _) | ("Apalache!Guess", _) => {
-                let set = if o == "CHOOSE3" {
+                let o_is_choose = o == "CHOOSE3";
+                let set = if o_is_choose {
                     let s = op(a[1].ty.clone(), "SET_FILTER", a.to_vec());
                     self.eval(&s, env)?
                 } else {
@@ -2065,7 +2113,19 @@ impl Engine {
                 let ok = or(ok.map(|(o, g)| and([o.clone(), g])));
                 self.side.push(ok);
                 let cells: Vec<Id> = cells.into_iter().chain([any]).collect();
-                self.merge(&o, &cells)?
+                let r = self.merge(&o, &cells)?;
+                if o_is_choose && es.len() > 1 {
+                    self.guessed = true;
+                    if self.strict {
+                        // With several candidates, TLA+ does not say which one it is.
+                        let mut others = vec![];
+                        for (c, g) in &es {
+                            others.push(and([g.clone(), not(&self.equal(*c, r)?)]));
+                        }
+                        self.guess(or(others));
+                    }
+                }
+                r
             }
             _ if e.ty == Ty::Bool => {
                 let b = self.holds(e, env, false, false)?;
@@ -2200,6 +2260,10 @@ impl Engine {
                 // As in Apalache, all arms count, even if their guards overlap.
                 let (arms, other) = if o == "CASE" { (a, None) } else { (&a[1..], Some(&a[0])) };
                 let mut d: Vec<E> = arms.chunks(2).map(|p| op(Ty::Bool, "AND", p.to_vec())).collect();
+                if other.is_none() {
+                    let any = op(Ty::Bool, "OR", arms.chunks(2).map(|p| p[0].clone()).collect());
+                    self.no_arm(&any, &t(true), env)?;
+                }
                 if let Some(x) = other {
                     let none = arms.chunks(2).map(|p| op(Ty::Bool, "NOT", vec![p[0].clone()]));
                     d.push(op(Ty::Bool, "AND", none.chain([x.clone()]).collect()));

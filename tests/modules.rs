@@ -140,3 +140,18 @@ fn the_first_of_several_observations() {
     assert_eq!(code, 0, "{out}{err}");
     has(&out, &["The outcome is: Reached (zero holds in the last state)"]);
 }
+
+/// No module has all of them, but each module is searched for those that it has.
+#[test]
+fn several_observations_in_several_modules() {
+    let (code, out, err) = run("observe --observation=high --observation=odd");
+    assert_eq!(code, 0, "{out}{err}");
+    has(&out, &["Not searched for in module grows, which does not have all of its names: odd"]);
+    let (code, out, err) = run("observe --observation=high --observation=odd --length=1");
+    assert_eq!(code, 1, "{out}{err}");
+    has(&out, &["The outcome is: NotReached (high, up to 1 steps)", "Not checked: module other, quint finds no high"]);
+    // Nobody looked for `nope`, so this cannot be "not reached".
+    assert_eq!(run("observe --observation=high --observation=nope").0, 0);
+    let (code, out, err) = run("observe --observation=high --observation=nope --length=1");
+    assert_eq!(code, 255, "{out}{err}");
+}

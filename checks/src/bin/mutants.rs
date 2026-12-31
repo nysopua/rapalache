@@ -433,8 +433,45 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "a module without the observation is a mistake",
         file: "modules",
-        old: "if let Some((x, _)) = name {",
-        new: "if let Some((x, _)) = name.filter(|_| false) {",
+        old: "if let Some(x) = no_observation(&e) {",
+        new: "if let Some(x) = no_observation(&e).filter(|_| false) {",
+    },
+    Mutant {
+        name: "an observation with a value that is not specified",
+        file: "checker",
+        old: "check_once(m, opt, true)",
+        new: "check_once(m, opt, false)",
+    },
+    Mutant {
+        name: "an observation after a step that is not specified",
+        file: "checker",
+        old: r#"// So the states never depend on such a value.
+                cond = and([cond, not(&std::mem::replace(&mut vague, Bool::from_bool(false)))]);"#,
+        new: "vague = Bool::from_bool(false);",
+    },
+    Mutant {
+        name: "no guess for a CHOOSE with several candidates, for an observation",
+        file: "engine",
+        old: "self.guess(or(others));",
+        new: "let _ = others;",
+    },
+    Mutant {
+        name: "no guess for a CASE without an arm, for an observation",
+        file: "engine",
+        old: "self.guess(and([before.clone(), not(&g)]));",
+        new: "let _ = g;",
+    },
+    Mutant {
+        name: "an observation is not looked for where another one is missing",
+        file: "modules",
+        old: "if !no.is_empty() && !yes.is_empty() {",
+        new: "if false {",
+    },
+    Mutant {
+        name: "an observation that no module has is not reached",
+        file: "main",
+        old: "if worst == NOT_REACHED && !nowhere.is_empty() {",
+        new: "if false {",
     },
 ];
 

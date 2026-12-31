@@ -25,8 +25,10 @@ To ask whether a state can be reached at all, search for an observation. It can 
 rapalache check --observation=solved --max-steps=20 river.qnt
 ```
 
-It prints the shortest execution to such a state. As for `quint verify`, the exit code is 0 if it is reached, and 1 if no execution up to the length reaches it.
-With several `--observation`, the search ends at the first one that is reached. Invariants and deadlocks are not checked in this search, also not
+It prints an execution to such a state. As for `quint verify`, the exit code is 0 if it is reached, and 1 if no execution up to the length reaches it.
+With several `--observation`, the search ends at the first one that is reached. A state only counts if it is reached whatever the values are
+that TLA+ does not specify, such as `f[x]` outside of the domain, or which of several elements a `CHOOSE` takes (`chooseSome` in Quint).
+If it is reached for some of these values only, rapalache refuses the spec, while Apalache reports a violation of the negation. Invariants and deadlocks are not checked in this search, also not
 those that the module declares with `invariant`. If several modules are checked, it is enough that one of them reaches it.
 
 For TLA+, rapalache reads the intermediate representation (IR) that Apalache writes after its type checker, so Java is still
@@ -73,7 +75,8 @@ such a value. A condition such as `x \in DOMAIN f` before `f[x]` avoids this.
 
 Three limits, all as in Apalache:
 
-- A fold over a set takes the elements in one order only. So if the result depends on the order, a violation can be missed.
+- A fold over a set takes the elements in one order only. So if the result depends on the order, a violation can be missed,
+  and an observation is reached only for this order.
 - A `CASE` for which no condition holds has the value of its last arm, `Tail(<<>>)` is `<<>>`, and `SubSeq` takes only the places that the sequence has.
   TLA+ allows other values, so a violation that needs them is missed.
 - `f[x]` and `f[y]` can differ if x and y are equal and outside of the domain. So a violation can be reported that is none.
