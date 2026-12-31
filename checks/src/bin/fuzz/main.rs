@@ -119,16 +119,23 @@ fn tail(s: &[u8]) -> String {
 
 /// The kind of result for a seed, and the difference if there is one.
 fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
-    let mut spec = gen::Gen::new(seed, o.apalache.is_none()).spec();
+    let mut gen = gen::Gen::new(seed, o.apalache.is_none());
+    // Apalache has no option for an inductive invariant.
+    let inductive = seed % 5 == 3 && o.apalache.is_none();
+    let mut spec = if inductive { gen.inductive() } else { gen.spec() };
     // What a temporal property says about the last state only matters there. So it is not always the one of the longest execution.
     let length = if spec.prop.is_some() && o.apalache.is_none() { (seed / 3) as usize % (o.length + 1) } else { o.length };
+    let search = |spec: &ir::Spec| match &spec.ind {
+        Some(ind) => search::induction(spec, ind),
+        None => search::search(spec, length),
+    };
     // Most specs do not need a meaning for the values that TLA+ does not specify, and then the result must be the same.
     let outside = spec.outside.take();
-    let want = match search::search(&spec, length) {
+    let want = match search(&spec) {
         Err(Stop::Outside) if outside.is_some() || spec.prop.is_none() => {
             assert!(outside.is_some(), "a condition around it rules this out");
             spec.outside = outside;
-            search::search(&spec, length)
+            search(&spec)
         }
         x => x,
     };
@@ -143,7 +150,7 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
     let what = if spec.prop.is_some() { "--temporal=Prop" } else { "--inv=Inv" };
     let args = [what.to_string(), format!("--length={}", length), file.display().to_string()];
     let mut c = Command::new(&o.bin);
-    c.args(["check", "--quiet", "--timeout=20"]).arg(format!("--out-itf={}", itf.display())).args(&args);
+    c.args(["check", "--quiet", "--timeout=20"]).args(inductive.then_some("--inductive-invariant=Ind")).arg(format!("--out-itf={}", itf.display())).args(&args);
     let Some(q) = run(&mut c, Duration::from_secs(60)) else { return ("timeout".into(), None) };
 
     let kind = match want {
@@ -152,10 +159,17 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
         Answer::Empty => "empty",
         Answer::Violation(_) => "violation",
         Answer::Deadlock(_) => "deadlock",
+        Answer::NotAtStart => "not at the start",
+        Answer::NotKept => "not kept",
+        Answer::NotImplied => "not implied",
     };
+    let says = |t: &str| String::from_utf8_lossy(&q.stdout).contains(t);
     let got = match q.status.code() {
         Some(0) => "ok",
-        Some(12) if String::from_utf8_lossy(&q.stdout).contains("deadlock") => "deadlock",
+        Some(12) if says("does not hold at the start") => "not at the start",
+        Some(12) if says("a step breaks") => "not kept",
+        Some(12) if says("does not follow") => "not implied",
+        Some(12) if says("deadlock") => "deadlock",
         Some(12) => "violation",
         Some(75) => "unsupported",
         Some(124) => "unknown",
@@ -174,8 +188,9 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
         let steps = || trace(&spec, &itf).0.len() - 1;
         let missed = match (got, want) {
             ("unsupported" | "unknown", _) | ("empty", Answer::Empty) => false,
-            ("violation", _) => false,
+            ("violation" | "not at the start" | "not kept" | "not implied", _) => false,
             ("ok", Answer::Violation(_) | Answer::Undecided) | ("empty" | "failed", _) => true,
+            ("ok", Answer::NotAtStart | Answer::NotKept | Answer::NotImplied) => true,
             ("deadlock", Answer::Deadlock(n)) => steps() < n,
             // It may only be sure of the deadlock, and not of an earlier violation.
             ("deadlock", Answer::Violation(n)) => steps() < n,
@@ -195,6 +210,11 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
         };
     } else if got != kind && !(got == "violation" && spec.prop.is_some()) {
         bad = Some(format!("explicit search says {want:?}, rapalache {got}: {}", tail(&q.stderr)));
+    } else if let (Some(ind), true) = (&spec.ind, want != Answer::Ok && want != Answer::Empty) {
+        match search::replay_induction(&spec, ind, &trace(&spec, &itf).0, want) {
+            Ok(x) => bad = x,
+            Err(_) => result = "unspecified".into(),
+        }
     } else if got == "violation" || got == "deadlock" {
         // `search` does not see each violation of a temporal property that is certain, so `replay` judges those.
         let (t, back) = trace(&spec, &itf);
@@ -239,6 +259,9 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
             bad = Some(format!("Apalache ends with {z}, rapalache with {q}: {}", tail(errors.as_bytes())));
         }
         let _ = std::fs::remove_dir_all(out);
+    }
+    if inductive {
+        result = format!("{result} by induction");
     }
     if let (Some(_), Some(keep)) = (&bad, &o.keep) {
         std::fs::create_dir_all(keep).unwrap();

@@ -54,8 +54,8 @@ fn always_is_an_invariant() {
     let (mut n, mut bad) = (0, vec![]);
     for dir in ["apalache", "specs"] {
         let list = std::fs::read_to_string(format!("{tests}/{dir}/expected.txt")).unwrap();
-        // 255 is for a temporal property as an invariant. Inside of [], it is fine.
-        for line in list.lines().filter(|l| !l.starts_with('#') && !l.starts_with("255")) {
+        // 255 is for a temporal property as an invariant. Inside of [], it is fine. An inductive invariant starts from other states.
+        for line in list.lines().filter(|l| !l.starts_with('#') && !l.starts_with("255") && !l.contains("--inductive")) {
             let words: Vec<&str> = line.split(' ').collect();
             let Some(inv) = words.iter().find_map(|w| w.strip_prefix("--inv=")).filter(|i| !i.contains(',')) else { continue };
             let mut j: J = serde_json::from_str(&std::fs::read_to_string(format!("{tests}/{dir}/{}.json", words[1])).unwrap()).unwrap();

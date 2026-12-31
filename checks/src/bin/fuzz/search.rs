@@ -474,13 +474,38 @@ fn with(s: &State, n: &str, v: Val) -> State {
 }
 
 fn initial(spec: &Spec) -> Res<Vec<State>> {
-    extend(&spec.init, &Scope::State(&State::new(), spec.outside), State::new(), true)
+    states(&spec.init, spec)
+}
+/// All states that satisfy a predicate that first gives a value to each variable.
+fn states(e: &Ex, spec: &Spec) -> Res<Vec<State>> {
+    let (empty, mut r) = (State::new(), vec![State::new()]);
+    for x in parts(e) {
+        let mut next = vec![];
+        for s in r {
+            if s.len() < spec.vars.len() {
+                next.extend(extend(x, &Scope::State(&empty, spec.outside), s, true)?);
+            } else if is_true(x, spec, &s)? {
+                next.push(s);
+            }
+        }
+        r = next;
+    }
+    Ok(r)
+}
+fn parts(e: &Ex) -> Vec<&Ex> {
+    match &e.k {
+        K::Op("AND", a) => a.iter().flat_map(parts).collect(),
+        _ => vec![e],
+    }
 }
 fn successors(spec: &Spec, s: &State) -> Res<Vec<State>> {
     extend(&spec.next, &Scope::State(s, spec.outside), State::new(), false)
 }
+fn is_true(e: &Ex, spec: &Spec, s: &State) -> Res<bool> {
+    eval(e, &Scope::State(s, spec.outside), None).map(Val::bool)
+}
 fn holds(spec: &Spec, s: &State) -> Res<bool> {
-    eval(&spec.inv, &Scope::State(s, spec.outside), None).map(Val::bool)
+    is_true(&spec.inv, spec, s)
 }
 
 // ---- temporal properties
@@ -823,6 +848,10 @@ pub enum Answer {
     /// After so many steps, and not earlier
     Violation(usize),
     Deadlock(usize),
+    /// The inductive invariant does not hold at the start, a step breaks it, or it does not imply the invariant.
+    NotAtStart,
+    NotKept,
+    NotImplied,
 }
 
 const MAX_STATES: usize = 3000;
@@ -855,6 +884,57 @@ pub fn search(spec: &Spec, length: usize) -> Res<Answer> {
         }
     }
     Ok(Answer::Ok)
+}
+
+/// The states that satisfy the inductive invariant, whether an execution reaches them or not.
+fn inductive_states(spec: &Spec, ind: &Ex) -> Res<BTreeSet<State>> {
+    let all = states(ind, spec)?;
+    if all.len() > MAX_STATES { Err(Stop::TooLarge) } else { Ok(all.into_iter().collect()) }
+}
+
+/// Is `ind` an inductive invariant that implies the invariant? This tries every state that satisfies it.
+pub fn induction(spec: &Spec, ind: &Ex) -> Res<Answer> {
+    let start = initial(spec)?;
+    if start.is_empty() {
+        return Ok(Answer::Empty);
+    }
+    for s in &start {
+        if !is_true(ind, spec, s)? {
+            return Ok(Answer::NotAtStart);
+        }
+    }
+    let all = inductive_states(spec, ind)?;
+    let mut stuck = true;
+    for s in &all {
+        for t in successors(spec, s)? {
+            stuck = false;
+            if !is_true(ind, spec, &t)? {
+                return Ok(Answer::NotKept);
+            }
+        }
+    }
+    if stuck {
+        return Ok(Answer::Deadlock(0));
+    }
+    for s in &all {
+        if !holds(spec, s)? {
+            return Ok(Answer::NotImplied);
+        }
+    }
+    Ok(Answer::Ok)
+}
+
+/// What is wrong with the trace, if it does not show what `answer` of `induction` says.
+pub fn replay_induction(spec: &Spec, ind: &Ex, trace: &[State], answer: Answer) -> Res<Option<String>> {
+    let good = |s: &State| is_true(ind, spec, s);
+    let right = match (answer, trace) {
+        (Answer::NotAtStart, [s]) => initial(spec)?.contains(s) && !good(s)?,
+        (Answer::NotKept, [s, t]) => good(s)? && successors(spec, s)?.contains(t) && !good(t)?,
+        (Answer::NotImplied, [s]) => good(s)? && !holds(spec, s)?,
+        (Answer::Deadlock(_), [s]) => good(s)? && successors(spec, s)?.is_empty(),
+        _ => false,
+    };
+    Ok((!right).then(|| format!("the trace does not show {answer:?}")))
 }
 
 /// What is wrong with the trace, if it is not an execution of the spec that ends in a violation, if there should be one.

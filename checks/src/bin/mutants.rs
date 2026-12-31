@@ -339,6 +339,24 @@ const MUTANTS: &[Mutant] = &[
         new: r#"Ok(Outcome::Deadlock(_)) | Err(_) => None,"#,
     },
     Mutant {
+        name: "a condition on a vague next value is certain",
+        file: "engine",
+        old: "if let Some(v) = self.vague_next.get(n).cloned() {",
+        new: "if let Some(v) = None {",
+    },
+    Mutant {
+        name: "a next value from a vague set is certain",
+        file: "checker",
+        old: "&bind_vague(env, x, c, vague)",
+        new: "&bind(env, x, c)",
+    },
+    Mutant {
+        name: "all cases of --cinit share the definitions",
+        file: "prep",
+        old: r#"K::Op(o, a) if &**o == "constant" => self.prime_names(&a[0], names),"#,
+        new: "",
+    },
+    Mutant {
         name: "vague states are forgotten",
         file: "checker",
         old: r#"r.vague_states.or(r.vague_inv)"#,
@@ -552,6 +570,62 @@ const MUTANTS: &[Mutant] = &[
         file: "modules",
         old: "(None, [only]) => Some(only.clone()),",
         new: "(None, [_]) => Some(stem.into()),",
+    },
+    Mutant {
+        name: "an inductive invariant need not hold at the start",
+        file: "checker",
+        old: r#"Outcome::Violation(t, _) => return Ok(Outcome::Violation(t, "the inductive invariant does not hold at the start".into())),"#,
+        new: "Outcome::Violation(..) => (),",
+    },
+    Mutant {
+        name: "an inductive invariant without a first state",
+        file: "checker",
+        old: "length: 0, deadlock: true,",
+        new: "length: 0,",
+    },
+    Mutant {
+        name: "only the first step has to keep the inductive invariant",
+        file: "checker",
+        old: "init: name.to_string(), ..base",
+        new: "..base",
+    },
+    Mutant {
+        name: "no step has to keep the inductive invariant",
+        file: "checker",
+        old: "length: 1, ..start.clone()",
+        new: "length: 0, ..start.clone()",
+    },
+    Mutant {
+        name: "an inductive invariant with primes",
+        file: "checker",
+        old: r#"if has_prime(&body) {
+        return input"#,
+        new: r#"if false {
+        return input"#,
+    },
+    Mutant {
+        name: "the inductive invariant need not imply the others",
+        file: "checker",
+        old: "if !opt.inv.is_empty() {",
+        new: "if false {",
+    },
+    Mutant {
+        name: "action invariants do not follow from the inductive one",
+        file: "checker",
+        old: "length: action as usize",
+        new: "length: { let _ = action; 0 }",
+    },
+    Mutant {
+        name: "two choices from a set that TLA+ does not specify",
+        file: "engine",
+        old: "is_lazy(&e) && is_specified(&e)",
+        new: "is_lazy(&e) && (is_specified(&e) || true)",
+    },
+    Mutant {
+        name: "the inductive invariant instead of the others",
+        file: "modules",
+        old: "let (mut m, other) = (ir::read_module(json)?,",
+        new: "let (mut m, other) = (ir::read_module(other)?,",
     },
 ];
 

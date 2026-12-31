@@ -44,9 +44,9 @@ fn same_as_exit(wrong: u64, code: Option<i32>) -> Result<(), String> {
 fn read_fuzz(line: &str, code: Option<i32>, count: u64) -> Result<(u64, u64), String> {
     let wrong = number(line, "differences")?;
     same_as_exit(wrong, code)?;
-    let answers = ["ok", "empty", "violation", "deadlock"];
-    // Those for a temporal property say so in parentheses.
-    let kind = |w: &str| answers.contains(&w.split(" (temporal)").next().unwrap_or(w));
+    let answers = ["ok", "empty", "violation", "deadlock", "not at the start", "not kept", "not implied"];
+    // Those for a temporal property or an inductive invariant say so.
+    let kind = |w: &str| answers.contains(&w.split(" (temporal)").next().unwrap_or(w).trim_end_matches(" by induction"));
     let compared = numbers(line).iter().filter(|(_, w)| kind(w)).map(|(n, _)| n).sum();
     if compared == 0 || compared * 10 < count * 9 {
         return Err(format!("only {compared} of {count} specs were compared: {line}"));
@@ -256,6 +256,8 @@ mod tests {
         assert!(read_fuzz("; 0 differences", Some(0), 0).is_err());
         assert!(read_fuzz("seed 5: x", Some(101), 300).is_err());
         assert_eq!(read_fuzz("300 ok; 2 differences", Some(1), 300), Ok((2, 300)));
+        let induction = "200 ok, 40 ok by induction, 50 not kept by induction, 10 ok for one meaning: ok by induction; 0 differences";
+        assert_eq!(read_fuzz(induction, Some(0), 300), Ok((0, 290)));
     }
 
     #[test]

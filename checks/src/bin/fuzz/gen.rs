@@ -565,7 +565,7 @@ impl Gen {
         let (most, deep) = if self.temporal { (2, 1) } else { (3, 2) };
         let vars: Env = (0..self.r.range(1, most)).map(|i| (format!("v{i}"), self.ty(deep))).collect();
         let init = vars.iter().map(|(n, t)| self.assign(name(t, n), &vec![])).collect();
-        let next = (0..self.r.range(1, 3)).map(|_| self.action(&vars)).collect();
+        let next: Vec<Ex> = (0..self.r.range(1, 3)).map(|_| self.action(&vars)).collect();
         let depth = self.r.range(2, 4) as i32;
         let mut inv = self.ex(BOOL, &vars, depth);
         if self.r.chance(0.6) {
@@ -575,6 +575,55 @@ impl Gen {
             let d = self.r.range(1, 3) as i32;
             self.property(&vars, &vars, d)
         });
-        Spec { vars, init: op(BOOL, "AND", init), next: op(BOOL, "OR", next), inv, prop, outside: self.outside }
+        Spec { vars, init: op(BOOL, "AND", init), next: op(BOOL, "OR", next), inv, prop, ind: None, outside: self.outside }
+    }
+
+    /// Like `spec`, with an inductive invariant. An arbitrary one is almost never kept by the steps, so most of
+    /// these specs have conditions that make some parts of it true.
+    pub fn inductive(&mut self) -> Spec {
+        self.temporal = false;
+        let mut s = self.spec();
+        // Small sets, but not empty. Otherwise most of these specs have no first state.
+        let sets: Vec<Ex> = s.vars.clone().iter().map(|(_, t)| {
+            let more = if self.r.chance(0.3) { vec![self.ex(&set(t), &vec![], 2)] } else { vec![] };
+            let some = op(&set(t), "SET_ENUM", (0..3).map(|_| self.leaf(t, &vec![])).collect());
+            more.into_iter().fold(some, |a, b| op(&set(t), "SET_UNION2", vec![a, b]))
+        }).collect();
+        let within = |primed: bool| -> Vec<Ex> {
+            let target = |v| if primed { prime(v) } else { name(&v.1, &v.0) };
+            s.vars.iter().zip(&sets).map(|(v, x)| op(BOOL, "SET_IN", vec![target(v), x.clone()])).collect()
+        };
+        let and = |x: Ex, more: Vec<Ex>| op(BOOL, "AND", [vec![x], more].concat());
+        let (mut ind, step) = (within(false), within(true));
+        if self.r.chance(0.8) {
+            s.init = op(BOOL, "AND", within(false));
+        }
+        if self.r.chance(0.8) {
+            s.next = and(s.next, step.clone());
+        }
+        // A step that is often possible
+        let some = s.vars.iter().zip(step).map(|(v, x)| {
+            if self.r.chance(0.5) { op(BOOL, "UNCHANGED", vec![name(&v.1, &v.0)]) } else { x }
+        });
+        let some = some.collect();
+        let some = and(self.ex(BOOL, &s.vars, 2), some);
+        s.next = op(BOOL, "OR", vec![s.next, some]);
+        if self.r.chance(0.7) {
+            let p = self.ex(BOOL, &s.vars, 3);
+            if self.r.chance(0.8) {
+                s.init = and(s.init, vec![p.clone()]);
+            }
+            // As a condition for the step, so that only a step that changes it can break it
+            if self.r.chance(0.4) {
+                s.next = and(p.clone(), vec![s.next]);
+            }
+            // Then the invariant needs the help of p.
+            if self.r.chance(0.6) {
+                s.inv = op(BOOL, "OR", vec![s.inv, p.clone()]);
+            }
+            ind.push(p);
+        }
+        s.ind = Some(op(BOOL, "AND", ind));
+        s
     }
 }
