@@ -29,6 +29,8 @@ pub struct Checked {
     pub next: String,
     /// Whether there was an invariant or a temporal property, or only deadlocks.
     pub inv: bool,
+    /// The observations that the module has, and that were searched for.
+    pub observe: Vec<String>,
     pub result: Result<Outcome, Error>,
 }
 
@@ -43,7 +45,7 @@ pub struct Skipped {
 pub struct Report {
     pub checked: Vec<Checked>,
     pub skipped: Vec<Skipped>,
-    /// Modules after a violation, which ends the search.
+    /// Modules after a violation or an observation, which ends the search.
     pub left: Vec<String>,
 }
 
@@ -66,15 +68,38 @@ fn quint(args: &[String]) -> Result<Vec<u8>, String> {
 fn compile(s: &Spec, module: &str, init: &str, next: &str, opt: &Options) -> Result<String, String> {
     let mut a = vec!["compile".to_string(), "--target=json".into()];
     a.extend([format!("--main={module}"), format!("--init={init}"), format!("--step={next}")]);
-    let inv = &opt.inv;
-    if !inv.is_empty() {
-        a.push(format!("--invariant={}", inv.iter().map(|i| format!("({i})")).collect::<Vec<_>>().join(" and ")));
+    let all = |xs: &[String], sep: &str| xs.iter().map(|x| format!("({x})")).collect::<Vec<_>>().join(sep);
+    if !opt.inv.is_empty() {
+        a.push(format!("--invariant={}", all(&opt.inv, " and ")));
+    }
+    if !opt.observe.is_empty() {
+        // `quint compile` has no --observation. `observations` reads this again.
+        a.push(format!("--invariant=not({})", all(&opt.observe, "),not(")));
     }
     if !opt.temporal.is_empty() {
         a.push(format!("--temporal={}", opt.temporal.join(",")));
     }
     a.push(s.file.clone());
-    String::from_utf8(quint(&a)?).map_err(|e| e.to_string())
+    let r = quint(&a);
+    let r = if opt.observe.is_empty() { r } else { r.map_err(|e| e.replace("(given with --invariant)", "(given with --observation)")) };
+    String::from_utf8(r?).map_err(|e| e.to_string())
+}
+
+/// Defines the observations that `compile` put into the invariant, as `and(not(..), not(..))`, and gives their names.
+fn observations(m: &mut Module, count: usize) -> Result<Vec<String>, Error> {
+    let inv = m.defs.iter().find(|d| &*d.name == "q::inv").map(|d| d.body.clone());
+    let parts = match inv.as_ref().and_then(|e| e.as_op()) {
+        Some(("AND", a)) => a.iter().filter_map(|x| x.as_op().filter(|(o, _)| *o == "NOT").map(|(_, x)| x[0].clone())).collect(),
+        _ => vec![],
+    };
+    if parts.len() != count {
+        return Err(Error::Input("quint compile did not keep the observations apart".into()));
+    }
+    let names: Vec<String> = (0..count).map(|i| format!("q::observation{i}")).collect();
+    for (n, body) in names.iter().zip(parts) {
+        m.defs.push(Rc::new(Def { name: n.as_str().into(), params: vec![], body, recursive: false }));
+    }
+    Ok(names)
 }
 
 /// The modules that the file itself defines, without those that it imports from other files.
@@ -110,6 +135,12 @@ fn modules(file: &str) -> Result<Vec<String>, String> {
         }
     }
     Ok(found)
+}
+
+/// The name in an observation that the module does not have, if `quint` says so.
+fn no_observation(e: &str) -> Option<&str> {
+    let (_, x) = e.split_once("[QNT404] Name '")?;
+    Some(x.split_once("' not found (given with --observation)")?.0)
 }
 
 /// The name that `quint verify` gives to the inductive invariant.
@@ -178,7 +209,7 @@ fn try_module(s: &Spec, module: &str, usual: bool, opt: &Options) -> Tried {
     for (i, n) in [("init", "step"), ("Init", "Next")] {
         let (init, next) = (s.init.as_deref().unwrap_or(i), s.next.as_deref().unwrap_or(n));
         let checked = |inv, result| {
-            Tried::Checked(Checked { module: module.into(), init: init.into(), next: next.into(), inv, result })
+            Tried::Checked(Checked { module: module.into(), init: init.into(), next: next.into(), inv, observe: opt.observe.clone(), result })
         };
         let json = match compile(s, module, init, next, opt) {
             Ok(j) => j,
@@ -197,6 +228,24 @@ fn try_module(s: &Spec, module: &str, usual: bool, opt: &Options) -> Tried {
                 if e.contains(&format!("module {module} does not exist")) {
                     return skipped("the file has no such module".into(), Error::Input(e));
                 }
+                // An observation is often in only one of the modules. It is enough to reach it there.
+                if let Some(x) = no_observation(&e) {
+                    if opt.observe.len() > 1 {
+                        // The module can still have the others.
+                        let one = |x: &String| Options { observe: vec![x.clone()], ..opt.clone() };
+                        let lacks = |x: &&String| {
+                            compile(s, module, init, next, &one(x)).is_err_and(|e| no_observation(&e).is_some())
+                        };
+                        let (no, yes): (Vec<&String>, Vec<&String>) = opt.observe.iter().partition(lacks);
+                        if !no.is_empty() && !yes.is_empty() {
+                            let no: Vec<&str> = no.iter().map(|x| &***x).collect();
+                            println!("Not searched for in module {module}, which does not have all of its names: {}", no.join(", "));
+                            let yes = yes.into_iter().cloned().collect();
+                            return try_module(s, module, usual, &Options { observe: yes, ..opt.clone() });
+                        }
+                    }
+                    return skipped(format!("quint finds no {x}"), Error::Input(e));
+                }
                 return checked(true, Err(Error::Input(e)));
             }
         };
@@ -206,14 +255,19 @@ fn try_module(s: &Spec, module: &str, usual: bool, opt: &Options) -> Tried {
                 .map_err(Error::Input)
                 .and_then(|other| read_both(&json, &other)),
         };
-        let m = match m {
+        let mut m = match m {
             Ok(m) => m,
             Err(e) => return checked(true, Err(e)),
         };
         // `quint compile` gives these names to what it was told to check.
         let mut o = Options { init: "q::init".into(), next: "q::step".into(), inv: vec![], temporal: vec![], ..opt.clone() };
         o.inductive = opt.inductive.as_ref().map(|_| INDUCTIVE.into());
-        if m.defs.iter().any(|d| &*d.name == "q::inv") {
+        if !opt.observe.is_empty() {
+            o.observe = match observations(&mut m, opt.observe.len()) {
+                Ok(names) => names,
+                Err(e) => return checked(true, Err(e)),
+            };
+        } else if m.defs.iter().any(|d| &*d.name == "q::inv") {
             o.inv = vec!["q::inv".into()];
         }
         if m.defs.iter().any(|d| &*d.name == TEMPORAL) {
@@ -223,7 +277,13 @@ fn try_module(s: &Spec, module: &str, usual: bool, opt: &Options) -> Tried {
             println!("Checking module {module} with --init={init} --step={next}");
         }
         let properties = !o.inv.is_empty() || !o.temporal.is_empty();
-        return match check(&m, &o) {
+        // The names that the person gave are clearer than those from `observations`.
+        let own_names = |e: String| o.observe.iter().zip(&opt.observe).rev().fold(e, |e, (n, x)| e.replace(n, x));
+        let result = check(&m, &o).map_err(|e| match e {
+            Error::Unsupported(e) => Error::Unsupported(own_names(e)),
+            Error::Input(e) => Error::Input(own_names(e)),
+        });
+        return match result {
             Err(e @ Error::Input(_)) if !m.consts.is_empty() && opt.cinit.is_none() => {
                 // Without a constant in what is checked, or in an ASSUME, the mistake is another one.
                 let used = m.constants_of(&["q::init", "q::step", "q::inv", TEMPORAL, INDUCTIVE]);
@@ -252,22 +312,28 @@ pub fn check_file(s: &Spec, opt: &Options) -> Result<Report, String> {
         // `quint` would also take a module of another file that has this name.
         (None, _) => own.iter().find(|m| *m == stem).cloned(),
     };
+    // What is still to be searched for in the other modules
+    let mut opt = opt.clone();
     if let Some(main) = main {
         own.retain(|m| *m != main);
-        match try_module(s, &main, true, opt) {
+        match try_module(s, &main, true, &opt) {
             Tried::Checked(c) => {
+                let found = matches!(c.result, Ok(Outcome::Observed(..)));
+                opt.observe.retain(|x| !c.observe.contains(x));
                 r.checked.push(c);
-                return Ok(r);
+                if found || opt.observe.is_empty() {
+                    return Ok(r);
+                }
             }
             Tried::Skipped(x) => r.skipped.push(x),
         }
     }
     let mut rest = own.into_iter();
     for m in rest.by_ref() {
-        match try_module(s, &m, false, opt) {
+        match try_module(s, &m, false, &opt) {
             Tried::Skipped(x) => r.skipped.push(x),
             Tried::Checked(c) => {
-                let stop = matches!(c.result, Ok(Outcome::Violation(..) | Outcome::Deadlock(_)));
+                let stop = matches!(c.result, Ok(Outcome::Violation(..) | Outcome::Deadlock(_) | Outcome::Observed(..)));
                 r.checked.push(c);
                 if stop {
                     break;

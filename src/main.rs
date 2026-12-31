@@ -23,6 +23,9 @@ Options:
   --inv=A,B        invariants to check: state or action invariants. Also --invariant
   --temporal=A,B   temporal properties to check, with always, eventually and leadsTo. A violation is an execution
                    that breaks the property whatever comes next, or one that comes back to an earlier state
+  --observation=O  search for a state where O holds, instead of checking invariants and deadlocks.
+                   O is a definition, or for a .qnt file any expression. Can be given several times,
+                   and then the search ends at the first one that it reaches
   --inductive-invariant=NAME
                    a state invariant that shows that no number of steps leads to a violation:
                    it holds at the start, each step keeps it, and it implies the invariants of --inv.
@@ -38,7 +41,11 @@ Options:
   --quiet          print only the outcome
 
 Exit codes: 0 no error up to the length, 12 a violation or a deadlock,
-75 an unsupported feature, 124 Z3 gave no answer, 255 a mistake in the input";
+75 an unsupported feature, 124 Z3 gave no answer, 255 a mistake in the input.
+With --observation, as for `quint verify`: 0 reached, 1 not reached up to the length";
+
+/// No observation was reached. This is a failure, as for `quint verify`.
+const NOT_REACHED: i32 = 1;
 
 fn usage(m: &str) -> ! {
     eprintln!("{m}\n\n{HELP}");
@@ -57,6 +64,7 @@ fn run() -> i32 {
         next: "Next".into(),
         inv: vec![],
         temporal: vec![],
+        observe: vec![],
         inductive: None,
         cinit: None,
         length: 10,
@@ -88,6 +96,7 @@ fn run() -> i32 {
             "--main" => main = Some(text()),
             "--inv" | "--invariant" => opt.inv.extend(text().split(',').map(|s| s.trim().to_string())),
             "--temporal" => opt.temporal.extend(text().split(',').map(|s| s.trim().to_string())),
+            "--observation" => opt.observe.push(text().trim().to_string()),
             "--inductive-invariant" => opt.inductive = Some(text()),
             "--cinit" => opt.cinit = Some(text()),
             "--length" | "--max-steps" => opt.length = num() as usize,
@@ -101,6 +110,15 @@ fn run() -> i32 {
         }
     }
     let file = file.unwrap_or_else(|| usage("Expected a file."));
+    if !opt.observe.is_empty() && !opt.inv.is_empty() {
+        usage("--observation checks no invariants. Use --inv in a run of its own.");
+    }
+    if !opt.observe.is_empty() && !opt.temporal.is_empty() {
+        usage("--observation checks no temporal properties. Use --temporal in a run of its own.");
+    }
+    if !opt.observe.is_empty() && opt.inductive.is_some() {
+        usage("--observation searches for a state, and --inductive-invariant needs none. Use them in two runs.");
+    }
     let qnt = file.ends_with(".qnt");
     if main.is_some() && !qnt {
         usage("--main is only for .qnt files.");
@@ -116,10 +134,10 @@ fn run() -> i32 {
         // `quint compile` gives these names to what it was told to check.
         opt.init = "q::init".into();
         opt.next = "q::step".into();
-        if opt.inv.is_empty() && module.as_ref().is_ok_and(|m| m.defs.iter().any(|d| &*d.name == "q::inv")) {
+        if opt.inv.is_empty() && opt.observe.is_empty() && module.as_ref().is_ok_and(|m| m.defs.iter().any(|d| &*d.name == "q::inv")) {
             opt.inv = vec!["q::inv".into()];
         }
-        if opt.temporal.is_empty() && module.as_ref().is_ok_and(|m| m.defs.iter().any(|d| &*d.name == TEMPORAL)) {
+        if opt.temporal.is_empty() && opt.observe.is_empty() && module.as_ref().is_ok_and(|m| m.defs.iter().any(|d| &*d.name == TEMPORAL)) {
             opt.temporal = vec![TEMPORAL.into()];
         }
     }
@@ -142,7 +160,23 @@ fn report(result: Result<Outcome, ir::Error>, opt: &Options, inv: bool, out: Opt
             }
         }
     };
+    // What was not checked, for a search that says nothing about errors.
+    let only = "Invariants and deadlocks were not checked, because of --observation.";
     match result {
+        Ok(Outcome::Observed(t, i)) => {
+            save(&t);
+            println!("The outcome is: Reached ({} holds in the last state)\n{only}", opt.observe[i]);
+            0
+        }
+        Ok(Outcome::NoError) if !opt.observe.is_empty() => {
+            println!("The outcome is: NotReached ({}, up to {} steps)\n{only}", opt.observe.join(", "), opt.length);
+            NOT_REACHED
+        }
+        Ok(Outcome::TooShort(n)) if !opt.observe.is_empty() => {
+            let names = opt.observe.join(", ");
+            println!("The outcome is: NotReached ({names}, and no execution has more than {n} steps)\n{only}");
+            NOT_REACHED
+        }
         Ok(Outcome::NoError) => {
             println!("The outcome is: NoError (up to {} steps)", opt.length);
             if !inv {
@@ -207,24 +241,37 @@ fn run_qnt(spec: &Spec, opt: &Options, out: Option<&str>) -> i32 {
     }
     if nothing {
         // The module that was asked for says best what is wrong.
-        let first = r.skipped.into_iter().next().map(|x| x.error);
+        // For an observation, it is the first module that could have been searched for it.
+        let found = r.skipped.iter().position(|x| x.error.to_string().contains("(given with --observation)"));
+        let first = r.skipped.into_iter().nth(found.unwrap_or(0)).map(|x| x.error);
         return report(Err(first.unwrap_or(ir::Error::Input("the file has no module".into()))), opt, true, out);
     }
     let several = r.checked.len() > 1;
-    let mut codes = vec![];
+    let (mut codes, mut searched) = (vec![], vec![]);
     for c in r.checked {
         if several {
             println!("== module {}, --init={} --step={}", c.module, c.init, c.next);
         }
-        codes.push(report(c.result, opt, c.inv, out));
+        let opt = Options { observe: c.observe, ..opt.clone() };
+        codes.push(report(c.result, &opt, c.inv, out));
+        searched.extend(opt.observe);
     }
     for m in r.left {
-        println!("Not checked: module {m}, because of the error before");
+        let why = if opt.observe.is_empty() { "error" } else { "observation" };
+        println!("Not checked: module {m}, because of the {why} before");
     }
-    // An error that was found counts, even if another module could not be checked.
-    let worst = [12, 255, 75, 124].into_iter().find(|c| codes.contains(c)).unwrap_or(0);
+    // An error that was found counts, even if another module could not be checked. The same holds for an observation.
+    let order: &[i32] = if opt.observe.is_empty() { &[12, 255, 75, 124, 0] } else { &[0, 255, 75, 124, NOT_REACHED] };
+    let worst = *order.iter().find(|c| codes.contains(c)).expect("report() gives no other code");
+    let nowhere: Vec<&str> = opt.observe.iter().filter(|x| !searched.contains(x)).map(|x| &**x).collect();
+    if worst == NOT_REACHED && !nowhere.is_empty() {
+        let e = format!("no module that was checked has all names of the observation {}", nowhere.join(", "));
+        return report(Err(ir::Error::Input(e)), opt, true, out);
+    }
     if several {
         let text = match worst {
+            0 if !opt.observe.is_empty() => "Reached (in the last of these modules)".into(),
+            NOT_REACHED => format!("NotReached (in any of the {} modules that were checked)", codes.len()),
             0 => format!("NoError (in all {} modules that were checked)", codes.len()),
             12 => "Error (in the last of these modules)".into(),
             124 => "Unknown (Z3 gave no answer for some of these modules)".into(),

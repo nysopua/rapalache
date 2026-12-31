@@ -18,6 +18,8 @@ pub struct Options {
     pub inv: Vec<String>,
     /// Temporal properties
     pub temporal: Vec<String>,
+    /// Definitions to search for a state where one of them holds. Then nothing else is checked, so `inv` and `temporal` have to be empty.
+    pub observe: Vec<String>,
     /// Shows `inv` for executions of any length, with the help of this invariant. Then `length` does not matter.
     pub inductive: Option<String>,
     pub cinit: Option<String>,
@@ -41,6 +43,9 @@ pub enum Outcome {
     /// The text says what is violated.
     Violation(Trace, String),
     Deadlock(Trace),
+    /// The last state satisfies the definition with this place in `Options::observe`. If no execution of up to `length` steps
+    /// has such a state, the outcome is `NoError` or `TooShort`.
+    Observed(Trace, usize),
     /// Z3 gave up, so there may be an error.
     Unknown(String),
 }
@@ -93,6 +98,8 @@ struct Inv {
     body: E,
     vars: HashSet<Rc<str>>,
     action: bool,
+    /// It is the negation of this observation.
+    observes: Option<usize>,
 }
 
 struct Enabled {
@@ -107,9 +114,13 @@ enum Query {
 }
 
 pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
+    if !opt.observe.is_empty() && !(opt.inv.is_empty() && opt.temporal.is_empty() && opt.inductive.is_none()) {
+        return input("a search for an observation checks no invariants and no temporal properties");
+    }
     match &opt.inductive {
         Some(i) => check_inductive(m, opt, i),
-        None => check_bounded(m, opt, false),
+        None if opt.observe.is_empty() => check_bounded(m, opt, false),
+        None => check_observe(m, opt),
     }
 }
 
@@ -181,6 +192,31 @@ fn check_inductive(m: &Module, opt: &Options, name: &str) -> Res<Outcome> {
 
 /// Checks all executions of up to `length` steps.
 fn check_bounded(m: &Module, opt: &Options, assumed: bool) -> Res<Outcome> {
+    Ok(check_once(m, opt, assumed, false)?.0)
+}
+
+/// Searches for an observation.
+fn check_observe(m: &Module, opt: &Options) -> Res<Outcome> {
+    let (r, guessed) = check_once(m, opt, false, false)?;
+    let Outcome::Observed(..) = r else { return Ok(r) };
+    if !guessed {
+        return Ok(r);
+    }
+    // Any value where TLA+ specifies none is right for a violation, since it can only find too many. But here it would claim
+    // that a state is reached. So there has to be an execution that needs none of these values.
+    match check_once(m, opt, false, true) {
+        Ok((r @ (Outcome::Observed(..) | Outcome::Unknown(_)), _)) => Ok(r),
+        _ => unsupported(
+            "an observation that is only reached with a value that TLA+ does not specify. It is f[x] for an x outside of the domain, \
+             Head(<<>>), a division by 0, or a CHOOSE without a witness or with several of them. \
+             A condition before it helps, such as x \\in DOMAIN f (in Quint: f.keys().contains(x))",
+        ),
+    }
+}
+
+/// With `strict`, an observation only counts if it does not depend on values that TLA+ does not specify, and any other outcome
+/// says nothing. Also returns whether there are such values.
+fn check_once(m: &Module, opt: &Options, assumed: bool, strict: bool) -> Res<(Outcome, bool)> {
     let mut prep = Prep::new(m);
     let cinit = match &opt.cinit {
         Some(c) => {
@@ -197,10 +233,18 @@ fn check_bounded(m: &Module, opt: &Options, assumed: bool) -> Res<Outcome> {
     let next = transitions(&next, &m.vars, &opt.next)?;
     let assumes = m.assumes.iter().map(|a| prep.expr(a)).collect::<Res<Vec<_>>>()?;
     let mut invs = vec![];
-    for n in &opt.inv {
-        let e = prep.operator(n)?;
+    let observe = opt.observe.iter().enumerate().map(|(i, n)| (n, Some(i)));
+    for (n, observes) in opt.inv.iter().map(|n| (n, None)).chain(observe) {
+        let mut e = prep.operator(n)?;
         if e.ty != Ty::Bool {
-            return input(format!("the invariant {n} is not Boolean"));
+            return input(format!("the {} {n} is not Boolean", if observes.is_some() { "observation" } else { "invariant" }));
+        }
+        if observes.is_some() {
+            if has_prime(&e) {
+                return unsupported(format!("the next state in the observation {n}. It has to be about one state"));
+            }
+            // A state satisfies the observation if it violates this. So all that holds for invariants also holds here.
+            e = op(Ty::Bool, "NOT", vec![e]);
         }
         if is_temporal(&e) {
             return input(format!("{n} is a temporal property and not an invariant. Use --temporal={n}"));
@@ -210,7 +254,7 @@ fn check_bounded(m: &Module, opt: &Options, assumed: bool) -> Res<Outcome> {
         for body in parts {
             let mut vars = HashSet::new();
             names_in(&body, &names, &mut vars);
-            invs.push(Inv { name: n.clone(), action: has_prime(&body), body, vars });
+            invs.push(Inv { name: n.clone(), action: has_prime(&body), body, vars, observes });
         }
     }
 
@@ -235,11 +279,12 @@ fn check_bounded(m: &Module, opt: &Options, assumed: bool) -> Res<Outcome> {
         vague_states: None, vague_inv: None, undecided: None, loops: vec![],
     };
     r.e.variants = m.variants();
+    r.e.strict = strict;
 
     let result = r.search(cinit, &assumes, &init, &next, &invs, &props);
     // A violation is real (see `Engine::cut`), but without one, there can be others that need the values that are missing.
     let vague = match &result {
-        Ok(Outcome::Violation(..) | Outcome::Unknown(_)) | Err(Error::Unsupported(_)) => None,
+        Ok(Outcome::Violation(..) | Outcome::Observed(..) | Outcome::Unknown(_)) | Err(Error::Unsupported(_)) => None,
         Ok(Outcome::Deadlock(_)) | Err(_) => r.vague_states,
         Ok(Outcome::NoError | Outcome::TooShort(_) | Outcome::NoLoop(_) | Outcome::Inductive) => r.vague_states.or(r.vague_inv),
     };
@@ -255,7 +300,7 @@ fn check_bounded(m: &Module, opt: &Options, assumed: bool) -> Res<Outcome> {
                  It matters for {place}. It helps to move conditions about the current state out of values, sets and guards, \
                  as in `x < 3 /\\ x' > x`"
             )),
-            _ => result,
+            _ => result.map(|x| (x, r.e.guessed)),
         },
     }
 }
@@ -303,7 +348,10 @@ impl Run<'_> {
             self.e.consts = self.join(all)?;
         }
         for a in assumes {
-            let (b, vague) = self.e.watch(|e| e.holds(a, &None, false, true))?;
+            let (mut b, mut vague) = self.e.watch(|e| e.holds(a, &None, false, true))?;
+            if self.e.strict {
+                b = and([b, not(&std::mem::replace(&mut vague, Bool::from_bool(false)))]);
+            }
             if let Err(o) = self.note(&vague, true, || "an ASSUME".into()) {
                 return Ok(o);
             }
@@ -331,12 +379,14 @@ impl Run<'_> {
             };
             self.log(|| format!("Step {step}: {} of {} transition(s) enabled", on.len(), ts.len()));
             if on.is_empty() {
-                if !self.opt.deadlock {
+                let observe = !self.opt.observe.is_empty();
+                if step == 0 && (self.opt.deadlock || observe) {
+                    return input(format!("{} allows no state", self.opt.init));
+                }
+                // After a deadlock, there is nothing more to observe.
+                if !self.opt.deadlock || observe {
                     // With a loop, there would be longer executions.
                     return Ok(needs_loop.map_or(Outcome::TooShort(step.saturating_sub(1)), Outcome::NoLoop));
-                }
-                if step == 0 {
-                    return input(format!("{} allows no state", self.opt.init));
                 }
                 return match self.ask(&Bool::from_bool(true), None) {
                     Query::Yes(t) => Ok(Outcome::Deadlock(*t)),
@@ -567,7 +617,11 @@ impl Run<'_> {
             self.e.next = State::new();
             self.e.vague_next.clear();
             let cuts = self.e.cut.len();
-            let (cond, vague) = self.watch_exec(tr, &None)?;
+            let (mut cond, mut vague) = self.watch_exec(tr, &None)?;
+            if self.e.strict {
+                // So the states never depend on such a value.
+                cond = and([cond, not(&std::mem::replace(&mut vague, Bool::from_bool(false)))]);
+            }
             let place = || if step == 0 { "the first state".to_string() } else { format!("step {step}") };
             if let Err(o) = self.note(&vague, true, place) {
                 return Ok(Err(o));
@@ -620,6 +674,14 @@ impl Run<'_> {
         self.e.next = State::new();
         let (bad, vague) = bad?;
         let bad = and([cond.clone(), bad]);
+        if self.e.strict {
+            self.e.cut.truncate(cuts);
+            return Ok(match self.ask(&and([bad, not(&vague)]), Some(next)) {
+                Query::Yes(t) => Err(Outcome::Observed(*t, inv.observes.expect("only a search for an observation is strict"))),
+                Query::No => Ok(()),
+                Query::Unknown(w) => Err(Outcome::Unknown(w)),
+            });
+        }
         let cut = std::mem::take(&mut self.e.cut);
         let whole: Vec<Bool> = cut.iter().map(not).collect();
         // The ranges of the invariant do not matter either where its result is not vague.
@@ -634,9 +696,13 @@ impl Run<'_> {
             Query::No => {
                 // If only `cut` rules a violation out, the invariant or an earlier state is vague there.
                 let vague = and([cond.clone(), vague]);
-                Ok(self.note(&vague, false, || format!("the invariant {} after step {step}", inv.name)))
+                let kind = if inv.observes.is_some() { "observation" } else { "invariant" };
+                Ok(self.note(&vague, false, || format!("the {kind} {} after step {step}", inv.name)))
             }
             Query::Yes(t) => {
+                if let Some(i) = inv.observes {
+                    return Ok(Err(Outcome::Observed(*t, i)));
+                }
                 self.log(|| format!("State {step}: conjunct {i} of the invariants is violated after transition {no}"));
                 Ok(Err(Outcome::Violation(*t, format!("{} is violated", inv.name))))
             }

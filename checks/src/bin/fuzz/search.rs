@@ -693,11 +693,11 @@ fn violates(spec: &Spec, prop: &Ex, path: &[State]) -> Res<bool> {
 fn undecided(spec: &Spec, prop: &Ex, path: &[State]) -> Res<bool> {
     let last = path.last().unwrap();
     let mut tries = vec![State::new()];
-    let mut compared = vec![];
-    compared_with_next(prop, &[], &[], &Scope::State(last, spec.outside), last, &mut compared);
+    let mut values = vec![];
+    values_in(prop, &spec.vars, &[], &[], &Scope::State(last, spec.outside), last, &mut values);
     for (n, t) in &spec.vars {
         let mut vs = vec![last[n].clone()];
-        vs.extend(compared.iter().filter(|c| c.0 == *n).map(|c| c.1.clone()));
+        vs.extend(values.iter().filter(|x| x.0 == *t).map(|x| x.1.clone()));
         vs.extend(path.iter().map(|s| s[n].clone()).chain(some_values(t)));
         tries = tries.iter().flat_map(|s| vs.iter().map(move |v| with(s, n, v.clone()))).collect();
     }
@@ -712,43 +712,45 @@ fn undecided(spec: &Spec, prop: &Ex, path: &[State]) -> Res<bool> {
     Ok(true)
 }
 
-/// Finds the values of e in `v' = e` and those in e in `v' \in e`, for each variable v, in the state `last`. `outside` are names
-/// that are bound around `e` with a value that is not known here, or that may be: expressions with them are left out.
-fn compared_with_next<'a>(e: &'a Ex, bound: &[Bound], outside: &[&'a str], last: &Scope, state: &State, out: &mut Vec<(&'a str, Val)>) {
-    match &e.k {
-        K::Op("EXISTS3" | "FORALL3", a) if !uses_any(&a[1], outside) => {
-            let set = atom(&a[1], bound, last, Some(state)).map(Val::set).unwrap_or_default();
-            for x in set.into_iter().take(8) {
-                let bound = [bound, &[Bound::Value(a[0].name().into(), x)]].concat();
-                compared_with_next(&a[2], &bound, outside, last, state, out);
+/// Finds the values that the parts of `e` have in the state `last`: those with the type of a variable, and the elements of sets of
+/// them. The next state is the same as `last` for this. `outside` are names that are bound around `e` with a value that is not
+/// known here, or that may be: parts with them are left out.
+fn values_in(e: &Ex, vars: &[(String, Ty)], bound: &[Bound], outside: &[&str], last: &Scope, state: &State, out: &mut Vec<(Ty, Val)>) {
+    let fits = |t: &Ty| vars.iter().any(|v| v.1 == *t);
+    let elements = if let Ty::Set(t) = &e.ty { fits(t) } else { false };
+    if (fits(&e.ty) || elements) && !is_temporal(e) && !uses_any(e, outside) && !matches!(e.k, K::Lambda(..)) {
+        // A name that is not bound yet, as in `\E x \in S`, has no value.
+        let own = matches!(&e.k, K::Name(n) if !n.starts_with('v') && !bound.iter().any(|b| b.name() == &**n));
+        if let (false, Ok(v)) = (own, atom(e, bound, last, Some(state))) {
+            if let (true, Ty::Set(t)) = (elements, &e.ty) {
+                out.extend(v.clone().set().into_iter().take(20).map(|x| ((**t).clone(), x)));
+            }
+            if fits(&e.ty) {
+                out.push((e.ty.clone(), v));
             }
         }
-        K::Op(o, a) => {
+    }
+    let mut go = |e: &Ex, bound: &[Bound], outside: &[&str]| values_in(e, vars, bound, outside, last, state, out);
+    match &e.k {
+        K::Op("EXISTS3" | "FORALL3", a) if !uses_any(&a[1], outside) => {
+            go(&a[1], bound, outside);
+            let set = atom(&a[1], bound, last, Some(state)).map(Val::set).unwrap_or_default();
+            for x in set.into_iter().take(8) {
+                go(&a[2], &[bound, &[Bound::Value(a[0].name().into(), x)]].concat(), outside);
+            }
+        }
+        K::Op(_, a) => {
             let names = a.iter().filter_map(|x| if let K::Name(n) = &x.k { Some(&**n) } else { None });
             let names = names.filter(|n| !n.starts_with('v') && !bound.iter().any(|b| b.name() == *n));
             let outside: Vec<&str> = outside.iter().copied().chain(names).collect();
-            if let (true, [x, y]) = (["EQ", "NE", "SET_IN"].contains(o), &a[..]) {
-                // In `e \in v'`, e is not a value of v.
-                for (x, y) in [(x, y), (y, x)].into_iter().take(if *o == "SET_IN" { 1 } else { 2 }) {
-                    let K::Op("PRIME", v) = &x.k else { continue };
-                    if uses_any(y, &outside) {
-                        continue;
-                    }
-                    match atom(y, bound, last, Some(state)) {
-                        Ok(vs) if *o == "SET_IN" => out.extend(vs.set().into_iter().map(|y| (v[0].name(), y))),
-                        Ok(y) => out.push((v[0].name(), y)),
-                        Err(_) => (),
-                    }
-                }
-            }
-            a.iter().for_each(|x| compared_with_next(x, bound, &outside, last, state, out));
+            a.iter().for_each(|x| go(x, bound, &outside));
         }
         K::Let(n, v, b) => {
-            compared_with_next(v, bound, outside, last, state, out);
+            go(v, bound, outside);
             if uses_any(v, outside) {
-                compared_with_next(b, bound, &[outside, &[&**n]].concat(), last, state, out);
+                go(b, bound, &[outside, &[&**n]].concat());
             } else {
-                compared_with_next(b, &[bound, &[Bound::Def(n.clone(), (**v).clone())]].concat(), outside, last, state, out);
+                go(b, &[bound, &[Bound::Def(n.clone(), (**v).clone())]].concat(), outside);
             }
         }
         // Its parameters are not known here.

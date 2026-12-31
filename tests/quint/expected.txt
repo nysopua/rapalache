@@ -68,6 +68,21 @@
 0 vote --no-deadlock --length=3
 0 play_rock_paper_scissors --no-deadlock --length=3
 0 secret_santa --no-deadlock --length=3
+# With --observation: 0 (reached) if Apalache gives 12 for its negation as an invariant, and 1 (not reached) if Apalache gives 0
+1 nondetEx --length=0 --observation=deltaChanges
+0 nondetEx --length=2 --observation=deltaChanges
+1 river --length=13 --observation=solved
+0 river --length=14 --observation=solved
+0 simplePonzi --length=1 --observation=noProgress
+0 simplePonzi --length=4 --observation=noProgress
+1 utxo --length=0 --observation=bad_supply_changes
+0 utxo --length=2 --observation=bad_supply_changes
+1 vote --length=3 --observation=ballotsMismatchPolls
+1 vote --length=3 --observation=someBallotNegative
+0 vote --length=4 --observation=ballotsMismatchPolls
+0 vote --length=4 --observation=someBallotNegative
+1 weakFairness --length=0 --observation=doneIsReachable
+0 weakFairness --length=3 --observation=doneIsReachable
 # Inductive invariants, compiled as q::inv. The three questions of `quint verify` have these answers from Apalache 0.62.3 (see ../specs/expected.txt)
 0 mutexInd --inductive-invariant=q::inv
 0 teachingInd --inductive-invariant=q::inv
