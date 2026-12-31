@@ -275,9 +275,8 @@ const MUTANTS: &[Mutant] = &[
         name: "a value without limits is not noted",
         file: "engine",
         old: r#"        if self.has_elements(r) {
-            self.note(when);
-        }"#,
-        new: r#"        let _ = when;"#,
+            self.note(when);"#,
+        new: "        if self.has_elements(r) {",
     },
     Mutant {
         name: "only the first use of f[x] is noted",
