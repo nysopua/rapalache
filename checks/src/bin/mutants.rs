@@ -456,10 +456,28 @@ const MUTANTS: &[Mutant] = &[
         new: "let _ = others;",
     },
     Mutant {
-        name: "no guess for a CASE without an arm, for an observation",
+        name: "no guess for a CASE without an arm that fits, for an observation",
         file: "engine",
-        old: "self.guess(and([before.clone(), not(&g)]));",
-        new: "let _ = g;",
+        old: "self.guess(not(&or(gs)));",
+        new: "",
+    },
+    Mutant {
+        name: "no guess for a CASE with arms that overlap, for an observation",
+        file: "engine",
+        old: "self.guess(and([g.clone(), or(gs[..i].iter().cloned())]));",
+        new: "let _ = (i, g);",
+    },
+    Mutant {
+        name: "no guess for an action CASE with arms that overlap, for an observation",
+        file: "trans",
+        old: "and(vec![p[0].clone(), one_arm(a), p[1].clone()])",
+        new: "and(p.to_vec())",
+    },
+    Mutant {
+        name: "the main module has only some of the observations",
+        file: "modules",
+        old: "if found || opt.observe.is_empty() {",
+        new: "if true {",
     },
     Mutant {
         name: "an observation is not looked for where another one is missing",

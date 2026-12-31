@@ -131,3 +131,8 @@
 75 Observe --length=3 --next=NextOpen --observation=Seven
 0 Observe --length=3 --next=NextOnce --observation=One
 1 Observe --length=3 --next=NextOnce --observation=Two
+75 Observe --length=2 --observation=OverlapOpen
+75 Observe --length=2 --observation=OverlapBoolOpen
+0 Observe --length=2 --observation=Apart
+75 Observe --length=2 --next=NextOverlap --observation=Two
+0 Observe --length=2 --next=NextApart --observation=Two

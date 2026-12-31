@@ -237,19 +237,25 @@ pub fn check_file(s: &Spec, opt: &Options) -> Result<Report, String> {
         // `quint` would also take a module of another file that has this name.
         (None, _) => own.iter().find(|m| *m == stem).cloned(),
     };
+    // What is still to be searched for in the other modules
+    let mut opt = opt.clone();
     if let Some(main) = main {
         own.retain(|m| *m != main);
-        match try_module(s, &main, true, opt) {
+        match try_module(s, &main, true, &opt) {
             Tried::Checked(c) => {
+                let found = matches!(c.result, Ok(Outcome::Observed(..)));
+                opt.observe.retain(|x| !c.observe.contains(x));
                 r.checked.push(c);
-                return Ok(r);
+                if found || opt.observe.is_empty() {
+                    return Ok(r);
+                }
             }
             Tried::Skipped(x) => r.skipped.push(x),
         }
     }
     let mut rest = own.into_iter();
     for m in rest.by_ref() {
-        match try_module(s, &m, false, opt) {
+        match try_module(s, &m, false, &opt) {
             Tried::Skipped(x) => r.skipped.push(x),
             Tried::Checked(c) => {
                 let stop = matches!(c.result, Ok(Outcome::Violation(..) | Outcome::Deadlock(_) | Outcome::Observed(..)));

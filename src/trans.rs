@@ -145,9 +145,10 @@ fn split(e: &E, done: &Vars, all: &Vars) -> R<Vec<(T, Vars)>> {
             "IF_THEN_ELSE" => {
                 alternatives(vec![and(vec![a[0].clone(), a[1].clone()]), and(vec![not(&a[0]), a[2].clone()])])
             }
-            "CASE" => alternatives(a.chunks(2).map(|p| and(p.to_vec())).collect()),
+            // Without a guard that holds, the action is not possible, as in Apalache.
+            "CASE" => alternatives(a.chunks(2).map(|p| and(vec![p[0].clone(), one_arm(a), p[1].clone()])).collect()),
             "CASE_OTHER" => {
-                let mut es: Vec<E> = a[1..].chunks(2).map(|p| and(p.to_vec())).collect();
+                let mut es: Vec<E> = a[1..].chunks(2).map(|p| and(vec![p[0].clone(), one_arm(&a[1..]), p[1].clone()])).collect();
                 let mut other: Vec<E> = a[1..].chunks(2).map(|p| not(&p[0])).collect();
                 other.push(a[0].clone());
                 es.push(and(other));
@@ -163,6 +164,12 @@ fn split(e: &E, done: &Vars, all: &Vars) -> R<Vec<(T, Vars)>> {
         },
         _ => unreachable!("assigns() accepts only operators and LET"),
     }
+}
+
+/// Always true. It has the guards of the CASE of an action, and says where TLA+ does not specify which of its arms is taken.
+pub const ONE_ARM: &str = "rapalache!OneArm";
+fn one_arm(arms: &[E]) -> E {
+    op(Ty::Bool, ONE_ARM, arms.chunks(2).map(|p| p[0].clone()).collect())
 }
 
 fn limit(n: usize) -> R<()> {

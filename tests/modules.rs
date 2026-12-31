@@ -155,3 +155,13 @@ fn several_observations_in_several_modules() {
     let (code, out, err) = run("observe --observation=high --observation=nope --length=1");
     assert_eq!(code, 255, "{out}{err}");
 }
+
+/// What the main module does not have is searched for in the others.
+#[test]
+fn the_main_module_has_only_some_observations() {
+    assert_eq!(run("partly --observation=low").0, 1);
+    let (code, out, err) = run("partly --observation=low --observation=high");
+    assert_eq!(code, 0, "{out}{err}");
+    assert_eq!(run("partly --observation=low --observation=high --length=1").0, 1);
+    assert_eq!(run("partly --observation=low --observation=high --main=partly").0, 255);
+}

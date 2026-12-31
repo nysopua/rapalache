@@ -10,6 +10,7 @@
 
 use crate::ir::*;
 use crate::prep::FOLD_RIGHT;
+use crate::trans::ONE_ARM;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -704,8 +705,13 @@ impl Engine {
         let mut open = vec![];
         for (i, (k, v, g)) in pairs.iter().enumerate() {
             for (l, w, h) in &pairs[..i] {
-                let (same, other) = (self.equal(*k, *l)?, not(&self.equal(*v, *w)?));
-                if same.as_bool() != Some(false) && other.as_bool() != Some(false) {
+                let same = self.equal(*k, *l)?;
+                if same.as_bool() == Some(false) {
+                    // The values may be such that they cannot be compared.
+                    continue;
+                }
+                let other = not(&self.equal(*v, *w)?);
+                if other.as_bool() != Some(false) {
                     open.push(and([g.clone(), h.clone(), same, other]));
                 }
             }
@@ -1125,15 +1131,17 @@ impl Engine {
         }
     }
 
-    /// A CASE without OTHER has no value if `before` holds, but not the guard of its last arm.
-    fn no_arm(&mut self, last: &E, before: &Bool, env: &Env) -> Res<()> {
-        if before.as_bool() == Some(false) {
-            return Ok(());
-        }
-        self.guessed = true;
+    /// TLA+ does not say which arm a CASE takes if several guards hold, nor its value if none does and there is no OTHER.
+    fn arms(&mut self, guards: &[E], other: bool, env: &Env) -> Res<()> {
+        self.guessed |= guards.len() > 1 || !other;
         if self.strict {
-            let g = self.under(before, |e| e.holds(last, env, false, false))?;
-            self.guess(and([before.clone(), not(&g)]));
+            let gs = guards.iter().map(|g| self.holds(g, env, false, false)).collect::<Res<Vec<_>>>()?;
+            for (i, g) in gs.iter().enumerate() {
+                self.guess(and([g.clone(), or(gs[..i].iter().cloned())]));
+            }
+            if !other {
+                self.guess(not(&or(gs)));
+            }
         }
         Ok(())
     }
@@ -1733,11 +1741,11 @@ impl Engine {
                 // As in Apalache: the first arm whose guard holds, or else OTHER, or else the last arm.
                 let (arms, other) = if o == "CASE" { (a, None) } else { (&a[1..], Some(&a[0])) };
                 let n = arms.len() / 2;
+                self.arms(&arms.chunks(2).map(|p| p[0].clone()).collect::<Vec<_>>(), other.is_some(), env)?;
                 let (mut gs, mut cs) = (vec![], vec![]);
                 let mut before = t(true);
                 for (i, p) in arms.chunks(2).enumerate() {
                     if other.is_none() && i == n - 1 {
-                        self.no_arm(&p[0], &before, env)?;
                         gs.push(before.clone());
                         cs.push(self.under(&before, |e| e.eval(&p[1], env))?);
                         break;
@@ -2245,6 +2253,10 @@ impl Engine {
             ("OR", _) => return parts(self, false, &a.iter().map(|x| (x, false)).collect::<Vec<_>>()),
             ("IMPLIES", [x, y]) => return parts(self, false, &[(x, true), (y, false)]),
             ("NOT", [x]) => return self.holds(x, env, !neg, witness),
+            (ONE_ARM, guards) => {
+                self.arms(guards, true, env)?;
+                t(true)
+            }
             ("IF_THEN_ELSE", [c, x, y]) => {
                 let c = self.holds(c, env, false, false)?;
                 match c.as_bool() {
@@ -2260,10 +2272,7 @@ impl Engine {
                 // As in Apalache, all arms count, even if their guards overlap.
                 let (arms, other) = if o == "CASE" { (a, None) } else { (&a[1..], Some(&a[0])) };
                 let mut d: Vec<E> = arms.chunks(2).map(|p| op(Ty::Bool, "AND", p.to_vec())).collect();
-                if other.is_none() {
-                    let any = op(Ty::Bool, "OR", arms.chunks(2).map(|p| p[0].clone()).collect());
-                    self.no_arm(&any, &t(true), env)?;
-                }
+                self.arms(&arms.chunks(2).map(|p| p[0].clone()).collect::<Vec<_>>(), other.is_some(), env)?;
                 if let Some(x) = other {
                     let none = arms.chunks(2).map(|p| op(Ty::Bool, "NOT", vec![p[0].clone()]));
                     d.push(op(Ty::Bool, "AND", none.chain([x.clone()]).collect()));

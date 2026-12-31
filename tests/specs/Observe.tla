@@ -15,6 +15,16 @@ NextOpen == x' = f[9] /\ UNCHANGED <<f, q>>
 \* A deadlock after one step
 NextOnce == x < 1 /\ x' = x + 1 /\ UNCHANGED <<f, q>>
 
+NextOverlap ==
+  /\ CASE x = 0 -> x' = 1
+       [] x < 1 -> x' = 2
+       [] x > 0 -> x' = x
+  /\ UNCHANGED <<f, q>>
+NextApart ==
+  /\ CASE x = 0 -> x' = 2
+       [] x > 0 -> x' = x
+  /\ UNCHANGED <<f, q>>
+
 Two == x = 2
 Five == x = 5
 Seven == x = 7
@@ -31,6 +41,9 @@ DivOpen == 7 \div (x - x) = 3
 PairOpen == SetAsFun({<<x, 1>>, <<x, 2>>})[x] = 2
 CaseOpen == (CASE x < 0 -> 1 [] x < -1 -> 2) = 2
 CaseBoolOpen == ~(CASE x < 0 -> TRUE [] x < -1 -> TRUE)
+OverlapOpen == (CASE x >= 0 -> 1 [] x < 5 -> 2) = 1
+OverlapBoolOpen == CASE x >= 0 -> FALSE [] x < 5 -> TRUE
+Apart == (CASE x = 0 -> 1 [] x = 1 -> 2 [] OTHER -> 3) = 2
 TailOpen == Tail(q) = <<>>
 CutOpen == SubSeq(q, 1, 2) = <<>>
 \* It is certain after two steps, and before only for some values.
