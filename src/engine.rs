@@ -104,14 +104,14 @@ pub struct Engine {
     ids: HashMap<V, Id>,
     eqs: HashMap<(Id, Id), Bool>,
     /// Results of `f[x]` and `SetAsFun(S)`, which can have choices, but have to be the same each time.
-    /// The type is in the key if only the type says what the result looks like: empty sequences of all types are the same cell.
+    /// The type is in the key if the cells do not say all about it: `<<>>` and `Variant("A", 1)` can have several types.
     apps: HashMap<(Id, Id, Option<Ty>), (Id, Bool)>,
     /// For each type, elements about which nothing is known. All sets and functions that TLA+ does not specify share them.
     /// With new ones for each, the sets would double with each step of `f' = [f EXCEPT ![i] = f[i] \union {x}]`.
     pool: HashMap<Ty, Vec<Id>>,
     as_fun: HashMap<Id, Id>,
     /// Definitions that are the same in all states, by their address. The expression is kept, so the address stays its own.
-    constants: HashMap<*const Ex, (E, Id, Bool)>,
+    constants: HashMap<*const Ex, (E, Id, Bool, Vec<Bool>)>,
     pub strings: Vec<String>,
     /// The variant types of the spec, for values whose own type is not known.
     pub variants: Vec<Ty>,
@@ -128,7 +128,8 @@ pub struct Engine {
     /// violation then (except for `cut`), but its absence says nothing. If none of them holds, nothing is missing. See `watch`.
     vague: Vec<Bool>,
     /// When a range or a sequence does not have elements that it must have, since nothing limits its length. This is not one of
-    /// the values that are possible, so a violation does not count then. Unlike `vague`, it does not say whether that matters.
+    /// the values that are possible, so a violation does not count then. It does not say whether that matters, as `vague` does.
+    /// The checker takes those out that cannot matter any more.
     pub cut: Vec<Bool>,
     pub consts: State,
     pub cur: State,
@@ -721,12 +722,13 @@ impl Engine {
 
     /// `f[x]` for a function or a sequence. Outside of the domain, nothing is known about the result.
     fn apply(&mut self, f: Id, x: Id, ty: &Ty) -> Res<Id> {
-        let shape = match self.cell(f) {
-            V::Fun(ps) => !ps.is_empty(),
-            V::Seq(xs, _) => !xs.is_empty(),
-            _ => false,
+        let result = match self.cell(f) {
+            V::Fun(ps) => ps.first().map(|p| p.1),
+            V::Seq(xs, _) => xs.first().copied(),
+            _ => None,
         };
-        let key = (f, x, (!shape).then(|| ty.clone()));
+        let plain = result.is_some_and(|r| self.is_plain_type(r));
+        let key = (f, x, (!plain).then(|| ty.clone()));
         if let Some((r, v)) = self.apps.get(&key).cloned() {
             self.note(v);
             return Ok(r);
@@ -750,7 +752,13 @@ impl Engine {
             }
             _ => return input(format!("{} is applied to {}", self.kind(f), self.kind(x))),
         }
-        let (r, v) = self.watch(|e| e.choose_known(gs, cs, ty))?;
+        let none = not(&or(gs.iter().cloned()));
+        let (r, mut v) = self.watch(|e| e.choose_known(gs, cs, ty))?;
+        if !plain && !ty.is_known() {
+            // The same f[x] can be there with its whole type, and then it has another value.
+            self.cut.push(none.clone());
+            v = or([v, none]);
+        }
         self.apps.insert(key, (r, v.clone()));
         self.note(v);
         Ok(r)
@@ -1088,6 +1096,16 @@ impl Engine {
             self.note(when);
         }
         Ok(r)
+    }
+
+    /// Do the cells say all about the type of the value?
+    fn is_plain_type(&self, id: Id) -> bool {
+        match self.cell(id) {
+            V::B(_) | V::I(_) | V::S(_) => true,
+            V::Tup(xs) => xs.iter().all(|x| self.is_plain_type(*x)),
+            V::Rec(xs) => xs.iter().all(|x| self.is_plain_type(x.1)),
+            _ => false,
+        }
     }
 
     /// Is there a set, a function or a sequence in the value? Then a cell cannot stand for all values of the type.
@@ -1628,12 +1646,15 @@ impl Engine {
         Ok(match (o, a) {
             ("constant", [x]) => {
                 let key = Rc::as_ptr(e);
-                if let Some((_, id, v)) = self.constants.get(&key).cloned() {
+                if let Some((_, id, v, cut)) = self.constants.get(&key).cloned() {
                     self.note(v);
+                    self.cut.extend(cut);
                     return Ok(id);
                 }
+                let before = self.cut.len();
                 let (id, v) = self.watch(|e| e.eval(x, &None))?;
-                self.constants.insert(key, (e.clone(), id, v.clone()));
+                let cut = self.cut[before..].to_vec();
+                self.constants.insert(key, (e.clone(), id, v.clone(), cut));
                 self.note(v);
                 id
             }

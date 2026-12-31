@@ -321,20 +321,20 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "a violation counts even if a range is cut off",
         file: "checker",
-        old: r#"let whole: Vec<Bool> = self.e.cut.iter().map(not).collect();"#,
-        new: r#"let whole: Vec<Bool> = vec![];"#,
+        old: r#"let whole: Vec<Bool> = cut.iter().map(not).collect();"#,
+        new: r#"let whole: Vec<Bool> = cut.iter().map(|_| Bool::from_bool(true)).collect();"#,
     },
     Mutant {
         name: "no violation because a range is cut off",
         file: "checker",
-        old: r#"if !self.e.cut.is_empty() {"#,
+        old: r#"if !cut.is_empty() {"#,
         new: r#"if false {"#,
     },
     Mutant {
         name: "f[x] is the same for all types",
         file: "engine",
-        old: r#"let key = (f, x, (!shape).then(|| ty.clone()));"#,
-        new: r#"let key = { let _ = shape; (f, x, None) };"#,
+        old: r#"let key = (f, x, (!plain).then(|| ty.clone()));"#,
+        new: r#"let key = (f, x, None);"#,
     },
     Mutant {
         name: "a deadlock is certain even if the states are vague",
@@ -347,6 +347,18 @@ const MUTANTS: &[Mutant] = &[
         file: "checker",
         old: r#"r.vague_states.or(r.vague_inv)"#,
         new: r#"r.vague_inv"#,
+    },
+    Mutant {
+        name: "f[x] has another value for each way to write its type",
+        file: "engine",
+        old: r#"if !plain && !ty.is_known() {"#,
+        new: r#"if false {"#,
+    },
+    Mutant {
+        name: "a range that does not matter hides violations",
+        file: "checker",
+        old: r#"found = self.ask(&and([bad.clone(), exact]), Some(next));"#,
+        new: r#"let _ = exact;"#,
     },
 ];
 

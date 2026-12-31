@@ -354,10 +354,15 @@ impl Run<'_> {
         let step = self.path.len();
         for (no, tr) in ts.iter().enumerate() {
             self.e.next = State::new();
+            let cuts = self.e.cut.len();
             let (cond, vague) = self.watch_exec(tr, &None)?;
             let place = || if step == 0 { "the first state".to_string() } else { format!("step {step}") };
             if let Err(o) = self.note(&vague, true, place) {
                 return Ok(Err(o));
+            }
+            if self.vague_states.is_none() {
+                // The states do not depend on any of these.
+                self.e.cut.truncate(cuts);
             }
             if cond.as_bool() == Some(false) {
                 continue;
@@ -381,6 +386,7 @@ impl Run<'_> {
 
     fn check_inv(&mut self, step: usize, no: usize, i: usize, inv: &Inv, cond: &Bool, next: &State) -> Res<Result<(), Outcome>> {
         let old = self.e.cur.clone();
+        let cuts = self.e.cut.len();
         let bad = if inv.action {
             if step == 0 {
                 return Ok(Ok(()));
@@ -400,12 +406,20 @@ impl Run<'_> {
         self.e.next = State::new();
         let (bad, vague) = bad?;
         let bad = and([cond.clone(), bad]);
-        let whole: Vec<Bool> = self.e.cut.iter().map(not).collect();
-        let certain = and([bad.clone()].into_iter().chain(whole));
-        match self.ask(&certain, Some(next)) {
+        let cut = std::mem::take(&mut self.e.cut);
+        let whole: Vec<Bool> = cut.iter().map(not).collect();
+        // The ranges of the invariant do not matter either where its result is not vague.
+        let exact = and(whole[..cuts].iter().cloned().chain([not(&vague)]));
+        self.e.cut = cut[..cuts].to_vec();
+        let certain = and([bad.clone(), and(whole)]);
+        let mut found = self.ask(&certain, Some(next));
+        if matches!(found, Query::No) && cut.len() > cuts {
+            found = self.ask(&and([bad.clone(), exact]), Some(next));
+        }
+        match found {
             Query::No => {
                 // Without `cut`, this is what was just asked.
-                if !self.e.cut.is_empty() {
+                if !cut.is_empty() {
                     if let Err(o) = self.note(&bad, false, || format!("the invariant {} after step {step}", inv.name)) {
                         return Ok(Err(o));
                     }

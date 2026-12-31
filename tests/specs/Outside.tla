@@ -1,7 +1,7 @@
 ------------------------------ MODULE Outside ------------------------------
 \* A set, a function or a sequence that TLA+ does not specify can have any number of elements. rapalache tries a few of them.
 \* If it finds no violation and the result can depend on the others, it refuses the spec, and never says that there is no error.
-EXTENDS Integers, Sequences, FiniteSets, Apalache
+EXTENDS Integers, Sequences, FiniteSets, Apalache, Variants
 VARIABLES
   \* @type: Int;
   x,
@@ -43,6 +43,19 @@ Guarded == x' \in 1..3 /\ (x \in DOMAIN f => s' = f[x]) /\ s' \in SUBSET {1, 2} 
 \* Each step reads and writes f, so the possible elements of f must not double each time.
 Grow == \E i \in {1, 2}, v \in {1, 2}: f' = [f EXCEPT ![i] = f[i] \union {v}] /\ x' = i /\ UNCHANGED <<s, empty, g, q, h>>
 
+\* These functions look the same, but only the type of the second allows the tag C.
+\* @type: () => (Int -> (A(Int) | B(Int)));
+AB == [i \in {1, 2} |-> Variant("A", 1)]
+\* @type: () => (Int -> (A(Int) | C(Int)));
+AC == [i \in {1, 2} |-> Variant("A", 1)]
+\* @type: () => (Int -> Set(Str));
+NoNames == [i \in {1, 2} |-> {}]
+\* @type: (a -> b, a) => b;
+Get(m, k) == m[k]
+Tagged ==
+  \/ x = 0 /\ x' = 3 /\ UNCHANGED <<s, rest>>
+  \/ x = 3 /\ VariantTag(AB[x]) /= "D" /\ VariantTag(AC[x]) = "C" /\ UNCHANGED <<x, s, rest>>
+
 SetBad == x = 0 \/ 7 \notin f[x]
 EmptyBad == x = 0 \/ 7 \notin empty[x]
 FunBad == x = 0 \/ 7 \notin DOMAIN g[x]
@@ -51,6 +64,8 @@ ChooseBad == x = 0 \/ 7 \notin (CHOOSE c \in {{x}, {x + 1}}: x > 5)
 TakeBad == 7 \notin s
 \* Two unknown elements in a set that has one inside of the domain
 TwoBad == x = 0 \/ ~({7, 8} \subseteq f[x])
+TagBad == x = 0 \/ (VariantTag(AB[x]) /= "D" /\ VariantTag(AC[x]) /= "C")
+NamesBad == x = 0 \/ (Cardinality(empty[x]) < 9 /\ "a" \notin NoNames[x])
 \* These need more elements than rapalache tries.
 CardBad == x = 0 \/ Cardinality(f[x]) /= 5
 LenBad == x = 0 \/ Len(q[x]) /= 7
@@ -65,6 +80,7 @@ TwiceBad == (x \in DOMAIN f => Cardinality(f[x]) = 1) = (x = 0 \/ Cardinality(f[
 OrBad == {i \in {3}: i = 5 \/ Cardinality(f[i]) = 5} = {}
 FarRangeBad == Cardinality(1..h[5]) /= 7
 \* The range does not matter, but it is never complete.
+DeadCutBad == (x = 5 => Cardinality(h[5]..(h[5] + 1)) = 3) /\ x < 3
 CutBad == ~(x = 3 /\ (x = 3 \/ Cardinality(h[5]..(h[5] + 1)) = 0))
 \* This is true, but the range can have more numbers than rapalache tries. This must not look like a violation.
 RangeCardOk == h[x] > 0 => Cardinality(1..h[x]) = h[x]
@@ -79,6 +95,8 @@ MapOk == Cardinality({f[i]: i \in DOMAIN f}) = 2
 LetOk == LET y == f[x] IN x \in DOMAIN f => Cardinality(y) = 1
 ExceptOk == DOMAIN [f EXCEPT ![x] = f[x] \union {3}] = {1, 2}
 RangeOk == x \in DOMAIN h => Cardinality(1..h[x]) = x
+PolyOk == x = 0 \/ Get(h, x) = h[x]
+PolySetOk == x = 0 \/ Get(f, x) = f[x]
 GrowOk == x = 0 \/ Cardinality(f[x]) <= 2
 GuardedOk == s \subseteq {1, 2}
 TakeOk == Cardinality(s) <= 1
