@@ -2,6 +2,7 @@
 //! (`apalache-mc typecheck --output=spec.json`).
 
 use serde_json::Value as J;
+use std::collections::HashSet;
 use std::fmt;
 use std::rc::Rc;
 
@@ -107,6 +108,28 @@ pub struct Module {
 }
 
 impl Module {
+    /// The constants that these definitions use, also through other definitions, and those in an ASSUME.
+    pub fn constants_of(&self, roots: &[&str]) -> Vec<Rc<str>> {
+        fn walk(e: &E, seen: &mut HashSet<Rc<str>>, todo: &mut Vec<Rc<str>>) {
+            match &e.k {
+                K::Name(n) if seen.insert(n.clone()) => todo.push(n.clone()),
+                K::Op(_, a) => a.iter().for_each(|x| walk(x, seen, todo)),
+                K::Let(ds, x) => {
+                    ds.iter().for_each(|d| walk(&d.body, seen, todo));
+                    walk(x, seen, todo);
+                }
+                _ => (),
+            }
+        }
+        let mut todo: Vec<Rc<str>> = roots.iter().map(|&r| r.into()).collect();
+        let mut seen: HashSet<Rc<str>> = todo.iter().cloned().collect();
+        self.assumes.iter().for_each(|a| walk(a, &mut seen, &mut todo));
+        while let Some(n) = todo.pop() {
+            self.defs.iter().filter(|d| d.name == n).for_each(|d| walk(&d.body, &mut seen, &mut todo));
+        }
+        self.consts.iter().filter(|c| seen.contains(*c)).cloned().collect()
+    }
+
     /// All variant types that are fully written somewhere in the module.
     pub fn variants(&self) -> Vec<Ty> {
         fn known(t: &Ty) -> bool {
@@ -392,13 +415,15 @@ fn read_def(j: &J) -> Res<Rc<Def>> {
 }
 
 /// Reads the IR of Apalache, or the output of `quint compile --target=json`.
-pub fn read_module(src: &str) -> Res<Module> {
+/// Reads JSON of any depth, since long expressions are nested deeply.
+pub fn json(src: &str) -> Res<J> {
     let mut de = serde_json::Deserializer::from_str(src);
     de.disable_recursion_limit();
-    let j: J = match serde::Deserialize::deserialize(&mut de) {
-        Ok(j) => j,
-        Err(e) => return input(format!("cannot read the JSON: {e}")),
-    };
+    serde::Deserialize::deserialize(&mut de).or_else(|e| input(format!("cannot read the JSON: {e}")))
+}
+
+pub fn read_module(src: &str) -> Res<Module> {
+    let j = json(src)?;
     if j["stage"].is_string() && j["types"].is_object() {
         return crate::quint::module(&j);
     }

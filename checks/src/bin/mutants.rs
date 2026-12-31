@@ -364,6 +364,42 @@ const MUTANTS: &[Mutant] = &[
         old: r#"found = self.ask(&and([bad.clone(), exact]), Some(next));"#,
         new: r#"let _ = exact;"#,
     },
+    Mutant {
+        name: "only the first module counts",
+        file: "main",
+        old: "codes.contains(c)",
+        new: "codes.first() == Some(c)",
+    },
+    Mutant {
+        name: "stop after a module without an error",
+        file: "modules",
+        old: "if stop {",
+        new: "if stop || true {",
+    },
+    Mutant {
+        name: "leave out a module that has no such invariant",
+        file: "modules",
+        old: r#"e.contains(&format!("[QNT404] Name '{x}' not found"))"#,
+        new: r#"e.contains("[QNT404] Name") && !x.is_empty()"#,
+    },
+    Mutant {
+        name: "check the modules of other files",
+        file: "modules",
+        old: "&& real(source) == real(file)",
+        new: "",
+    },
+    Mutant {
+        name: "a constant hides another mistake",
+        file: "modules",
+        old: "if used.is_empty() {",
+        new: "if false {",
+    },
+    Mutant {
+        name: "a module of another file with the name of this one",
+        file: "modules",
+        old: "(None, [only]) => Some(only.clone()),",
+        new: "(None, [_]) => Some(stem.into()),",
+    },
 ];
 
 const FAST: [&str; 5] = ["--release", "--config", "profile.release.debug=0", "--config", "profile.release.opt-level=1"];

@@ -15,6 +15,10 @@ With [Quint](https://quint.sh) installed (`npm i -g @informalsystems/quint`), no
 rapalache check --invariant=safety --max-steps=10 spec.qnt
 ```
 
+Without `--main`, this checks the only module of the file, or the one with the name of the file. If that one has no `init` and `step` (nor `Init` and `Next`), or needs
+values for constants, all other modules of the file that have them are checked, and there is only no error if none of them has one.
+The output says which modules were checked, and which not. With `--inv`, each of them needs this invariant. Otherwise use `--main`.
+
 For TLA+, rapalache reads the intermediate representation (IR) that Apalache writes after its type checker, so Java is still
 needed to prepare the input, but not to check it:
 
@@ -70,6 +74,7 @@ The original is the referee: expected results come from Apalache, never from rap
 
 - `tests/apalache` has the integration tests of Apalache that need only the features above, with the results that Apalache documents.
 - `tests/quint` has examples of Quint. Each Boolean value that they define is checked as an invariant, with the results of Apalache 0.62.3.
+- `tests/modules` has files with several modules, and what `quint` says about them. The results for each module come from Apalache 0.62.3.
 - `checks/src/bin/fuzz` makes random specs, and compares the result with a simple explicit-state search, which knows nothing about SMT.
   It also replays each counterexample, and checks that it is a shortest one. Some specs use values that TLA+ does not specify.
   There, the search takes one of the meanings that TLA+ allows, and rapalache must not miss an error in it. With `--apalache=path/to/apalache-mc`, it compares with Apalache as well.
@@ -113,6 +118,7 @@ a set is a list of cells that can be its elements, each with a condition for bei
 | File | Its job | In Apalache |
 |---|---|---|
 | `src/ir.rs` | reads the IR | `tlair`, `tla-io` |
+| `src/modules.rs` | calls `quint`, and finds the modules to check in a `.qnt` file | |
 | `src/quint.rs` | reads the output of `quint compile` | `Quint.scala` in `tla-io` |
 | `src/prep.rs` | applies operators, moves primes to variables | `tla-pp` |
 | `src/trans.rs` | finds the assignments and splits actions into transitions | `tla-assignments` |
