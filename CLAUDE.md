@@ -6,6 +6,7 @@ An unofficial port of Apalache to Rust. The goal is symbolic checking of Quint s
 - The original is the referee. Expected results come from Apalache or the explicit search in `tests/fuzz`, never from rapalache.
 - Before each commit, use the `verify` skill.
 - Constraints for the solver that are not part of a condition go to `Engine::side`, and must have a solution in every case.
+- Where TLA+ does not specify a value, use `Engine::anything` or `Engine::arbitrary`, never a fixed default. A default misses violations.
 - Keep LICENSE and NOTICE. Do not suggest that this is an official project of Apalache.
 - Commits use the author `nysopua <nysopua@gmail.com>`.
 - Push to `main`, without a pull request, unless asked.

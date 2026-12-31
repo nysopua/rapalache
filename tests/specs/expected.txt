@@ -10,6 +10,7 @@
 0 Maps --no-deadlock --length=3 --inv=MergeOk
 0 Maps --no-deadlock --length=3 --inv=DomOk
 0 Maps --no-deadlock --length=3 --inv=ChooseOk
+0 Unspecified --no-deadlock --next=Any --length=1 --inv=ChooseOk
 0 Maps --no-deadlock --length=3 --inv=SeqOk
 0 Maps --no-deadlock --length=3 --inv=SliceOk
 0 Maps --no-deadlock --length=3 --inv=CatOk
@@ -23,3 +24,19 @@
 12 Maps --no-deadlock --length=3 --inv=VarBad
 0 Maps --no-deadlock --length=3 --inv=ChooseSome
 0 Maps --no-deadlock --length=3 --inv=AppendOk
+# Apalache 0.63.0 gives the same
+12 Unspecified --no-deadlock --next=Count --length=3 --inv=SeqBad
+12 Unspecified --no-deadlock --next=Count --length=1 --inv=ChooseBad
+0 Unspecified --no-deadlock --next=Count --length=1 --inv=ChooseOk
+0 Unspecified --no-deadlock --next=Any --length=1 --inv=ChooseOk
+# Apalache 0.63.0 misses these. For the ranges, TLC finds the violation, and so does Apalache if the range is written as
+# conditions on an integer (apalache#3503). The others follow from the meaning of TLA+ (apalache-bmc-024 and 025 of fuzztla)
+12 Unspecified --no-deadlock --next=NextRange --length=2 --inv=RangeBad
+12 Unspecified --no-deadlock --next=NextIn --length=2 --inv=RangeBad
+12 Unspecified --no-deadlock --next=NextFun --length=2 --inv=RangeBad
+12 Unspecified --no-deadlock --next=Set3 --length=1 --inv=SeqBad
+12 Unspecified --no-deadlock --next=Count --length=1 --inv=ChooseEmptyBad
+12 Unspecified --no-deadlock --next=Count --length=1 --inv=ChooseTagBad
+12 Unspecified --no-deadlock --next=Count --length=1 --inv=GetBad
+12 Unspecified --no-deadlock --next=Any --length=1 --inv=ChooseTagBad2
+12 Unspecified --no-deadlock --next=Any --length=1 --inv=GetBad2

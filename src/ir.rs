@@ -92,6 +92,51 @@ pub struct Module {
     pub quint: bool,
 }
 
+impl Module {
+    /// All variant types that are fully written somewhere in the module.
+    pub fn variants(&self) -> Vec<Ty> {
+        fn known(t: &Ty) -> bool {
+            match t {
+                Ty::Other(_) => false,
+                Ty::Set(a) | Ty::Seq(a) => known(a),
+                Ty::Fun(a, b) => known(a) && known(b),
+                Ty::Tup(ts) => ts.iter().all(known),
+                Ty::Rec(ts) | Ty::Variant(ts) => ts.iter().all(|t| known(&t.1)),
+                _ => true,
+            }
+        }
+        fn in_type(t: &Ty, out: &mut Vec<Ty>) {
+            match t {
+                Ty::Set(a) | Ty::Seq(a) => in_type(a, out),
+                Ty::Fun(a, b) => {
+                    in_type(a, out);
+                    in_type(b, out);
+                }
+                Ty::Tup(ts) => ts.iter().for_each(|t| in_type(t, out)),
+                Ty::Rec(ts) | Ty::Variant(ts) => ts.iter().for_each(|t| in_type(&t.1, out)),
+                _ => (),
+            }
+            if matches!(t, Ty::Variant(_)) && known(t) && !out.contains(t) {
+                out.push(t.clone());
+            }
+        }
+        fn in_expr(e: &Ex, out: &mut Vec<Ty>) {
+            in_type(&e.ty, out);
+            match &e.k {
+                K::Op(_, a) => a.iter().for_each(|x| in_expr(x, out)),
+                K::Let(ds, b) => {
+                    ds.iter().for_each(|d| in_expr(&d.body, out));
+                    in_expr(b, out);
+                }
+                _ => (),
+            }
+        }
+        let mut out = vec![];
+        self.defs.iter().for_each(|d| in_expr(&d.body, &mut out));
+        out
+    }
+}
+
 pub fn mk(ty: Ty, k: K) -> E {
     Rc::new(Ex { ty, k })
 }

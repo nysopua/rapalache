@@ -317,7 +317,7 @@ impl Reader<'_> {
                     };
                     let value = op(
                         vt.unwrap_or(Ty::Other("value".into())),
-                        "Variants!VariantGetUnsafe",
+                        "rapalache!Payload",
                         vec![string(tag), x.clone()],
                     );
                     let is = op(Ty::Str, "Variants!VariantTag", vec![x.clone()]);

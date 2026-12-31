@@ -51,8 +51,10 @@ Z3 of your system, or the one in the directory `Z3_LIBRARY_PATH_OVERRIDE`.
 trace invariants, inductive invariants in one command, `--view`, TLC configuration files, simulation, and reading TLA+ without Apalache.
 rapalache refuses a spec that needs one of these.
 
-As in Apalache, `f[x]` for an x outside of the domain can be any value, and so can `Head(<<>>)`. It is not reported as an error by itself,
-while `quint run` stops there. A fold over a set takes the elements in one order only.
+`f[x]` for an x outside of the domain can be any value, and so can `Head(<<>>)`, a `CHOOSE` without a witness, and
+`VariantGetUnsafe` for another tag. It is not reported as an error by itself, while `quint run` stops there.
+One limit: if such a value is a set, a function or a sequence, it has only elements that the solver knows at this place, and is often empty.
+So a violation that needs other elements in it is not found. A fold over a set takes the elements in one order only.
 
 ## How it is tested
 
@@ -75,10 +77,15 @@ The original is the referee: expected results come from Apalache, never from rap
 - Powersets can be compared, and stored in variables.
 - `\div` and `%` are the Euclidean ones of SMT-LIB, **as in Apalache**. For a negative divisor, they differ from those of TLA+.
 
-Two results differ from **Apalache 0.62.3**, which is wrong there. The random specs found both, and the explicit search agrees with rapalache:
+Some results differ from **Apalache 0.62.3**, which is wrong there. The random specs found the first and the last, and the explicit search
+agrees with rapalache. The others are findings of the authors of Apalache and its users, and `tests/specs/Unspecified.tla` checks them:
 
 - `VariantFilter` can make the constraints contradictory, so that violations are missed. It happens if the value of a variant is the constant
   `FALSE`, `0` or `"None"`, and the set also has a variant with another tag. Quint does not use this operator.
+- If `a..b` is empty in some state, `\E x \in a..b: P` and `x' \in a..b` remove this state from the search, so that violations are missed
+  ([apalache#3503](https://github.com/apalache-mc/apalache/issues/3503), also in 0.63.0).
+- `s[i]` outside of the sequence, and a `CHOOSE` without a witness, can be any value or only a default one, depending on how the spec is
+  written (`apalache-bmc-024` and `025` in [fuzztla](https://github.com/tlaplus/fuzztla), also in 0.63.0). Here, it is always any value.
 - It computes `(-2) % (-3)` as -2, but `x % (-3)` for x = -2 as 1. The source of its development version gives 1 for both, as rapalache does.
 
 ## How it works

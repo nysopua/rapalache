@@ -1,0 +1,2694 @@
+{
+  "name": "ApalacheIR",
+  "version": "1.0",
+  "description": "https://apalache-mc.org/docs/adr/005adr-json.html",
+  "modules": [
+    {
+      "kind": "TlaModule",
+      "name": "Unspecified",
+      "declarations": [
+        {
+          "source": "UNKNOWN",
+          "type": "Bool",
+          "kind": "TlaVarDecl",
+          "name": "b"
+        },
+        {
+          "source": "UNKNOWN",
+          "type": "Int",
+          "kind": "TlaVarDecl",
+          "name": "x"
+        },
+        {
+          "source": "UNKNOWN",
+          "type": "Str",
+          "kind": "TlaVarDecl",
+          "name": "pc"
+        },
+        {
+          "source": "UNKNOWN",
+          "type": "((Seq(a109), ((a109) => Bool)) => Seq(a109))",
+          "kind": "TlaOperDecl",
+          "name": "SelectSeq",
+          "formalParams": [
+            {
+              "kind": "OperParam",
+              "name": "__s",
+              "arity": 0
+            },
+            {
+              "kind": "OperParam",
+              "name": "__Test",
+              "arity": 1
+            }
+          ],
+          "isRecursive": false,
+          "body": {
+            "source": "UNKNOWN",
+            "type": "Seq(a109)",
+            "kind": "LetInEx",
+            "body": {
+              "source": "UNKNOWN",
+              "type": "Seq(a109)",
+              "kind": "OperEx",
+              "oper": "Apalache!ApaFoldSeqLeft",
+              "args": [
+                {
+                  "source": "UNKNOWN",
+                  "type": "((Seq(a109), a109) => Seq(a109))",
+                  "kind": "NameEx",
+                  "name": "__AppendIfTest"
+                },
+                {
+                  "source": "UNKNOWN",
+                  "type": "Seq(a109)",
+                  "kind": "OperEx",
+                  "oper": "TUPLE",
+                  "args": []
+                },
+                {
+                  "source": "UNKNOWN",
+                  "type": "Seq(a109)",
+                  "kind": "NameEx",
+                  "name": "__s"
+                }
+              ]
+            },
+            "decls": [
+              {
+                "source": "UNKNOWN",
+                "type": "((Seq(a109), a109) => Seq(a109))",
+                "kind": "TlaOperDecl",
+                "name": "__AppendIfTest",
+                "formalParams": [
+                  {
+                    "kind": "OperParam",
+                    "name": "__res",
+                    "arity": 0
+                  },
+                  {
+                    "kind": "OperParam",
+                    "name": "__e",
+                    "arity": 0
+                  }
+                ],
+                "isRecursive": false,
+                "body": {
+                  "source": "UNKNOWN",
+                  "type": "Seq(a109)",
+                  "kind": "OperEx",
+                  "oper": "IF_THEN_ELSE",
+                  "args": [
+                    {
+                      "source": "UNKNOWN",
+                      "type": "Bool",
+                      "kind": "OperEx",
+                      "oper": "OPER_APP",
+                      "args": [
+                        {
+                          "source": "UNKNOWN",
+                          "type": "((a109) => Bool)",
+                          "kind": "NameEx",
+                          "name": "__Test"
+                        },
+                        {
+                          "source": "UNKNOWN",
+                          "type": "a109",
+                          "kind": "NameEx",
+                          "name": "__e"
+                        }
+                      ]
+                    },
+                    {
+                      "source": "UNKNOWN",
+                      "type": "Seq(a109)",
+                      "kind": "OperEx",
+                      "oper": "Sequences!Append",
+                      "args": [
+                        {
+                          "source": "UNKNOWN",
+                          "type": "Seq(a109)",
+                          "kind": "NameEx",
+                          "name": "__res"
+                        },
+                        {
+                          "source": "UNKNOWN",
+                          "type": "a109",
+                          "kind": "NameEx",
+                          "name": "__e"
+                        }
+                      ]
+                    },
+                    {
+                      "source": "UNKNOWN",
+                      "type": "Seq(a109)",
+                      "kind": "NameEx",
+                      "name": "__res"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "source": "UNKNOWN",
+          "type": "(((Int -> a101), Int, Int) => Seq(a101))",
+          "kind": "TlaOperDecl",
+          "name": "FunAsSeq",
+          "formalParams": [
+            {
+              "kind": "OperParam",
+              "name": "__fn",
+              "arity": 0
+            },
+            {
+              "kind": "OperParam",
+              "name": "__len",
+              "arity": 0
+            },
+            {
+              "kind": "OperParam",
+              "name": "__capacity",
+              "arity": 0
+            }
+          ],
+          "isRecursive": false,
+          "body": {
+            "source": "UNKNOWN",
+            "type": "Seq(a101)",
+            "kind": "LetInEx",
+            "body": {
+              "source": "UNKNOWN",
+              "type": "Seq(a101)",
+              "kind": "OperEx",
+              "oper": "Sequences!SubSeq",
+              "args": [
+                {
+                  "source": "UNKNOWN",
+                  "type": "Seq(a101)",
+                  "kind": "OperEx",
+                  "oper": "Apalache!MkSeq",
+                  "args": [
+                    {
+                      "source": "UNKNOWN",
+                      "type": "Int",
+                      "kind": "NameEx",
+                      "name": "__capacity"
+                    },
+                    {
+                      "source": "UNKNOWN",
+                      "type": "((Int) => a101)",
+                      "kind": "NameEx",
+                      "name": "__FunAsSeq_elem_ctor"
+                    }
+                  ]
+                },
+                {
+                  "source": "UNKNOWN",
+                  "type": "Int",
+                  "kind": "ValEx",
+                  "value": {
+                    "kind": "TlaInt",
+                    "value": 1
+                  }
+                },
+                {
+                  "source": "UNKNOWN",
+                  "type": "Int",
+                  "kind": "NameEx",
+                  "name": "__len"
+                }
+              ]
+            },
+            "decls": [
+              {
+                "source": "UNKNOWN",
+                "type": "((Int) => a101)",
+                "kind": "TlaOperDecl",
+                "name": "__FunAsSeq_elem_ctor",
+                "formalParams": [
+                  {
+                    "kind": "OperParam",
+                    "name": "__i",
+                    "arity": 0
+                  }
+                ],
+                "isRecursive": false,
+                "body": {
+                  "source": "UNKNOWN",
+                  "type": "a101",
+                  "kind": "OperEx",
+                  "oper": "FUN_APP",
+                  "args": [
+                    {
+                      "source": "UNKNOWN",
+                      "type": "(Int -> a101)",
+                      "kind": "NameEx",
+                      "name": "__fn"
+                    },
+                    {
+                      "source": "UNKNOWN",
+                      "type": "Int",
+                      "kind": "NameEx",
+                      "name": "__i"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "source": "UNKNOWN",
+          "type": "(() => UNIT)",
+          "kind": "TlaOperDecl",
+          "name": "UNIT",
+          "formalParams": [],
+          "isRecursive": false,
+          "body": {
+            "source": "UNKNOWN",
+            "type": "UNIT",
+            "kind": "ValEx",
+            "value": {
+              "kind": "TlaStr",
+              "value": "U_OF_UNIT"
+            }
+          }
+        },
+        {
+          "source": "UNKNOWN",
+          "type": "((Bool, Str) => Bool)",
+          "kind": "TlaOperDecl",
+          "name": "Keep",
+          "formalParams": [
+            {
+              "kind": "OperParam",
+              "name": "acc",
+              "arity": 0
+            },
+            {
+              "kind": "OperParam",
+              "name": "e",
+              "arity": 0
+            }
+          ],
+          "isRecursive": false,
+          "body": {
+            "source": "UNKNOWN",
+            "type": "Bool",
+            "kind": "NameEx",
+            "name": "acc"
+          }
+        },
+        {
+          "source": "UNKNOWN",
+          "type": "(() => Seq(Str))",
+          "kind": "TlaOperDecl",
+          "name": "Vals",
+          "formalParams": [],
+          "isRecursive": false,
+          "body": {
+            "source": "UNKNOWN",
+            "type": "Seq(Str)",
+            "kind": "OperEx",
+            "oper": "TUPLE",
+            "args": [
+              {
+                "source": "UNKNOWN",
+                "type": "Str",
+                "kind": "ValEx",
+                "value": {
+                  "kind": "TlaStr",
+                  "value": "a"
+                }
+              },
+              {
+                "source": "UNKNOWN",
+                "type": "Str",
+                "kind": "ValEx",
+                "value": {
+                  "kind": "TlaStr",
+                  "value": "b"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "source": "UNKNOWN",
+          "type": "((Int) => A(Int) | B(Int) | C(Int))",
+          "kind": "TlaOperDecl",
+          "name": "One",
+          "formalParams": [
+            {
+              "kind": "OperParam",
+              "name": "i",
+              "arity": 0
+            }
+          ],
+          "isRecursive": false,
+          "body": {
+            "source": "UNKNOWN",
+            "type": "A(Int) | B(Int) | C(Int)",
+            "kind": "OperEx",
+            "oper": "Variants!Variant",
+            "args": [
+              {
+                "source": "UNKNOWN",
+                "type": "Str",
+                "kind": "ValEx",
+                "value": {
+                  "kind": "TlaStr",
+                  "value": "A"
+                }
+              },
+              {
+                "source": "UNKNOWN",
+                "type": "Int",
+                "kind": "NameEx",
+                "name": "i"
+              }
+            ]
+          }
+        },
+        {
+          "source": "UNKNOWN",
+          "type": "(() => Bool)",
+          "kind": "TlaOperDecl",
+          "name": "Init",
+          "formalParams": [],
+          "isRecursive": false,
+          "body": {
+            "source": "UNKNOWN",
+            "type": "Bool",
+            "kind": "OperEx",
+            "oper": "AND",
+            "args": [
+              {
+                "source": "UNKNOWN",
+                "type": "Bool",
+                "kind": "OperEx",
+                "oper": "AND",
+                "args": [
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Bool",
+                    "kind": "OperEx",
+                    "oper": "EQ",
+                    "args": [
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Int",
+                        "kind": "NameEx",
+                        "name": "x"
+                      },
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Int",
+                        "kind": "ValEx",
+                        "value": {
+                          "kind": "TlaInt",
+                          "value": 0
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Bool",
+                    "kind": "OperEx",
+                    "oper": "EQ",
+                    "args": [
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Bool",
+                        "kind": "NameEx",
+                        "name": "b"
+                      },
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Bool",
+                        "kind": "ValEx",
+                        "value": {
+                          "kind": "TlaBool",
+                          "value": false
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "source": "UNKNOWN",
+                "type": "Bool",
+                "kind": "OperEx",
+                "oper": "EQ",
+                "args": [
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Str",
+                    "kind": "NameEx",
+                    "name": "pc"
+                  },
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Str",
+                    "kind": "ValEx",
+                    "value": {
+                      "kind": "TlaStr",
+                      "value": "a"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "source": "UNKNOWN",
+          "type": "(() => Bool)",
+          "kind": "TlaOperDecl",
+          "name": "Write",
+          "formalParams": [],
+          "isRecursive": false,
+          "body": {
+            "source": "UNKNOWN",
+            "type": "Bool",
+            "kind": "OperEx",
+            "oper": "AND",
+            "args": [
+              {
+                "source": "UNKNOWN",
+                "type": "Bool",
+                "kind": "OperEx",
+                "oper": "AND",
+                "args": [
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Bool",
+                    "kind": "OperEx",
+                    "oper": "EQ",
+                    "args": [
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Int",
+                        "kind": "NameEx",
+                        "name": "x"
+                      },
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Int",
+                        "kind": "ValEx",
+                        "value": {
+                          "kind": "TlaInt",
+                          "value": 0
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Bool",
+                    "kind": "OperEx",
+                    "oper": "EXISTS3",
+                    "args": [
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Int",
+                        "kind": "NameEx",
+                        "name": "c"
+                      },
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Set(Int)",
+                        "kind": "OperEx",
+                        "oper": "INT_RANGE",
+                        "args": [
+                          {
+                            "source": "UNKNOWN",
+                            "type": "Int",
+                            "kind": "ValEx",
+                            "value": {
+                              "kind": "TlaInt",
+                              "value": 1
+                            }
+                          },
+                          {
+                            "source": "UNKNOWN",
+                            "type": "Int",
+                            "kind": "OperEx",
+                            "oper": "MINUS",
+                            "args": [
+                              {
+                                "source": "UNKNOWN",
+                                "type": "Int",
+                                "kind": "ValEx",
+                                "value": {
+                                  "kind": "TlaInt",
+                                  "value": 2
+                                }
+                              },
+                              {
+                                "source": "UNKNOWN",
+                                "type": "Int",
+                                "kind": "NameEx",
+                                "name": "x"
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Bool",
+                        "kind": "OperEx",
+                        "oper": "EQ",
+                        "args": [
+                          {
+                            "source": "UNKNOWN",
+                            "type": "Int",
+                            "kind": "OperEx",
+                            "oper": "PRIME",
+                            "args": [
+                              {
+                                "source": "UNKNOWN",
+                                "type": "Int",
+                                "kind": "NameEx",
+                                "name": "x"
+                              }
+                            ]
+                          },
+                          {
+                            "source": "UNKNOWN",
+                            "type": "Int",
+                            "kind": "NameEx",
+                            "name": "c"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "source": "UNKNOWN",
+                "type": "Bool",
+                "kind": "OperEx",
+                "oper": "UNCHANGED",
+                "args": [
+                  {
+                    "source": "UNKNOWN",
+                    "type": "<<Bool, Str>>",
+                    "kind": "OperEx",
+                    "oper": "TUPLE",
+                    "args": [
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Bool",
+                        "kind": "NameEx",
+                        "name": "b"
+                      },
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Str",
+                        "kind": "NameEx",
+                        "name": "pc"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "source": "UNKNOWN",
+          "type": "(() => Bool)",
+          "kind": "TlaOperDecl",
+          "name": "WriteIn",
+          "formalParams": [],
+          "isRecursive": false,
+          "body": {
+            "source": "UNKNOWN",
+            "type": "Bool",
+            "kind": "OperEx",
+            "oper": "AND",
+            "args": [
+              {
+                "source": "UNKNOWN",
+                "type": "Bool",
+                "kind": "OperEx",
+                "oper": "AND",
+                "args": [
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Bool",
+                    "kind": "OperEx",
+                    "oper": "EQ",
+                    "args": [
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Int",
+                        "kind": "NameEx",
+                        "name": "x"
+                      },
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Int",
+                        "kind": "ValEx",
+                        "value": {
+                          "kind": "TlaInt",
+                          "value": 0
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Bool",
+                    "kind": "OperEx",
+                    "oper": "SET_IN",
+                    "args": [
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Int",
+                        "kind": "OperEx",
+                        "oper": "PRIME",
+                        "args": [
+                          {
+                            "source": "UNKNOWN",
+                            "type": "Int",
+                            "kind": "NameEx",
+                            "name": "x"
+                          }
+                        ]
+                      },
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Set(Int)",
+                        "kind": "OperEx",
+                        "oper": "INT_RANGE",
+                        "args": [
+                          {
+                            "source": "UNKNOWN",
+                            "type": "Int",
+                            "kind": "ValEx",
+                            "value": {
+                              "kind": "TlaInt",
+                              "value": 1
+                            }
+                          },
+                          {
+                            "source": "UNKNOWN",
+                            "type": "Int",
+                            "kind": "OperEx",
+                            "oper": "MINUS",
+                            "args": [
+                              {
+                                "source": "UNKNOWN",
+                                "type": "Int",
+                                "kind": "ValEx",
+                                "value": {
+                                  "kind": "TlaInt",
+                                  "value": 2
+                                }
+                              },
+                              {
+                                "source": "UNKNOWN",
+                                "type": "Int",
+                                "kind": "NameEx",
+                                "name": "x"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "source": "UNKNOWN",
+                "type": "Bool",
+                "kind": "OperEx",
+                "oper": "UNCHANGED",
+                "args": [
+                  {
+                    "source": "UNKNOWN",
+                    "type": "<<Bool, Str>>",
+                    "kind": "OperEx",
+                    "oper": "TUPLE",
+                    "args": [
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Bool",
+                        "kind": "NameEx",
+                        "name": "b"
+                      },
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Str",
+                        "kind": "NameEx",
+                        "name": "pc"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "source": "UNKNOWN",
+          "type": "(() => Bool)",
+          "kind": "TlaOperDecl",
+          "name": "WriteFun",
+          "formalParams": [],
+          "isRecursive": false,
+          "body": {
+            "source": "UNKNOWN",
+            "type": "Bool",
+            "kind": "OperEx",
+            "oper": "AND",
+            "args": [
+              {
+                "source": "UNKNOWN",
+                "type": "Bool",
+                "kind": "OperEx",
+                "oper": "EXISTS3",
+                "args": [
+                  {
+                    "source": "UNKNOWN",
+                    "type": "(Int -> Int)",
+                    "kind": "NameEx",
+                    "name": "f"
+                  },
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Set((Int -> Int))",
+                    "kind": "OperEx",
+                    "oper": "FUN_SET",
+                    "args": [
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Set(Int)",
+                        "kind": "OperEx",
+                        "oper": "SET_ENUM",
+                        "args": [
+                          {
+                            "source": "UNKNOWN",
+                            "type": "Int",
+                            "kind": "ValEx",
+                            "value": {
+                              "kind": "TlaInt",
+                              "value": 1
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Set(Int)",
+                        "kind": "OperEx",
+                        "oper": "SET_FILTER",
+                        "args": [
+                          {
+                            "source": "UNKNOWN",
+                            "type": "Int",
+                            "kind": "NameEx",
+                            "name": "y"
+                          },
+                          {
+                            "source": "UNKNOWN",
+                            "type": "Set(Int)",
+                            "kind": "OperEx",
+                            "oper": "SET_ENUM",
+                            "args": [
+                              {
+                                "source": "UNKNOWN",
+                                "type": "Int",
+                                "kind": "ValEx",
+                                "value": {
+                                  "kind": "TlaInt",
+                                  "value": 1
+                                }
+                              },
+                              {
+                                "source": "UNKNOWN",
+                                "type": "Int",
+                                "kind": "ValEx",
+                                "value": {
+                                  "kind": "TlaInt",
+                                  "value": 2
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "source": "UNKNOWN",
+                            "type": "Bool",
+                            "kind": "OperEx",
+                            "oper": "LE",
+                            "args": [
+                              {
+                                "source": "UNKNOWN",
+                                "type": "Int",
+                                "kind": "NameEx",
+                                "name": "y"
+                              },
+                              {
+                                "source": "UNKNOWN",
+                                "type": "Int",
+                                "kind": "OperEx",
+                                "oper": "MINUS",
+                                "args": [
+                                  {
+                                    "source": "UNKNOWN",
+                                    "type": "Int",
+                                    "kind": "ValEx",
+                                    "value": {
+                                      "kind": "TlaInt",
+                                      "value": 2
+                                    }
+                                  },
+                                  {
+                                    "source": "UNKNOWN",
+                                    "type": "Int",
+                                    "kind": "NameEx",
+                                    "name": "x"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Bool",
+                    "kind": "OperEx",
+                    "oper": "AND",
+                    "args": [
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Bool",
+                        "kind": "OperEx",
+                        "oper": "EQ",
+                        "args": [
+                          {
+                            "source": "UNKNOWN",
+                            "type": "Int",
+                            "kind": "NameEx",
+                            "name": "x"
+                          },
+                          {
+                            "source": "UNKNOWN",
+                            "type": "Int",
+                            "kind": "ValEx",
+                            "value": {
+                              "kind": "TlaInt",
+                              "value": 0
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Bool",
+                        "kind": "OperEx",
+                        "oper": "EQ",
+                        "args": [
+                          {
+                            "source": "UNKNOWN",
+                            "type": "Int",
+                            "kind": "OperEx",
+                            "oper": "PRIME",
+                            "args": [
+                              {
+                                "source": "UNKNOWN",
+                                "type": "Int",
+                                "kind": "NameEx",
+                                "name": "x"
+                              }
+                            ]
+                          },
+                          {
+                            "source": "UNKNOWN",
+                            "type": "Int",
+                            "kind": "OperEx",
+                            "oper": "FUN_APP",
+                            "args": [
+                              {
+                                "source": "UNKNOWN",
+                                "type": "(Int -> Int)",
+                                "kind": "NameEx",
+                                "name": "f"
+                              },
+                              {
+                                "source": "UNKNOWN",
+                                "type": "Int",
+                                "kind": "ValEx",
+                                "value": {
+                                  "kind": "TlaInt",
+                                  "value": 1
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "source": "UNKNOWN",
+                "type": "Bool",
+                "kind": "OperEx",
+                "oper": "UNCHANGED",
+                "args": [
+                  {
+                    "source": "UNKNOWN",
+                    "type": "<<Bool, Str>>",
+                    "kind": "OperEx",
+                    "oper": "TUPLE",
+                    "args": [
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Bool",
+                        "kind": "NameEx",
+                        "name": "b"
+                      },
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Str",
+                        "kind": "NameEx",
+                        "name": "pc"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "source": "UNKNOWN",
+          "type": "(() => Bool)",
+          "kind": "TlaOperDecl",
+          "name": "Start",
+          "formalParams": [],
+          "isRecursive": false,
+          "body": {
+            "source": "UNKNOWN",
+            "type": "Bool",
+            "kind": "OperEx",
+            "oper": "AND",
+            "args": [
+              {
+                "source": "UNKNOWN",
+                "type": "Bool",
+                "kind": "OperEx",
+                "oper": "AND",
+                "args": [
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Bool",
+                    "kind": "OperEx",
+                    "oper": "EQ",
+                    "args": [
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Str",
+                        "kind": "NameEx",
+                        "name": "pc"
+                      },
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Str",
+                        "kind": "ValEx",
+                        "value": {
+                          "kind": "TlaStr",
+                          "value": "a"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Bool",
+                    "kind": "OperEx",
+                    "oper": "EQ",
+                    "args": [
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Str",
+                        "kind": "OperEx",
+                        "oper": "PRIME",
+                        "args": [
+                          {
+                            "source": "UNKNOWN",
+                            "type": "Str",
+                            "kind": "NameEx",
+                            "name": "pc"
+                          }
+                        ]
+                      },
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Str",
+                        "kind": "OperEx",
+                        "oper": "IF_THEN_ELSE",
+                        "args": [
+                          {
+                            "source": "UNKNOWN",
+                            "type": "Bool",
+                            "kind": "OperEx",
+                            "oper": "GE",
+                            "args": [
+                              {
+                                "source": "UNKNOWN",
+                                "type": "Int",
+                                "kind": "NameEx",
+                                "name": "x"
+                              },
+                              {
+                                "source": "UNKNOWN",
+                                "type": "Int",
+                                "kind": "ValEx",
+                                "value": {
+                                  "kind": "TlaInt",
+                                  "value": 1
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "source": "UNKNOWN",
+                            "type": "Str",
+                            "kind": "ValEx",
+                            "value": {
+                              "kind": "TlaStr",
+                              "value": "b"
+                            }
+                          },
+                          {
+                            "source": "UNKNOWN",
+                            "type": "Str",
+                            "kind": "ValEx",
+                            "value": {
+                              "kind": "TlaStr",
+                              "value": "c"
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "source": "UNKNOWN",
+                "type": "Bool",
+                "kind": "OperEx",
+                "oper": "UNCHANGED",
+                "args": [
+                  {
+                    "source": "UNKNOWN",
+                    "type": "<<Int, Bool>>",
+                    "kind": "OperEx",
+                    "oper": "TUPLE",
+                    "args": [
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Int",
+                        "kind": "NameEx",
+                        "name": "x"
+                      },
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Bool",
+                        "kind": "NameEx",
+                        "name": "b"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "source": "UNKNOWN",
+          "type": "(() => Bool)",
+          "kind": "TlaOperDecl",
+          "name": "RangeBad",
+          "formalParams": [],
+          "isRecursive": false,
+          "body": {
+            "source": "UNKNOWN",
+            "type": "Bool",
+            "kind": "OperEx",
+            "oper": "NOT",
+            "args": [
+              {
+                "source": "UNKNOWN",
+                "type": "Bool",
+                "kind": "OperEx",
+                "oper": "AND",
+                "args": [
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Bool",
+                    "kind": "OperEx",
+                    "oper": "EQ",
+                    "args": [
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Int",
+                        "kind": "NameEx",
+                        "name": "x"
+                      },
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Int",
+                        "kind": "ValEx",
+                        "value": {
+                          "kind": "TlaInt",
+                          "value": 2
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Bool",
+                    "kind": "OperEx",
+                    "oper": "EQ",
+                    "args": [
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Str",
+                        "kind": "NameEx",
+                        "name": "pc"
+                      },
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Str",
+                        "kind": "ValEx",
+                        "value": {
+                          "kind": "TlaStr",
+                          "value": "b"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "source": "UNKNOWN",
+          "type": "(() => Bool)",
+          "kind": "TlaOperDecl",
+          "name": "Count",
+          "formalParams": [],
+          "isRecursive": false,
+          "body": {
+            "source": "UNKNOWN",
+            "type": "Bool",
+            "kind": "OperEx",
+            "oper": "AND",
+            "args": [
+              {
+                "source": "UNKNOWN",
+                "type": "Bool",
+                "kind": "OperEx",
+                "oper": "AND",
+                "args": [
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Bool",
+                    "kind": "OperEx",
+                    "oper": "EQ",
+                    "args": [
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Int",
+                        "kind": "OperEx",
+                        "oper": "PRIME",
+                        "args": [
+                          {
+                            "source": "UNKNOWN",
+                            "type": "Int",
+                            "kind": "NameEx",
+                            "name": "x"
+                          }
+                        ]
+                      },
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Int",
+                        "kind": "OperEx",
+                        "oper": "PLUS",
+                        "args": [
+                          {
+                            "source": "UNKNOWN",
+                            "type": "Int",
+                            "kind": "NameEx",
+                            "name": "x"
+                          },
+                          {
+                            "source": "UNKNOWN",
+                            "type": "Int",
+                            "kind": "ValEx",
+                            "value": {
+                              "kind": "TlaInt",
+                              "value": 1
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Bool",
+                    "kind": "OperEx",
+                    "oper": "EQ",
+                    "args": [
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Bool",
+                        "kind": "OperEx",
+                        "oper": "PRIME",
+                        "args": [
+                          {
+                            "source": "UNKNOWN",
+                            "type": "Bool",
+                            "kind": "NameEx",
+                            "name": "b"
+                          }
+                        ]
+                      },
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Bool",
+                        "kind": "OperEx",
+                        "oper": "Apalache!ApaFoldSet",
+                        "args": [
+                          {
+                            "source": "UNKNOWN",
+                            "type": "((Bool, Str) => Bool)",
+                            "kind": "NameEx",
+                            "name": "Keep"
+                          },
+                          {
+                            "source": "UNKNOWN",
+                            "type": "Bool",
+                            "kind": "NameEx",
+                            "name": "b"
+                          },
+                          {
+                            "source": "UNKNOWN",
+                            "type": "Set(Str)",
+                            "kind": "OperEx",
+                            "oper": "SET_ENUM",
+                            "args": [
+                              {
+                                "source": "UNKNOWN",
+                                "type": "Str",
+                                "kind": "ValEx",
+                                "value": {
+                                  "kind": "TlaStr",
+                                  "value": "u"
+                                }
+                              },
+                              {
+                                "source": "UNKNOWN",
+                                "type": "Str",
+                                "kind": "ValEx",
+                                "value": {
+                                  "kind": "TlaStr",
+                                  "value": "v"
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "source": "UNKNOWN",
+                "type": "Bool",
+                "kind": "OperEx",
+                "oper": "UNCHANGED",
+                "args": [
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Str",
+                    "kind": "NameEx",
+                    "name": "pc"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "source": "UNKNOWN",
+          "type": "(() => Bool)",
+          "kind": "TlaOperDecl",
+          "name": "Any",
+          "formalParams": [],
+          "isRecursive": false,
+          "body": {
+            "source": "UNKNOWN",
+            "type": "Bool",
+            "kind": "OperEx",
+            "oper": "AND",
+            "args": [
+              {
+                "source": "UNKNOWN",
+                "type": "Bool",
+                "kind": "OperEx",
+                "oper": "SET_IN",
+                "args": [
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Int",
+                    "kind": "OperEx",
+                    "oper": "PRIME",
+                    "args": [
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Int",
+                        "kind": "NameEx",
+                        "name": "x"
+                      }
+                    ]
+                  },
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Set(Int)",
+                    "kind": "OperEx",
+                    "oper": "INT_RANGE",
+                    "args": [
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Int",
+                        "kind": "ValEx",
+                        "value": {
+                          "kind": "TlaInt",
+                          "value": 0
+                        }
+                      },
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Int",
+                        "kind": "ValEx",
+                        "value": {
+                          "kind": "TlaInt",
+                          "value": 2
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "source": "UNKNOWN",
+                "type": "Bool",
+                "kind": "OperEx",
+                "oper": "UNCHANGED",
+                "args": [
+                  {
+                    "source": "UNKNOWN",
+                    "type": "<<Bool, Str>>",
+                    "kind": "OperEx",
+                    "oper": "TUPLE",
+                    "args": [
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Bool",
+                        "kind": "NameEx",
+                        "name": "b"
+                      },
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Str",
+                        "kind": "NameEx",
+                        "name": "pc"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "source": "UNKNOWN",
+          "type": "(() => Bool)",
+          "kind": "TlaOperDecl",
+          "name": "Set3",
+          "formalParams": [],
+          "isRecursive": false,
+          "body": {
+            "source": "UNKNOWN",
+            "type": "Bool",
+            "kind": "OperEx",
+            "oper": "AND",
+            "args": [
+              {
+                "source": "UNKNOWN",
+                "type": "Bool",
+                "kind": "OperEx",
+                "oper": "EQ",
+                "args": [
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Int",
+                    "kind": "OperEx",
+                    "oper": "PRIME",
+                    "args": [
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Int",
+                        "kind": "NameEx",
+                        "name": "x"
+                      }
+                    ]
+                  },
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Int",
+                    "kind": "ValEx",
+                    "value": {
+                      "kind": "TlaInt",
+                      "value": 3
+                    }
+                  }
+                ]
+              },
+              {
+                "source": "UNKNOWN",
+                "type": "Bool",
+                "kind": "OperEx",
+                "oper": "UNCHANGED",
+                "args": [
+                  {
+                    "source": "UNKNOWN",
+                    "type": "<<Bool, Str>>",
+                    "kind": "OperEx",
+                    "oper": "TUPLE",
+                    "args": [
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Bool",
+                        "kind": "NameEx",
+                        "name": "b"
+                      },
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Str",
+                        "kind": "NameEx",
+                        "name": "pc"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "source": "UNKNOWN",
+          "type": "(() => Bool)",
+          "kind": "TlaOperDecl",
+          "name": "SeqBad",
+          "formalParams": [],
+          "isRecursive": false,
+          "body": {
+            "source": "UNKNOWN",
+            "type": "Bool",
+            "kind": "OperEx",
+            "oper": "NOT",
+            "args": [
+              {
+                "source": "UNKNOWN",
+                "type": "Bool",
+                "kind": "OperEx",
+                "oper": "AND",
+                "args": [
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Bool",
+                    "kind": "OperEx",
+                    "oper": "EQ",
+                    "args": [
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Int",
+                        "kind": "NameEx",
+                        "name": "x"
+                      },
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Int",
+                        "kind": "ValEx",
+                        "value": {
+                          "kind": "TlaInt",
+                          "value": 3
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Bool",
+                    "kind": "OperEx",
+                    "oper": "EQ",
+                    "args": [
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Str",
+                        "kind": "OperEx",
+                        "oper": "FUN_APP",
+                        "args": [
+                          {
+                            "source": "UNKNOWN",
+                            "type": "Seq(Str)",
+                            "kind": "OperEx",
+                            "oper": "OPER_APP",
+                            "args": [
+                              {
+                                "source": "UNKNOWN",
+                                "type": "(() => Seq(Str))",
+                                "kind": "NameEx",
+                                "name": "Vals"
+                              }
+                            ]
+                          },
+                          {
+                            "source": "UNKNOWN",
+                            "type": "Int",
+                            "kind": "NameEx",
+                            "name": "x"
+                          }
+                        ]
+                      },
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Str",
+                        "kind": "ValEx",
+                        "value": {
+                          "kind": "TlaStr",
+                          "value": "c"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "source": "UNKNOWN",
+          "type": "(() => Bool)",
+          "kind": "TlaOperDecl",
+          "name": "ChooseBad",
+          "formalParams": [],
+          "isRecursive": false,
+          "body": {
+            "source": "UNKNOWN",
+            "type": "Bool",
+            "kind": "OperEx",
+            "oper": "NOT",
+            "args": [
+              {
+                "source": "UNKNOWN",
+                "type": "Bool",
+                "kind": "OperEx",
+                "oper": "AND",
+                "args": [
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Bool",
+                    "kind": "OperEx",
+                    "oper": "EQ",
+                    "args": [
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Int",
+                        "kind": "NameEx",
+                        "name": "x"
+                      },
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Int",
+                        "kind": "ValEx",
+                        "value": {
+                          "kind": "TlaInt",
+                          "value": 1
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Bool",
+                    "kind": "OperEx",
+                    "oper": "CHOOSE3",
+                    "args": [
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Bool",
+                        "kind": "NameEx",
+                        "name": "c"
+                      },
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Set(Bool)",
+                        "kind": "OperEx",
+                        "oper": "SET_ENUM",
+                        "args": [
+                          {
+                            "source": "UNKNOWN",
+                            "type": "Bool",
+                            "kind": "ValEx",
+                            "value": {
+                              "kind": "TlaBool",
+                              "value": false
+                            }
+                          },
+                          {
+                            "source": "UNKNOWN",
+                            "type": "Bool",
+                            "kind": "NameEx",
+                            "name": "b"
+                          }
+                        ]
+                      },
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Bool",
+                        "kind": "ValEx",
+                        "value": {
+                          "kind": "TlaBool",
+                          "value": false
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "source": "UNKNOWN",
+          "type": "(() => Bool)",
+          "kind": "TlaOperDecl",
+          "name": "ChooseEmptyBad",
+          "formalParams": [],
+          "isRecursive": false,
+          "body": {
+            "source": "UNKNOWN",
+            "type": "Bool",
+            "kind": "OperEx",
+            "oper": "NOT",
+            "args": [
+              {
+                "source": "UNKNOWN",
+                "type": "Bool",
+                "kind": "OperEx",
+                "oper": "CHOOSE3",
+                "args": [
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Bool",
+                    "kind": "NameEx",
+                    "name": "c"
+                  },
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Set(Bool)",
+                    "kind": "OperEx",
+                    "oper": "SET_ENUM",
+                    "args": [
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Bool",
+                        "kind": "NameEx",
+                        "name": "b"
+                      }
+                    ]
+                  },
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Bool",
+                    "kind": "ValEx",
+                    "value": {
+                      "kind": "TlaBool",
+                      "value": false
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "source": "UNKNOWN",
+          "type": "(() => Bool)",
+          "kind": "TlaOperDecl",
+          "name": "ChooseTagBad",
+          "formalParams": [],
+          "isRecursive": false,
+          "body": {
+            "source": "UNKNOWN",
+            "type": "Bool",
+            "kind": "OperEx",
+            "oper": "NE",
+            "args": [
+              {
+                "source": "UNKNOWN",
+                "type": "Str",
+                "kind": "OperEx",
+                "oper": "Variants!VariantTag",
+                "args": [
+                  {
+                    "source": "UNKNOWN",
+                    "type": "A(Int) | B(Int) | C(Int)",
+                    "kind": "OperEx",
+                    "oper": "CHOOSE3",
+                    "args": [
+                      {
+                        "source": "UNKNOWN",
+                        "type": "A(Int) | B(Int) | C(Int)",
+                        "kind": "NameEx",
+                        "name": "v"
+                      },
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Set(A(Int) | B(Int) | C(Int))",
+                        "kind": "OperEx",
+                        "oper": "SET_ENUM",
+                        "args": [
+                          {
+                            "source": "UNKNOWN",
+                            "type": "A(Int) | B(Int) | C(Int)",
+                            "kind": "OperEx",
+                            "oper": "OPER_APP",
+                            "args": [
+                              {
+                                "source": "UNKNOWN",
+                                "type": "((Int) => A(Int) | B(Int) | C(Int))",
+                                "kind": "NameEx",
+                                "name": "One"
+                              },
+                              {
+                                "source": "UNKNOWN",
+                                "type": "Int",
+                                "kind": "NameEx",
+                                "name": "x"
+                              }
+                            ]
+                          },
+                          {
+                            "source": "UNKNOWN",
+                            "type": "A(Int) | B(Int) | C(Int)",
+                            "kind": "OperEx",
+                            "oper": "OPER_APP",
+                            "args": [
+                              {
+                                "source": "UNKNOWN",
+                                "type": "((Int) => A(Int) | B(Int) | C(Int))",
+                                "kind": "NameEx",
+                                "name": "One"
+                              },
+                              {
+                                "source": "UNKNOWN",
+                                "type": "Int",
+                                "kind": "OperEx",
+                                "oper": "PLUS",
+                                "args": [
+                                  {
+                                    "source": "UNKNOWN",
+                                    "type": "Int",
+                                    "kind": "NameEx",
+                                    "name": "x"
+                                  },
+                                  {
+                                    "source": "UNKNOWN",
+                                    "type": "Int",
+                                    "kind": "ValEx",
+                                    "value": {
+                                      "kind": "TlaInt",
+                                      "value": 1
+                                    }
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Bool",
+                        "kind": "OperEx",
+                        "oper": "EQ",
+                        "args": [
+                          {
+                            "source": "UNKNOWN",
+                            "type": "Str",
+                            "kind": "OperEx",
+                            "oper": "Variants!VariantTag",
+                            "args": [
+                              {
+                                "source": "UNKNOWN",
+                                "type": "A(Int) | B(Int) | C(Int)",
+                                "kind": "NameEx",
+                                "name": "v"
+                              }
+                            ]
+                          },
+                          {
+                            "source": "UNKNOWN",
+                            "type": "Str",
+                            "kind": "ValEx",
+                            "value": {
+                              "kind": "TlaStr",
+                              "value": "B"
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "source": "UNKNOWN",
+                "type": "Str",
+                "kind": "ValEx",
+                "value": {
+                  "kind": "TlaStr",
+                  "value": "C"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "source": "UNKNOWN",
+          "type": "(() => Bool)",
+          "kind": "TlaOperDecl",
+          "name": "GetBad",
+          "formalParams": [],
+          "isRecursive": false,
+          "body": {
+            "source": "UNKNOWN",
+            "type": "Bool",
+            "kind": "OperEx",
+            "oper": "NE",
+            "args": [
+              {
+                "source": "UNKNOWN",
+                "type": "Int",
+                "kind": "OperEx",
+                "oper": "Variants!VariantGetUnsafe",
+                "args": [
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Str",
+                    "kind": "ValEx",
+                    "value": {
+                      "kind": "TlaStr",
+                      "value": "B"
+                    }
+                  },
+                  {
+                    "source": "UNKNOWN",
+                    "type": "A(Int) | B(Int) | C(Int)",
+                    "kind": "OperEx",
+                    "oper": "OPER_APP",
+                    "args": [
+                      {
+                        "source": "UNKNOWN",
+                        "type": "((Int) => A(Int) | B(Int) | C(Int))",
+                        "kind": "NameEx",
+                        "name": "One"
+                      },
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Int",
+                        "kind": "NameEx",
+                        "name": "x"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "source": "UNKNOWN",
+                "type": "Int",
+                "kind": "ValEx",
+                "value": {
+                  "kind": "TlaInt",
+                  "value": 7
+                }
+              }
+            ]
+          }
+        },
+        {
+          "source": "UNKNOWN",
+          "type": "(() => Bool)",
+          "kind": "TlaOperDecl",
+          "name": "ChooseTagBad2",
+          "formalParams": [],
+          "isRecursive": false,
+          "body": {
+            "source": "UNKNOWN",
+            "type": "Bool",
+            "kind": "OperEx",
+            "oper": "OR",
+            "args": [
+              {
+                "source": "UNKNOWN",
+                "type": "Bool",
+                "kind": "OperEx",
+                "oper": "EQ",
+                "args": [
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Int",
+                    "kind": "NameEx",
+                    "name": "x"
+                  },
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Int",
+                    "kind": "ValEx",
+                    "value": {
+                      "kind": "TlaInt",
+                      "value": 0
+                    }
+                  }
+                ]
+              },
+              {
+                "source": "UNKNOWN",
+                "type": "Bool",
+                "kind": "OperEx",
+                "oper": "NE",
+                "args": [
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Str",
+                    "kind": "OperEx",
+                    "oper": "Variants!VariantTag",
+                    "args": [
+                      {
+                        "source": "UNKNOWN",
+                        "type": "A(Int) | B(Int) | C(Int)",
+                        "kind": "OperEx",
+                        "oper": "CHOOSE3",
+                        "args": [
+                          {
+                            "source": "UNKNOWN",
+                            "type": "A(Int) | B(Int) | C(Int)",
+                            "kind": "NameEx",
+                            "name": "v"
+                          },
+                          {
+                            "source": "UNKNOWN",
+                            "type": "Set(A(Int) | B(Int) | C(Int))",
+                            "kind": "OperEx",
+                            "oper": "SET_ENUM",
+                            "args": [
+                              {
+                                "source": "UNKNOWN",
+                                "type": "A(Int) | B(Int) | C(Int)",
+                                "kind": "OperEx",
+                                "oper": "OPER_APP",
+                                "args": [
+                                  {
+                                    "source": "UNKNOWN",
+                                    "type": "((Int) => A(Int) | B(Int) | C(Int))",
+                                    "kind": "NameEx",
+                                    "name": "One"
+                                  },
+                                  {
+                                    "source": "UNKNOWN",
+                                    "type": "Int",
+                                    "kind": "NameEx",
+                                    "name": "x"
+                                  }
+                                ]
+                              },
+                              {
+                                "source": "UNKNOWN",
+                                "type": "A(Int) | B(Int) | C(Int)",
+                                "kind": "OperEx",
+                                "oper": "OPER_APP",
+                                "args": [
+                                  {
+                                    "source": "UNKNOWN",
+                                    "type": "((Int) => A(Int) | B(Int) | C(Int))",
+                                    "kind": "NameEx",
+                                    "name": "One"
+                                  },
+                                  {
+                                    "source": "UNKNOWN",
+                                    "type": "Int",
+                                    "kind": "OperEx",
+                                    "oper": "PLUS",
+                                    "args": [
+                                      {
+                                        "source": "UNKNOWN",
+                                        "type": "Int",
+                                        "kind": "NameEx",
+                                        "name": "x"
+                                      },
+                                      {
+                                        "source": "UNKNOWN",
+                                        "type": "Int",
+                                        "kind": "ValEx",
+                                        "value": {
+                                          "kind": "TlaInt",
+                                          "value": 1
+                                        }
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "source": "UNKNOWN",
+                            "type": "Bool",
+                            "kind": "OperEx",
+                            "oper": "GT",
+                            "args": [
+                              {
+                                "source": "UNKNOWN",
+                                "type": "Int",
+                                "kind": "OperEx",
+                                "oper": "Variants!VariantGetOrElse",
+                                "args": [
+                                  {
+                                    "source": "UNKNOWN",
+                                    "type": "Str",
+                                    "kind": "ValEx",
+                                    "value": {
+                                      "kind": "TlaStr",
+                                      "value": "A"
+                                    }
+                                  },
+                                  {
+                                    "source": "UNKNOWN",
+                                    "type": "A(Int) | B(Int) | C(Int)",
+                                    "kind": "NameEx",
+                                    "name": "v"
+                                  },
+                                  {
+                                    "source": "UNKNOWN",
+                                    "type": "Int",
+                                    "kind": "ValEx",
+                                    "value": {
+                                      "kind": "TlaInt",
+                                      "value": 0
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "source": "UNKNOWN",
+                                "type": "Int",
+                                "kind": "ValEx",
+                                "value": {
+                                  "kind": "TlaInt",
+                                  "value": 5
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Str",
+                    "kind": "ValEx",
+                    "value": {
+                      "kind": "TlaStr",
+                      "value": "C"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "source": "UNKNOWN",
+          "type": "(() => Bool)",
+          "kind": "TlaOperDecl",
+          "name": "GetBad2",
+          "formalParams": [],
+          "isRecursive": false,
+          "body": {
+            "source": "UNKNOWN",
+            "type": "Bool",
+            "kind": "OperEx",
+            "oper": "OR",
+            "args": [
+              {
+                "source": "UNKNOWN",
+                "type": "Bool",
+                "kind": "OperEx",
+                "oper": "EQ",
+                "args": [
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Int",
+                    "kind": "NameEx",
+                    "name": "x"
+                  },
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Int",
+                    "kind": "ValEx",
+                    "value": {
+                      "kind": "TlaInt",
+                      "value": 0
+                    }
+                  }
+                ]
+              },
+              {
+                "source": "UNKNOWN",
+                "type": "Bool",
+                "kind": "OperEx",
+                "oper": "NE",
+                "args": [
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Int",
+                    "kind": "OperEx",
+                    "oper": "Variants!VariantGetUnsafe",
+                    "args": [
+                      {
+                        "source": "UNKNOWN",
+                        "type": "Str",
+                        "kind": "ValEx",
+                        "value": {
+                          "kind": "TlaStr",
+                          "value": "B"
+                        }
+                      },
+                      {
+                        "source": "UNKNOWN",
+                        "type": "A(Int) | B(Int) | C(Int)",
+                        "kind": "OperEx",
+                        "oper": "IF_THEN_ELSE",
+                        "args": [
+                          {
+                            "source": "UNKNOWN",
+                            "type": "Bool",
+                            "kind": "OperEx",
+                            "oper": "GT",
+                            "args": [
+                              {
+                                "source": "UNKNOWN",
+                                "type": "Int",
+                                "kind": "NameEx",
+                                "name": "x"
+                              },
+                              {
+                                "source": "UNKNOWN",
+                                "type": "Int",
+                                "kind": "ValEx",
+                                "value": {
+                                  "kind": "TlaInt",
+                                  "value": 5
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "source": "UNKNOWN",
+                            "type": "A(Int) | B(Int) | C(Int)",
+                            "kind": "OperEx",
+                            "oper": "Variants!Variant",
+                            "args": [
+                              {
+                                "source": "UNKNOWN",
+                                "type": "Str",
+                                "kind": "ValEx",
+                                "value": {
+                                  "kind": "TlaStr",
+                                  "value": "B"
+                                }
+                              },
+                              {
+                                "source": "UNKNOWN",
+                                "type": "Int",
+                                "kind": "ValEx",
+                                "value": {
+                                  "kind": "TlaInt",
+                                  "value": 1
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "source": "UNKNOWN",
+                            "type": "A(Int) | B(Int) | C(Int)",
+                            "kind": "OperEx",
+                            "oper": "OPER_APP",
+                            "args": [
+                              {
+                                "source": "UNKNOWN",
+                                "type": "((Int) => A(Int) | B(Int) | C(Int))",
+                                "kind": "NameEx",
+                                "name": "One"
+                              },
+                              {
+                                "source": "UNKNOWN",
+                                "type": "Int",
+                                "kind": "NameEx",
+                                "name": "x"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "source": "UNKNOWN",
+                    "type": "Int",
+                    "kind": "ValEx",
+                    "value": {
+                      "kind": "TlaInt",
+                      "value": 7
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "source": "UNKNOWN",
+          "type": "(() => Bool)",
+          "kind": "TlaOperDecl",
+          "name": "ChooseOk",
+          "formalParams": [],
+          "isRecursive": false,
+          "body": {
+            "source": "UNKNOWN",
+            "type": "Bool",
+            "kind": "LetInEx",
+            "body": {
+              "source": "UNKNOWN",
+              "type": "Bool",
+              "kind": "OperEx",
+              "oper": "AND",
+              "args": [
+                {
+                  "source": "UNKNOWN",
+                  "type": "Bool",
+                  "kind": "OperEx",
+                  "oper": "EQ",
+                  "args": [
+                    {
+                      "source": "UNKNOWN",
+                      "type": "A(Int) | B(Int) | C(Int)",
+                      "kind": "OperEx",
+                      "oper": "OPER_APP",
+                      "args": [
+                        {
+                          "source": "UNKNOWN",
+                          "type": "(() => A(Int) | B(Int) | C(Int))",
+                          "kind": "NameEx",
+                          "name": "w"
+                        }
+                      ]
+                    },
+                    {
+                      "source": "UNKNOWN",
+                      "type": "A(Int) | B(Int) | C(Int)",
+                      "kind": "OperEx",
+                      "oper": "OPER_APP",
+                      "args": [
+                        {
+                          "source": "UNKNOWN",
+                          "type": "(() => A(Int) | B(Int) | C(Int))",
+                          "kind": "NameEx",
+                          "name": "w"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "source": "UNKNOWN",
+                  "type": "Bool",
+                  "kind": "OperEx",
+                  "oper": "SET_IN",
+                  "args": [
+                    {
+                      "source": "UNKNOWN",
+                      "type": "Str",
+                      "kind": "OperEx",
+                      "oper": "Variants!VariantTag",
+                      "args": [
+                        {
+                          "source": "UNKNOWN",
+                          "type": "A(Int) | B(Int) | C(Int)",
+                          "kind": "OperEx",
+                          "oper": "OPER_APP",
+                          "args": [
+                            {
+                              "source": "UNKNOWN",
+                              "type": "(() => A(Int) | B(Int) | C(Int))",
+                              "kind": "NameEx",
+                              "name": "w"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "source": "UNKNOWN",
+                      "type": "Set(Str)",
+                      "kind": "OperEx",
+                      "oper": "SET_ENUM",
+                      "args": [
+                        {
+                          "source": "UNKNOWN",
+                          "type": "Str",
+                          "kind": "ValEx",
+                          "value": {
+                            "kind": "TlaStr",
+                            "value": "A"
+                          }
+                        },
+                        {
+                          "source": "UNKNOWN",
+                          "type": "Str",
+                          "kind": "ValEx",
+                          "value": {
+                            "kind": "TlaStr",
+                            "value": "B"
+                          }
+                        },
+                        {
+                          "source": "UNKNOWN",
+                          "type": "Str",
+                          "kind": "ValEx",
+                          "value": {
+                            "kind": "TlaStr",
+                            "value": "C"
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            "decls": [
+              {
+                "source": "UNKNOWN",
+                "type": "(() => A(Int) | B(Int) | C(Int))",
+                "kind": "TlaOperDecl",
+                "name": "w",
+                "formalParams": [],
+                "isRecursive": false,
+                "body": {
+                  "source": "UNKNOWN",
+                  "type": "A(Int) | B(Int) | C(Int)",
+                  "kind": "OperEx",
+                  "oper": "CHOOSE3",
+                  "args": [
+                    {
+                      "source": "UNKNOWN",
+                      "type": "A(Int) | B(Int) | C(Int)",
+                      "kind": "NameEx",
+                      "name": "v"
+                    },
+                    {
+                      "source": "UNKNOWN",
+                      "type": "Set(A(Int) | B(Int) | C(Int))",
+                      "kind": "OperEx",
+                      "oper": "SET_ENUM",
+                      "args": [
+                        {
+                          "source": "UNKNOWN",
+                          "type": "A(Int) | B(Int) | C(Int)",
+                          "kind": "OperEx",
+                          "oper": "OPER_APP",
+                          "args": [
+                            {
+                              "source": "UNKNOWN",
+                              "type": "((Int) => A(Int) | B(Int) | C(Int))",
+                              "kind": "NameEx",
+                              "name": "One"
+                            },
+                            {
+                              "source": "UNKNOWN",
+                              "type": "Int",
+                              "kind": "NameEx",
+                              "name": "x"
+                            }
+                          ]
+                        },
+                        {
+                          "source": "UNKNOWN",
+                          "type": "A(Int) | B(Int) | C(Int)",
+                          "kind": "OperEx",
+                          "oper": "OPER_APP",
+                          "args": [
+                            {
+                              "source": "UNKNOWN",
+                              "type": "((Int) => A(Int) | B(Int) | C(Int))",
+                              "kind": "NameEx",
+                              "name": "One"
+                            },
+                            {
+                              "source": "UNKNOWN",
+                              "type": "Int",
+                              "kind": "OperEx",
+                              "oper": "PLUS",
+                              "args": [
+                                {
+                                  "source": "UNKNOWN",
+                                  "type": "Int",
+                                  "kind": "NameEx",
+                                  "name": "x"
+                                },
+                                {
+                                  "source": "UNKNOWN",
+                                  "type": "Int",
+                                  "kind": "ValEx",
+                                  "value": {
+                                    "kind": "TlaInt",
+                                    "value": 1
+                                  }
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "source": "UNKNOWN",
+                      "type": "Bool",
+                      "kind": "OperEx",
+                      "oper": "EQ",
+                      "args": [
+                        {
+                          "source": "UNKNOWN",
+                          "type": "Str",
+                          "kind": "OperEx",
+                          "oper": "Variants!VariantTag",
+                          "args": [
+                            {
+                              "source": "UNKNOWN",
+                              "type": "A(Int) | B(Int) | C(Int)",
+                              "kind": "NameEx",
+                              "name": "v"
+                            }
+                          ]
+                        },
+                        {
+                          "source": "UNKNOWN",
+                          "type": "Str",
+                          "kind": "ValEx",
+                          "value": {
+                            "kind": "TlaStr",
+                            "value": "B"
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "source": "UNKNOWN",
+          "type": "(() => Bool)",
+          "kind": "TlaOperDecl",
+          "name": "NextRange",
+          "formalParams": [],
+          "isRecursive": false,
+          "body": {
+            "source": "UNKNOWN",
+            "type": "Bool",
+            "kind": "OperEx",
+            "oper": "OR",
+            "args": [
+              {
+                "source": "UNKNOWN",
+                "type": "Bool",
+                "kind": "OperEx",
+                "oper": "OPER_APP",
+                "args": [
+                  {
+                    "source": "UNKNOWN",
+                    "type": "(() => Bool)",
+                    "kind": "NameEx",
+                    "name": "Write"
+                  }
+                ]
+              },
+              {
+                "source": "UNKNOWN",
+                "type": "Bool",
+                "kind": "OperEx",
+                "oper": "OPER_APP",
+                "args": [
+                  {
+                    "source": "UNKNOWN",
+                    "type": "(() => Bool)",
+                    "kind": "NameEx",
+                    "name": "Start"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "source": "UNKNOWN",
+          "type": "(() => Bool)",
+          "kind": "TlaOperDecl",
+          "name": "NextIn",
+          "formalParams": [],
+          "isRecursive": false,
+          "body": {
+            "source": "UNKNOWN",
+            "type": "Bool",
+            "kind": "OperEx",
+            "oper": "OR",
+            "args": [
+              {
+                "source": "UNKNOWN",
+                "type": "Bool",
+                "kind": "OperEx",
+                "oper": "OPER_APP",
+                "args": [
+                  {
+                    "source": "UNKNOWN",
+                    "type": "(() => Bool)",
+                    "kind": "NameEx",
+                    "name": "WriteIn"
+                  }
+                ]
+              },
+              {
+                "source": "UNKNOWN",
+                "type": "Bool",
+                "kind": "OperEx",
+                "oper": "OPER_APP",
+                "args": [
+                  {
+                    "source": "UNKNOWN",
+                    "type": "(() => Bool)",
+                    "kind": "NameEx",
+                    "name": "Start"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "source": "UNKNOWN",
+          "type": "(() => Bool)",
+          "kind": "TlaOperDecl",
+          "name": "NextFun",
+          "formalParams": [],
+          "isRecursive": false,
+          "body": {
+            "source": "UNKNOWN",
+            "type": "Bool",
+            "kind": "OperEx",
+            "oper": "OR",
+            "args": [
+              {
+                "source": "UNKNOWN",
+                "type": "Bool",
+                "kind": "OperEx",
+                "oper": "OPER_APP",
+                "args": [
+                  {
+                    "source": "UNKNOWN",
+                    "type": "(() => Bool)",
+                    "kind": "NameEx",
+                    "name": "WriteFun"
+                  }
+                ]
+              },
+              {
+                "source": "UNKNOWN",
+                "type": "Bool",
+                "kind": "OperEx",
+                "oper": "OPER_APP",
+                "args": [
+                  {
+                    "source": "UNKNOWN",
+                    "type": "(() => Bool)",
+                    "kind": "NameEx",
+                    "name": "Start"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

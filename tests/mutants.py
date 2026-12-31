@@ -36,6 +36,10 @@ MUTANTS = [  # name, file, old text (its first occurrence), new text
     ("variants are equal without the same value", "engine", "c.push(or([not(&is), q]));", "let _ = q;"),
     ("VariantFilter takes all", "engine", "es.push((x.1, and([g, self.has_tag(&i, n)])));", "{ let _ = i; es.push((x.1, g)); }"),
     ("a chosen function has values of absent elements", "engine", "gs.push(or([not(&g), h]));\n                            ps.push((k, v, g));\n                        }\n                        None => gs.push(not(&g)),\n                    }\n                }\n                Ok(Some", "let _ = h;\n                            ps.push((k, v, g));\n                        }\n                        None => gs.push(not(&g)),\n                    }\n                }\n                Ok(Some"),
+    ("a CHOOSE from nothing has a fixed value", "engine", "return self.anything(&e.ty);", "return self.default(&e.ty);"),
+    ("an unknown variant has only the tags of its example", "engine", "for (tag, t) in ts.iter() {", "for (tag, t) in ts.iter().filter(|t| xs.iter().any(|x| *x.0 == *t.0)) {"),
+    ("the wrong tag gives the value of another cell", "engine", "self.choose_known(vec![is], vec![x.1], &e.ty)?", "{ let _ = is; x.1 }"),
+    ("an empty range removes the state", "engine", "Ok(Some((self.add(V::I(i)), g)))", "{ self.side.push(g.clone()); Ok(Some((self.add(V::I(i)), g))) }"),
     ("an implication forgets one case", "trans", "alternatives(vec![not(&a[0]), a[1].clone()])", "alternatives(vec![a[1].clone()])"),
 ]
 

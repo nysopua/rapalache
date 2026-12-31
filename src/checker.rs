@@ -122,6 +122,7 @@ pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
     p.set_u32("random_seed", 0);
     solver.set_params(&p).map_err(|e| Error::Input(format!("Z3 refuses its parameters: {e:?}")))?;
     let mut r = Run { opt, e: Engine::default(), solver, path: vec![], vars: m.vars.clone(), consts: m.consts.clone() };
+    r.e.variants = m.variants();
 
     if let Some(ts) = cinit {
         let all = r.enabled(&ts, true, &[])?;

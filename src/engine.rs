@@ -88,6 +88,8 @@ pub struct Engine {
     /// Definitions that are the same in all states, by their address. The expression is kept, so the address stays its own.
     constants: HashMap<*const Ex, (E, Id)>,
     pub strings: Vec<String>,
+    /// The variant types of the spec, for values whose own type is not known.
+    pub variants: Vec<Ty>,
     string_ids: HashMap<String, usize>,
     /// Constraints on the constants for choices. They always have a solution, whatever else holds.
     pub side: Vec<Bool>,
@@ -675,10 +677,9 @@ impl Engine {
             return Ok(cs[i]);
         }
         if cs.is_empty() {
-            let d = self.default(ty)?;
-            return self.arbitrary(d);
+            return self.anything(ty);
         }
-        cs.push(self.arbitrary(cs[0])?);
+        cs.push(self.arbitrary(cs[0], ty)?);
         gs.push(not(&or(gs.iter().cloned())));
         self.merge(&gs, &cs)
     }
@@ -979,40 +980,82 @@ impl Engine {
         }
     }
 
-    /// A value about which nothing is known, but its shape.
-    fn arbitrary(&mut self, like: Id) -> Res<Id> {
-        let v = match self.cell(like).clone() {
-            V::B(_) => V::B(Bool::fresh_const("any")),
-            V::I(_) => V::I(Int::fresh_const("any")),
-            V::S(_) => V::S(Int::fresh_const("any")),
-            V::Tup(xs) => V::Tup(xs.into_iter().map(|x| self.arbitrary(x)).collect::<Res<_>>()?),
-            V::Rec(xs) => V::Rec(xs.into_iter().map(|(n, x)| Ok((n, self.arbitrary(x)?))).collect::<Res<_>>()?),
-            V::Set(es) => V::Set(es.into_iter().map(|(e, _)| (e, Bool::fresh_const("any"))).collect()),
-            V::Fun(ps) => {
+    /// A value of a type, about which nothing is known. But sets, functions and sequences are empty.
+    fn anything(&mut self, ty: &Ty) -> Res<Id> {
+        let d = self.default(ty)?;
+        self.arbitrary(d, ty)
+    }
+
+    /// A value about which nothing is known, but its shape: a set has some of the elements of `like`, and so on.
+    /// The type may be unknown. Then the tags of a variant come from the only type in the spec that has those of `like`.
+    fn arbitrary(&mut self, like: Id, ty: &Ty) -> Res<Id> {
+        let unknown = Ty::Other("unknown".into());
+        let v = match (self.cell(like).clone(), ty) {
+            (V::B(_), _) => V::B(Bool::fresh_const("any")),
+            (V::I(_), _) => V::I(Int::fresh_const("any")),
+            (V::S(_), _) => V::S(Int::fresh_const("any")),
+            (V::Tup(xs), _) => {
+                let ts = if let Ty::Tup(ts) = ty { &ts[..] } else { &[] };
+                let mut out = vec![];
+                for (i, x) in xs.into_iter().enumerate() {
+                    out.push(self.arbitrary(x, ts.get(i).unwrap_or(&unknown))?);
+                }
+                V::Tup(out)
+            }
+            (V::Rec(xs), _) => {
+                let ts = if let Ty::Rec(ts) = ty { &ts[..] } else { &[] };
+                let mut out = vec![];
+                for (n, x) in xs {
+                    let t = ts.iter().find(|t| *t.0 == *n).map_or(&unknown, |t| &t.1);
+                    out.push((n, self.arbitrary(x, t)?));
+                }
+                V::Rec(out)
+            }
+            (V::Set(es), _) => V::Set(es.into_iter().map(|(e, _)| (e, Bool::fresh_const("any"))).collect()),
+            (V::Fun(ps), _) => {
+                let t = if let Ty::Fun(_, t) = ty { t } else { &unknown };
                 let mut out = vec![];
                 for (k, v, g) in ps {
                     // Not in more places than before, so that the arguments stay different.
-                    out.push((k, self.arbitrary(v)?, and([g, Bool::fresh_const("any")])));
+                    out.push((k, self.arbitrary(v, t)?, and([g, Bool::fresh_const("any")])));
                 }
                 V::Fun(out)
             }
-            V::Seq(xs, _) => {
+            (V::Seq(xs, _), _) => {
+                let t = if let Ty::Seq(t) = ty { t } else { &unknown };
                 let n = Int::fresh_const("any");
                 self.side.push(and([n.ge(Int::from_i64(0)), n.le(Int::from_u64(xs.len() as u64))]));
-                V::Seq(xs.into_iter().map(|x| self.arbitrary(x)).collect::<Res<_>>()?, n)
+                V::Seq(xs.into_iter().map(|x| self.arbitrary(x, t)).collect::<Res<_>>()?, n)
             }
-            V::Variant(_, xs) => {
+            (V::Variant(_, xs), Ty::Other(_)) => {
+                let has = |t: &&Ty| match t {
+                    Ty::Variant(ts) => xs.iter().all(|x| ts.iter().any(|t| *t.0 == *x.0)),
+                    _ => false,
+                };
+                let mut found = self.variants.iter().filter(has);
+                let (Some(t), None) = (found.next().cloned(), found.next()) else {
+                    return unsupported("a variant about which nothing is known, not even its type");
+                };
+                return self.arbitrary(like, &t);
+            }
+            (V::Variant(_, xs), Ty::Variant(ts)) => {
                 let n = Int::fresh_const("any");
                 let mut out = vec![];
                 let mut is = vec![];
-                for (tag, x) in xs {
-                    is.push(self.has_tag(&n, &tag));
-                    out.push((tag, self.arbitrary(x)?));
+                // `like` may have only some of the tags, but the value can have any.
+                for (tag, t) in ts.iter() {
+                    is.push(self.has_tag(&n, tag));
+                    let x = match xs.iter().find(|x| *x.0 == **tag) {
+                        Some(x) => self.arbitrary(x.1, t)?,
+                        None => self.anything(t)?,
+                    };
+                    out.push((tag.as_str().into(), x));
                 }
                 self.side.push(or(is));
                 V::Variant(n, out)
             }
-            v => v,
+            (V::IntSet | V::NatSet | V::StrSet | V::Pow(_) | V::FunSet(..), _) => return Ok(like),
+            _ => return unsupported(format!("a value of type {ty:?} about which nothing is known")),
         };
         Ok(self.add(v))
     }
@@ -1531,6 +1574,19 @@ impl Engine {
                 let v = self.eval(v, env)?;
                 let n = literal_name(tag)?;
                 // For another tag, the result is not specified.
+                let (i, xs) = self.variant(v)?;
+                match xs.iter().find(|x| *x.0 == *n) {
+                    Some(x) => {
+                        let is = self.has_tag(&i, n);
+                        self.choose_known(vec![is], vec![x.1], &e.ty)?
+                    }
+                    None => self.anything(&e.ty)?,
+                }
+            }
+            // The same, where a condition around it says that the variant has the tag.
+            ("rapalache!Payload", [tag, v]) => {
+                let v = self.eval(v, env)?;
+                let n = literal_name(tag)?;
                 match self.variant(v)?.1.iter().find(|x| *x.0 == *n) {
                     Some(x) => x.1,
                     None => self.default(&e.ty)?,
@@ -1681,10 +1737,10 @@ impl Engine {
                 };
                 let es = self.elems(set)?;
                 if es.is_empty() {
-                    return self.default(&e.ty);
+                    return self.anything(&e.ty);
                 }
                 // The last choice is for the empty set. Then nothing is known about the result.
-                let any = self.arbitrary(es[0].0)?;
+                let any = self.arbitrary(es[0].0, &e.ty)?;
                 let o = self.oracle(es.len() + 1);
                 let empty = and(es.iter().map(|x| not(&x.1)));
                 let ok = o.iter().zip(es.iter().map(|x| x.1.clone()).chain([empty]));
@@ -1896,7 +1952,7 @@ impl Engine {
             }
             (
                 "FUN_APP" | "PRIME" | "CHOOSE3" | "Apalache!Guess" | "constant" | "Sequences!Head" | "Apalache!ApaFoldSet"
-                | "Apalache!ApaFoldSeqLeft" | FOLD_RIGHT | "Apalache!Repeat" | "Variants!VariantGetUnsafe"
+                | "Apalache!ApaFoldSeqLeft" | FOLD_RIGHT | "Apalache!Repeat" | "Variants!VariantGetUnsafe" | "rapalache!Payload"
                 | "Variants!VariantGetOrElse",
                 _,
             ) => {
