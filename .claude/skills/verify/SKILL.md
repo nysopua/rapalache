@@ -5,8 +5,8 @@ description: Check that rapalache still gives right answers. Use after every cha
 
 Run `scripts/verify.sh`. It builds, runs the tests, and compares random specs with an explicit-state search. It picks a new seed each time and prints it.
 
-- For a new rule of the encoding, or a change in `src/engine.rs`: first teach `tests/fuzz/fuzz.py` the new operators (both in `Gen` and in
-  `ev`), and add a mutant to `tests/mutants.py`. Then run `scripts/verify.sh --mutants`, which takes some minutes.
+- For a new rule of the encoding, or a change in `src/engine.rs`: first teach the random specs the new operators (both in
+  `checks/src/bin/fuzz/gen.rs` and in `search.rs`), and add a mutant to `checks/src/bin/mutants.rs`. Then run `scripts/verify.sh --mutants`, which takes some minutes.
 - If the original Apalache is at hand, add `--apalache=path/to/apalache-mc`. It needs Java.
 
   Differences where the explicit search agrees with rapalache can be mistakes of Apalache. README.md lists the known ones

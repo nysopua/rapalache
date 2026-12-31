@@ -3,7 +3,7 @@
 An unofficial port of Apalache to Rust. The goal is symbolic checking of Quint specs without Java. README.md has the scope and the layout.
 
 - A wrong `NoError` is the worst mistake. Refuse what is not supported with `Error::Unsupported`. Never guess.
-- The original is the referee. Expected results come from Apalache or the explicit search in `tests/fuzz`, never from rapalache.
+- The original is the referee. Expected results come from Apalache or the explicit search in `checks`, never from rapalache. So `checks` must not use the code of rapalache.
 - Before each commit, use the `verify` skill.
 - Constraints for the solver that are not part of a condition go to `Engine::side`, and must have a solution in every case.
 - Where TLA+ does not specify a value, use `Engine::anything` or `Engine::arbitrary`, never a fixed default. A default misses violations.

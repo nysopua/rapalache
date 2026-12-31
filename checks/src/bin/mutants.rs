@@ -1,0 +1,312 @@
+//! Puts mistakes into a copy of the code, one at a time, and checks that the tests or the random specs notice each.
+//!
+//! Add a mutant here for each new kind of rule. `--only=WORD` tries only the mutants with this word in their name.
+//! Other arguments are passed on to cargo, such as `--features gh-release`.
+
+use std::path::{Path, PathBuf};
+use std::process::{exit, Command};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+struct Mutant {
+    name: &'static str,
+    /// In `src`
+    file: &'static str,
+    /// Its first occurrence is replaced.
+    old: &'static str,
+    new: &'static str,
+}
+
+#[rustfmt::skip]
+const MUTANTS: &[Mutant] = &[
+    Mutant {
+        name: "set equality in one direction",
+        file: "engine",
+        old: "and([x, self.subset(b, a)?])",
+        new: "x",
+    },
+    Mutant {
+        name: "absent cells hide equal ones",
+        file: "engine",
+        old: r#"for (y, h) in &r {
+                let q = self.equal(x, *y)?;
+                c.push(not(&and([h.clone(), q])));"#,
+        new: r#"for (y, _) in &r {
+                let q = self.equal(x, *y)?;
+                c.push(not(&q));"#,
+    },
+    Mutant {
+        name: "a merged set forgets its guards",
+        file: "engine",
+        old: "m2.push(m.clone());",
+        new: "m2.push(t(true)); let _ = m;",
+    },
+    Mutant {
+        name: "a merged set repeats its first cell",
+        file: "engine",
+        old: "Some((e, m)) = own.get(i)",
+        new: "Some((e, m)) = own.first()",
+    },
+    Mutant {
+        name: "a witness for FORALL",
+        file: "engine",
+        old: r#"if (o == "EXISTS3") != neg && witness {"#,
+        new: "if witness {",
+    },
+    Mutant {
+        name: "a witness in the condition of IF",
+        file: "engine",
+        old: r#"let c = self.holds(c, env, false, false)?;
+                match c.as_bool() {
+                    Some(true) => return self.holds"#,
+        new: r#"let c = self.holds(c, env, false, true)?;
+                match c.as_bool() {
+                    Some(true) => return self.holds"#,
+    },
+    Mutant {
+        name: "CASE ignores the order of its arms",
+        file: "engine",
+        old: "before = and([before, not(&g)]);",
+        new: "",
+    },
+    Mutant {
+        name: "a wrong remainder",
+        file: "engine",
+        old: r#""MOD" => a.modulo(b)"#,
+        new: r#""MOD" => a.rem(b)"#,
+    },
+    Mutant {
+        name: "invariants are checked only at the start",
+        file: "checker",
+        old: "old.get(v) == next.get(v)",
+        new: "{ let _ = (v, next); true }",
+    },
+    Mutant {
+        name: "the next state forgets the condition",
+        file: "checker",
+        old: "and([o.clone(), x.cond.clone()])",
+        new: "o.clone()",
+    },
+    Mutant {
+        name: "function equality in one direction",
+        file: "engine",
+        old: "c.push(or([not(h)].into_iter().chain(b)));",
+        new: "let _ = (h, b);",
+    },
+    Mutant {
+        name: "function equality ignores the values",
+        file: "engine",
+        old: "d.push(and([h.clone(), q.clone(), r]));",
+        new: "{ let _ = r; d.push(and([h.clone(), q.clone()])); }",
+    },
+    Mutant {
+        name: "put keeps the old value",
+        file: "engine",
+        old: "let g = and([g, not(&q)]);",
+        new: "let _ = q;",
+    },
+    Mutant {
+        name: "put replaces nothing",
+        file: "engine",
+        old: "let mut out = vec![(k, v, t(true))];",
+        new: r#"let mut out = vec![];
+                let _ = v;"#,
+    },
+    Mutant {
+        name: "EXCEPT changes all values",
+        file: "engine",
+        old: "*w = self.either(&q, new, *w)?;",
+        new: "{ let _ = q; *w = new; }",
+    },
+    Mutant {
+        name: "EXCEPT of a sequence counts from 0",
+        file: "engine",
+        old: "let q = eq_int(&k, &Int::from_u64(j as u64 + 1));",
+        new: "let q = eq_int(&k, &Int::from_u64(j as u64));",
+    },
+    Mutant {
+        name: "a merged function forgets its guards",
+        file: "engine",
+        old: r#"s.3.push(and([g.clone(), m.clone()]));
+                    }
+                    rest"#,
+        new: r#"s.3.push(g.clone());
+                    }
+                    rest"#,
+    },
+    Mutant {
+        name: "sequences are equal without the same length",
+        file: "engine",
+        old: "let mut c = vec![eq_int(&m, &n)];",
+        new: "let mut c = vec![t(true)];",
+    },
+    Mutant {
+        name: "append always writes at the end",
+        file: "engine",
+        old: "*y = self.either(&end, x, *y)?;",
+        new: "let _ = (end, y);",
+    },
+    Mutant {
+        name: "concatenation is off by one",
+        file: "engine",
+        old: "gs.push(eq_int(&m, &Int::from_u64((p - j) as u64)));",
+        new: "gs.push(eq_int(&m, &Int::from_u64((p - j) as u64 + 1)));",
+    },
+    Mutant {
+        name: "a slice can have a negative length",
+        file: "engine",
+        old: r#"let len = ite_int(&self.compare("LT", &len, &zero), &zero, &len);"#,
+        new: "",
+    },
+    Mutant {
+        name: "a fold goes on after the end",
+        file: "engine",
+        old: "(x, self.below(i, &n))).collect();",
+        new: "{ let _ = (i, &n); (x, t(true)) }).collect();",
+    },
+    Mutant {
+        name: "a fold over a set counts equal elements twice",
+        file: "engine",
+        old: "steps = self.once(es)?;",
+        new: "steps = es;",
+    },
+    Mutant {
+        name: "variants are equal without the same value",
+        file: "engine",
+        old: "c.push(or([not(&is), q]));",
+        new: "let _ = q;",
+    },
+    Mutant {
+        name: "VariantFilter takes all",
+        file: "engine",
+        old: "es.push((x.1, and([g, self.has_tag(&i, n)])));",
+        new: "{ let _ = i; es.push((x.1, g)); }",
+    },
+    Mutant {
+        name: "a chosen function has values of absent elements",
+        file: "engine",
+        old: r#"gs.push(or([not(&g), h]));
+                            ps.push((k, v, g));
+                        }
+                        None => gs.push(not(&g)),
+                    }
+                }
+                Ok(Some"#,
+        new: r#"let _ = h;
+                            ps.push((k, v, g));
+                        }
+                        None => gs.push(not(&g)),
+                    }
+                }
+                Ok(Some"#,
+    },
+    Mutant {
+        name: "a CHOOSE from nothing has a fixed value",
+        file: "engine",
+        old: "return self.anything(&e.ty);",
+        new: "return self.default(&e.ty);",
+    },
+    Mutant {
+        name: "an unknown variant has only the tags of its example",
+        file: "engine",
+        old: "for (tag, t) in ts.iter() {",
+        new: "for (tag, t) in ts.iter().filter(|t| xs.iter().any(|x| *x.0 == *t.0)) {",
+    },
+    Mutant {
+        name: "the wrong tag gives the value of another cell",
+        file: "engine",
+        old: "self.choose_known(vec![is], vec![x.1], &e.ty)?",
+        new: "{ let _ = is; x.1 }",
+    },
+    Mutant {
+        name: "an empty range removes the state",
+        file: "engine",
+        old: "Ok(Some((self.add(V::I(i)), g)))",
+        new: "{ self.side.push(g.clone()); Ok(Some((self.add(V::I(i)), g))) }",
+    },
+    Mutant {
+        name: "an implication forgets one case",
+        file: "trans",
+        old: "alternatives(vec![not(&a[0]), a[1].clone()])",
+        new: "alternatives(vec![a[1].clone()])",
+    },
+];
+
+const FAST: [&str; 5] = ["--release", "--config", "profile.release.debug=0", "--config", "profile.release.opt-level=1"];
+
+fn copy(from: &Path, to: &Path) {
+    if from.is_dir() {
+        std::fs::create_dir_all(to).unwrap();
+        for f in std::fs::read_dir(from).unwrap() {
+            let f = f.unwrap();
+            copy(&f.path(), &to.join(f.file_name()));
+        }
+    } else {
+        std::fs::copy(from, to).unwrap_or_else(|e| panic!("{}: {e}", from.display()));
+    }
+}
+
+fn succeeds(c: &mut Command) -> bool {
+    c.output().unwrap_or_else(|e| panic!("{c:?}: {e}")).status.success()
+}
+
+/// Tries a mutant in `dir`, which has a copy of the code.
+fn try_one(m: &Mutant, dir: &Path, fuzz: &Path, options: &[String]) -> &'static str {
+    let file = dir.join(format!("src/{}.rs", m.file));
+    let code = std::fs::read_to_string(&file).unwrap();
+    if !code.contains(m.old) {
+        return "OUTDATED, no such code";
+    }
+    std::fs::write(&file, code.replacen(m.old, m.new, 1)).unwrap();
+    let cargo = |what: &str| succeeds(Command::new("cargo").arg(what).args(FAST).args(options).current_dir(dir));
+    let r = if !cargo("build") {
+        "OUTDATED, does not compile"
+    } else if !cargo("test") {
+        "noticed by the tests"
+    } else if !succeeds(Command::new(fuzz).args(["--count=1500", "--seed=50000", "--jobs=2"]).current_dir(dir)) {
+        "noticed by random specs"
+    } else {
+        "MISSED"
+    };
+    std::fs::write(&file, code).unwrap();
+    r
+}
+
+fn main() {
+    let (only, options): (Vec<String>, Vec<String>) = std::env::args().skip(1).partition(|a| a.starts_with("--only="));
+    let chosen: Vec<&Mutant> =
+        MUTANTS.iter().filter(|m| only.iter().all(|o| m.name.contains(&o["--only=".len()..]))).collect();
+    if chosen.is_empty() {
+        eprintln!("no mutant has this word in its name");
+        exit(2);
+    }
+    // The random specs come from the program next to this one, which has no mistakes in it.
+    let fuzz = std::env::current_exe().unwrap().with_file_name("fuzz");
+    assert!(fuzz.is_file(), "build all of the package first: cargo build --release -p checks");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let tmp = std::env::temp_dir().join(format!("rapalache-mutants-{}", std::process::id()));
+    let jobs = (std::thread::available_parallelism().map_or(2, |n| n.get()) / 2).clamp(1, chosen.len());
+    let (next, missed) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    std::thread::scope(|s| {
+        for job in 0..jobs {
+            let dir = tmp.join(job.to_string());
+            let (root, chosen, fuzz, options, next, missed) = (&root, &chosen, &fuzz, &options, &next, &missed);
+            s.spawn(move || {
+                std::fs::create_dir_all(&dir).unwrap();
+                for x in ["Cargo.toml", "Cargo.lock", "src", "tests", "checks"] {
+                    copy(&root.join(x), &dir.join(x));
+                }
+                while let Some(m) = chosen.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let r = try_one(m, &dir, fuzz, options);
+                    println!("{r:28}{}", m.name);
+                    if !r.starts_with("noticed") {
+                        missed.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            });
+        }
+    });
+    let _ = std::fs::remove_dir_all(tmp);
+    let missed = missed.into_inner();
+    println!("{} mutants, {missed} not noticed", chosen.len());
+    exit((missed > 0) as i32);
+}

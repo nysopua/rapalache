@@ -1,0 +1,218 @@
+//! Compares rapalache with two references on random specs.
+//!
+//! 1. The explicit-state search in `search.rs`, which knows nothing about SMT. It also replays each counterexample.
+//! 2. With --apalache=path/to/apalache-mc: the original Apalache.
+
+mod gen;
+mod ir;
+mod search;
+
+use search::{Answer, State, Stop, Val};
+use serde_json::Value as J;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::{exit, Command, Output, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+const USAGE: &str = "Usage: fuzz [--bin=target/release/rapalache] [--count=500] [--seed=1] [--length=3] [--jobs=N]
+            [--keep=DIR for the specs with a difference] [--apalache=path/to/apalache-mc]";
+
+struct Options {
+    bin: String,
+    apalache: Option<String>,
+    count: u64,
+    seed: u64,
+    length: usize,
+    jobs: usize,
+    keep: Option<PathBuf>,
+}
+
+fn wrong(m: &str) -> ! {
+    eprintln!("{m}\n{USAGE}");
+    exit(2)
+}
+
+fn options() -> Options {
+    let mut o = Options {
+        bin: "target/release/rapalache".into(),
+        apalache: None,
+        count: 500,
+        seed: 1,
+        length: 3,
+        jobs: std::thread::available_parallelism().map_or(2, |n| n.get()),
+        keep: None,
+    };
+    for a in std::env::args().skip(1) {
+        let Some((k, v)) = a.split_once('=') else { wrong(&format!("unknown option {a}")) };
+        let n = || v.parse::<u64>().unwrap_or_else(|_| wrong(&format!("{k} needs a number")));
+        match k {
+            "--bin" => o.bin = v.into(),
+            "--apalache" => o.apalache = Some(v.into()),
+            "--count" => o.count = n(),
+            "--seed" => o.seed = n(),
+            "--length" => o.length = n() as usize,
+            "--jobs" => o.jobs = n().max(1) as usize,
+            "--keep" => o.keep = Some(v.into()),
+            _ => wrong(&format!("unknown option {k}")),
+        }
+    }
+    o
+}
+
+/// Runs a command that prints little. `None` if it takes too long.
+fn run(c: &mut Command, limit: Duration) -> Option<Output> {
+    let mut p = c.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap_or_else(|e| panic!("{c:?}: {e}"));
+    let start = Instant::now();
+    while p.try_wait().unwrap().is_none() {
+        if start.elapsed() > limit {
+            p.kill().unwrap();
+            p.wait().unwrap();
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    Some(p.wait_with_output().unwrap())
+}
+
+/// A value in the Informal Trace Format.
+fn value(j: &J) -> Val {
+    let all = |j: &J| j.as_array().unwrap().iter().map(value).collect::<Vec<_>>();
+    match j {
+        J::Bool(b) => Val::Bool(*b),
+        J::Number(n) => Val::Int(n.as_i64().unwrap()),
+        J::String(s) => Val::Str(s.clone()),
+        J::Array(_) => Val::Seq(all(j)),
+        J::Object(o) => {
+            if let Some(m) = o.get("#map") {
+                Val::Fun(m.as_array().unwrap().iter().map(|p| (value(&p[0]), value(&p[1]))).collect())
+            } else if let Some(tag) = o.get("tag") {
+                Val::Var(tag.as_str().unwrap().into(), Box::new(value(&o["value"])))
+            } else if let Some(i) = o.get("#bigint") {
+                Val::Int(i.as_str().unwrap().parse().unwrap())
+            } else if let Some(s) = o.get("#set") {
+                Val::Set(all(s).into_iter().collect())
+            } else if let Some(t) = o.get("#tup") {
+                Val::Tup(all(t))
+            } else {
+                Val::Rec(o.iter().map(|(n, x)| (n.clone(), value(x))).collect())
+            }
+        }
+        J::Null => panic!("null in a trace"),
+    }
+}
+
+fn trace(spec: &ir::Spec, file: &Path) -> Vec<State> {
+    let j: J = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+    let state = |s: &J| spec.vars.iter().map(|(n, _)| (n.clone(), value(&s[n]))).collect();
+    j["states"].as_array().unwrap().iter().map(state).collect()
+}
+
+fn tail(s: &[u8]) -> String {
+    let s = String::from_utf8_lossy(s);
+    let s: Vec<char> = s.trim().chars().collect();
+    s[s.len().saturating_sub(300)..].iter().collect()
+}
+
+/// The kind of result for a seed, and the difference if there is one.
+fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
+    let spec = gen::Gen::new(seed, o.apalache.is_none()).spec();
+    let want = match search::search(&spec, o.length) {
+        Ok(x) => x,
+        Err(Stop::TooLarge) => return ("too large".into(), None),
+        Err(Stop::Unspecified) => return ("unspecified".into(), None),
+    };
+    let json = ir::module(&spec).to_string();
+    let (file, itf) = (dir.join(format!("{seed}.json")), dir.join(format!("{seed}.itf.json")));
+    std::fs::write(&file, &json).unwrap();
+    let args = ["--inv=Inv".to_string(), format!("--length={}", o.length), file.display().to_string()];
+    let mut c = Command::new(&o.bin);
+    c.args(["check", "--quiet", "--timeout=20"]).arg(format!("--out-itf={}", itf.display())).args(&args);
+    let Some(q) = run(&mut c, Duration::from_secs(60)) else { return ("timeout".into(), None) };
+
+    let kind = match want {
+        Answer::Ok => "ok",
+        Answer::Empty => "empty",
+        Answer::Violation(_) => "violation",
+        Answer::Deadlock(_) => "deadlock",
+    };
+    let got = match q.status.code() {
+        Some(0) => "ok",
+        Some(12) if String::from_utf8_lossy(&q.stdout).contains("deadlock") => "deadlock",
+        Some(12) => "violation",
+        Some(75) => "unsupported",
+        Some(124) => "unknown",
+        _ if String::from_utf8_lossy(&q.stderr).contains("allows no state") => "empty",
+        _ => "failed",
+    };
+    let mut result = kind.to_string();
+    let mut bad = None;
+    if got == "unsupported" || got == "unknown" {
+        result = got.into();
+    } else if got != kind {
+        bad = Some(format!("explicit search says {want:?}, rapalache {got}: {}", tail(&q.stderr)));
+    } else if let Answer::Violation(steps) | Answer::Deadlock(steps) = want {
+        let t = trace(&spec, &itf);
+        bad = search::replay(&spec, &t, got == "violation").err();
+        if bad.is_none() && t.len() != steps + 1 {
+            bad = Some(format!("the shortest error is after {steps} steps, the trace has {}", t.len() - 1));
+        }
+    }
+    if let (Some(apalache), None, "ok" | "violation" | "deadlock") = (&o.apalache, &bad, got) {
+        let out = dir.join(format!("{seed}.out"));
+        let mut c = Command::new(apalache);
+        c.env("JVM_ARGS", "-Xmx1g").arg("check").arg(format!("--out-dir={}", out.display())).args(&args);
+        let z = c.output().unwrap_or_else(|e| panic!("{apalache}: {e}"));
+        // 255 is a mistake in the input for Apalache. Here, it means one of its limits, such as SUBSET S = {...}.
+        if z.status.code() == Some(255) {
+            result += ", refused by Apalache";
+        } else if z.status.code() != q.status.code() {
+            let text = String::from_utf8_lossy(&z.stdout);
+            let errors: String = text.lines().filter(|l| l.contains(" E@")).collect::<Vec<_>>().join("\n");
+            let (z, q) = (z.status, q.status);
+            bad = Some(format!("Apalache ends with {z}, rapalache with {q}: {}", tail(errors.as_bytes())));
+        }
+        let _ = std::fs::remove_dir_all(out);
+    }
+    if let (Some(_), Some(keep)) = (&bad, &o.keep) {
+        std::fs::create_dir_all(keep).unwrap();
+        std::fs::write(keep.join(format!("{seed}.json")), &json).unwrap();
+    }
+    let _ = (std::fs::remove_file(file), std::fs::remove_file(itf));
+    (result, bad)
+}
+
+fn main() {
+    let o = options();
+    if !Path::new(&o.bin).is_file() {
+        wrong(&format!("{} does not exist. Build rapalache first, or use --bin", o.bin));
+    }
+    let dir = std::env::temp_dir().join(format!("rapalache-fuzz-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let next = AtomicU64::new(o.seed);
+    let counts = Mutex::new((BTreeMap::<String, usize>::new(), 0));
+    // A panic in one of the threads also ends the program with an error.
+    std::thread::scope(|s| {
+        for _ in 0..o.jobs {
+            s.spawn(|| loop {
+                let seed = next.fetch_add(1, Ordering::Relaxed);
+                if seed >= o.seed + o.count {
+                    break;
+                }
+                let (kind, bad) = check(&o, seed, &dir);
+                let mut c = counts.lock().unwrap();
+                *c.0.entry(kind).or_default() += 1;
+                if let Some(bad) = bad {
+                    c.1 += 1;
+                    println!("seed {seed}: {bad}");
+                }
+            });
+        }
+    });
+    let _ = std::fs::remove_dir_all(dir);
+    let (kinds, differences) = counts.into_inner().unwrap();
+    let kinds: Vec<String> = kinds.iter().map(|(k, n)| format!("{n} {k}")).collect();
+    println!("{}; {differences} differences", kinds.join(", "));
+    exit((differences > 0) as i32);
+}

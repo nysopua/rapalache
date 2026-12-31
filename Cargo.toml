@@ -7,6 +7,10 @@ description = "Unofficial Rust port of the symbolic model checker Apalache (boun
 license = "Apache-2.0"
 repository = "https://github.com/nysopua/rapalache"
 
+# The random specs and the mutants. A package of its own, so that it cannot use the code that it checks.
+[workspace]
+members = ["checks"]
+
 [dependencies]
 serde = "1"
 serde_json = { version = "1", features = ["arbitrary_precision", "unbounded_depth"] }

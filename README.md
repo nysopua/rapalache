@@ -62,10 +62,10 @@ The original is the referee: expected results come from Apalache, never from rap
 
 - `tests/apalache` has the integration tests of Apalache that need only the features above, with the results that Apalache documents.
 - `tests/quint` has examples of Quint. Each Boolean value that they define is checked as an invariant, with the results of Apalache 0.62.3.
-- `tests/fuzz/fuzz.py` makes random specs, and compares the result with a simple explicit-state search, which knows nothing about SMT.
+- `checks/src/bin/fuzz` makes random specs, and compares the result with a simple explicit-state search, which knows nothing about SMT.
   It also replays each counterexample, and checks that it is a shortest one. With `--apalache=path/to/apalache-mc`, it compares with Apalache as well.
 - `tests/specs` has specs for mistakes that the random ones did not notice when we put them into the code on purpose.
-- `tests/mutants.py` puts mistakes into a copy of the code, and checks that the tests or the random specs notice each of them.
+- `checks/src/bin/mutants.rs` puts mistakes into a copy of the code, and checks that the tests or the random specs notice each of them.
 
 `scripts/verify.sh` runs the tests and 3000 random specs, and with `--mutants` also the mutants.
 

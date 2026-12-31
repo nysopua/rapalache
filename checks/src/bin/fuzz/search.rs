@@ -1,0 +1,456 @@
+//! Evaluates expressions, and searches all states of a spec. This knows nothing about SMT.
+
+use crate::ir::*;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Val {
+    Int(i64),
+    Bool(bool),
+    Str(String),
+    Set(BTreeSet<Val>),
+    Fun(BTreeMap<Val, Val>),
+    Seq(Vec<Val>),
+    Tup(Vec<Val>),
+    Rec(BTreeMap<String, Val>),
+    Var(String, Box<Val>),
+}
+
+/// Why a spec cannot be used.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Stop {
+    TooLarge,
+    /// TLA+ does not say what the result is, or Apalache takes any of several.
+    Unspecified,
+}
+type Res<T> = Result<T, Stop>;
+
+pub type State = BTreeMap<String, Val>;
+
+/// The values of names: those of the variables, and of the names that are bound around the expression.
+#[derive(Clone, Copy)]
+pub enum Scope<'a> {
+    State(&'a State),
+    Bind(&'a str, &'a Val, &'a Scope<'a>),
+}
+
+impl<'a> Scope<'a> {
+    fn get(&self, n: &str) -> &'a Val {
+        match *self {
+            Scope::State(s) => s.get(n).unwrap_or_else(|| panic!("no value for {n}")),
+            Scope::Bind(x, v, up) => if x == n { v } else { up.get(n) },
+        }
+    }
+}
+
+// The specs have types, so a value of another kind is a mistake in this program.
+macro_rules! getters {
+    ($($f:ident $k:ident $t:ty;)*) => { impl Val { $(fn $f(self) -> $t {
+        match self { Val::$k(x) => x, v => panic!("not a {}: {v:?}", stringify!($k)) }
+    })* } };
+}
+getters! {
+    int Int i64;
+    bool Bool bool;
+    set Set BTreeSet<Val>;
+    fun Fun BTreeMap<Val, Val>;
+    seq Seq Vec<Val>;
+}
+impl Val {
+    fn variant(self) -> (String, Val) {
+        match self {
+            Val::Var(n, x) => (n, *x),
+            v => panic!("not a variant: {v:?}"),
+        }
+    }
+}
+
+fn function(pairs: impl IntoIterator<Item = Res<(Val, Val)>>) -> Res<Val> {
+    let mut r = BTreeMap::new();
+    for p in pairs {
+        let (k, v) = p?;
+        // SetAsFun takes any of the pairs.
+        if r.get(&k).is_some_and(|w| *w != v) {
+            return Err(Stop::Unspecified);
+        }
+        r.insert(k, v);
+    }
+    Ok(Val::Fun(r))
+}
+
+/// All ways to take one element of each set.
+fn product(sets: &[BTreeSet<Val>]) -> Res<Vec<Vec<Val>>> {
+    let mut r = vec![vec![]];
+    for s in sets {
+        if r.len() * s.len() > 5000 {
+            return Err(Stop::TooLarge);
+        }
+        r = r.iter().flat_map(|xs: &Vec<Val>| s.iter().map(move |x| [&xs[..], &[x.clone()]].concat())).collect();
+    }
+    Ok(r)
+}
+
+pub fn eval(e: &Ex, env: &Scope, next: Option<&State>) -> Res<Val> {
+    let (o, a) = match &e.k {
+        K::Name(n) => return Ok(env.get(n).clone()),
+        K::Int(i) => return Ok(Val::Int(*i)),
+        K::Bool(b) => return Ok(Val::Bool(*b)),
+        K::Str(s) => return Ok(Val::Str(s.to_string())),
+        K::Let(x, v, b) => return eval(b, &Scope::Bind(x, &eval(v, env, next)?, env), next),
+        K::Lambda(..) => panic!("an operator is not a value"),
+        K::Op(o, a) => (*o, &a[..]),
+    };
+    let v = |i: usize| eval(&a[i], env, next);
+    let b = |i: usize| v(i).map(Val::bool);
+    let n = |i: usize| v(i).map(Val::int);
+    let set = |i: usize| v(i).map(Val::set);
+    // With a value for the name `x`, which binds it
+    let bind = |x: &Ex, val: &Val, body: &Ex| eval(body, &Scope::Bind(x.name(), val, env), next);
+    let next_value = |x: &Ex| next.expect("a prime needs a next state")[x.name()].clone();
+    let number = |i: Option<i64>| i.map(Val::Int).ok_or(Stop::TooLarge);
+    let call = |f: &Ex, xs: [&Val; 2]| match &f.k {
+        K::Lambda(ps, body) if ps.len() == 1 => eval(body, &Scope::Bind(&ps[0].0, xs[0], env), next),
+        K::Lambda(ps, body) => eval(body, &Scope::Bind(&ps[1].0, xs[1], &Scope::Bind(&ps[0].0, xs[0], env)), next),
+        _ => panic!("not an operator"),
+    };
+    Ok(match o {
+        "PRIME" => next_value(&a[0]),
+        "UNCHANGED" => Val::Bool(next_value(&a[0]) == v(0)?),
+        "IF_THEN_ELSE" => return v(if b(0)? { 1 } else { 2 }),
+        "CASE" if e.ty == Ty::Bool => {
+            for i in (0..a.len()).step_by(2) {
+                if b(i)? && b(i + 1)? {
+                    return Ok(Val::Bool(true));
+                }
+            }
+            Val::Bool(false)
+        }
+        "CASE" => {
+            // As in Apalache, the last arm needs no guard.
+            for i in (0..a.len() - 2).step_by(2) {
+                if b(i)? {
+                    return v(i + 1);
+                }
+            }
+            return v(a.len() - 1);
+        }
+        "CASE_OTHER" => {
+            for i in (1..a.len()).step_by(2) {
+                if b(i)? {
+                    return v(i + 1);
+                }
+            }
+            return v(0);
+        }
+        "AND" | "OR" => {
+            for i in 0..a.len() {
+                if b(i)? == (o == "OR") {
+                    return Ok(Val::Bool(o == "OR"));
+                }
+            }
+            Val::Bool(o == "AND")
+        }
+        "NOT" => Val::Bool(!b(0)?),
+        "IMPLIES" => Val::Bool(!b(0)? || b(1)?),
+        "EQ" | "EQUIV" => Val::Bool(v(0)? == v(1)?),
+        "NE" => Val::Bool(v(0)? != v(1)?),
+        "LT" => Val::Bool(n(0)? < n(1)?),
+        "LE" => Val::Bool(n(0)? <= n(1)?),
+        "GT" => Val::Bool(n(0)? > n(1)?),
+        "GE" => Val::Bool(n(0)? >= n(1)?),
+        "PLUS" => number(n(0)?.checked_add(n(1)?))?,
+        "MINUS" => number(n(0)?.checked_sub(n(1)?))?,
+        "MULT" => number(n(0)?.checked_mul(n(1)?))?,
+        "UNARY_MINUS" => number(n(0)?.checked_neg())?,
+        // Euclidean, as in SMT-LIB and Apalache
+        "DIV" => number(n(0)?.checked_div_euclid(n(1)?))?,
+        "MOD" => number(n(0)?.checked_rem_euclid(n(1)?))?,
+        "SET_IN" => Val::Bool(set(1)?.contains(&v(0)?)),
+        "SET_NOT_IN" => Val::Bool(!set(1)?.contains(&v(0)?)),
+        "SET_SUBSET_EQ" => Val::Bool(set(0)?.is_subset(&set(1)?)),
+        "FiniteSets!Cardinality" => Val::Int(set(0)?.len() as i64),
+        "EXISTS3" | "FORALL3" => {
+            for x in set(1)? {
+                if bind(&a[0], &x, &a[2])?.bool() == (o == "EXISTS3") {
+                    return Ok(Val::Bool(o == "EXISTS3"));
+                }
+            }
+            Val::Bool(o == "FORALL3")
+        }
+        "SET_ENUM" => Val::Set((0..a.len()).map(v).collect::<Res<_>>()?),
+        "INT_RANGE" => Val::Set((n(0)?..=n(1)?).map(Val::Int).collect()),
+        "SET_UNION2" => Val::Set(&set(0)? | &set(1)?),
+        "SET_INTERSECT" => Val::Set(&set(0)? & &set(1)?),
+        "SET_MINUS" => Val::Set(&set(0)? - &set(1)?),
+        "SET_UNARY_UNION" => Val::Set(set(0)?.into_iter().flat_map(Val::set).collect()),
+        "SET_FILTER" => {
+            let mut r = BTreeSet::new();
+            for x in set(1)? {
+                if bind(&a[0], &x, &a[2])?.bool() {
+                    r.insert(x);
+                }
+            }
+            Val::Set(r)
+        }
+        "SET_MAP" => Val::Set(set(2)?.iter().map(|x| bind(&a[1], x, &a[0])).collect::<Res<_>>()?),
+        "SET_POWERSET" => {
+            let s = set(0)?;
+            if s.len() > 8 {
+                return Err(Stop::TooLarge);
+            }
+            let subset = |bits: u32| s.iter().enumerate().filter(move |(i, _)| bits >> i & 1 == 1).map(|x| x.1.clone());
+            Val::Set((0..1 << s.len()).map(|bits| Val::Set(subset(bits).collect())).collect())
+        }
+        "SET_TIMES" => {
+            let sets = (0..a.len()).map(set).collect::<Res<Vec<_>>>()?;
+            Val::Set(product(&sets)?.into_iter().map(Val::Tup).collect())
+        }
+        "RECORD_SET" => {
+            let sets = (1..a.len()).step_by(2).map(set).collect::<Res<Vec<_>>>()?;
+            let names = || a.iter().step_by(2).map(|x| x.name().to_string());
+            Val::Set(product(&sets)?.into_iter().map(|x| Val::Rec(names().zip(x).collect())).collect())
+        }
+        "TUPLE" => {
+            let xs = (0..a.len()).map(v).collect::<Res<_>>()?;
+            if matches!(e.ty, Ty::Seq(_)) { Val::Seq(xs) } else { Val::Tup(xs) }
+        }
+        "RECORD" => Val::Rec(
+            (0..a.len()).step_by(2).map(|i| Ok((a[i].name().to_string(), v(i + 1)?))).collect::<Res<_>>()?,
+        ),
+        "FUN_CTOR" => function(set(2)?.into_iter().map(|x| bind(&a[1], &x, &a[0]).map(|y| (x, y))))?,
+        "FUN_SET" => {
+            let (keys, values) = (set(0)?, set(1)?);
+            if (values.len() as f64).powi(keys.len() as i32) > 300.0 {
+                return Err(Stop::TooLarge);
+            }
+            let all = product(&vec![values; keys.len()])?;
+            Val::Set(all.into_iter().map(|x| Val::Fun(keys.iter().cloned().zip(x).collect())).collect())
+        }
+        "Apalache!SetAsFun" => function(set(0)?.into_iter().map(|p| match p {
+            Val::Tup(p) => Ok((p[0].clone(), p[1].clone())),
+            p => panic!("not a pair: {p:?}"),
+        }))?,
+        "rapalache!Put" => {
+            let mut f = v(0)?.fun();
+            f.insert(v(1)?, v(2)?);
+            Val::Fun(f)
+        }
+        "DOMAIN" => Val::Set(match v(0)? {
+            Val::Seq(xs) => (1..=xs.len() as i64).map(Val::Int).collect(),
+            f => f.fun().into_keys().collect(),
+        }),
+        "Sequences!Len" => Val::Int(v(0)?.seq().len() as i64),
+        "Sequences!Head" => v(0)?.seq()[0].clone(),
+        "Sequences!Tail" => Val::Seq(v(0)?.seq().into_iter().skip(1).collect()),
+        "Sequences!Append" => {
+            let mut s = v(0)?.seq();
+            s.push(v(1)?);
+            Val::Seq(s)
+        }
+        "Sequences!Concat" => Val::Seq([v(0)?.seq(), v(1)?.seq()].concat()),
+        "Sequences!SubSeq" => {
+            // As in Apalache, only the positions that the sequence has
+            let (s, m, n) = (v(0)?.seq(), n(1)?, n(2)?);
+            Val::Seq((1..).zip(s).filter(|(i, _)| m <= *i && *i <= n).map(|x| x.1).collect())
+        }
+        "Apalache!MkSeq" => {
+            let none = Val::Bool(false);
+            Val::Seq((1..=n(0)?).map(|i| call(&a[1], [&Val::Int(i), &none])).collect::<Res<_>>()?)
+        }
+        "Apalache!ApaFoldSet" | "Apalache!ApaFoldSeqLeft" => {
+            let mut acc = v(1)?;
+            let xs = if o == "Apalache!ApaFoldSet" { set(2)?.into_iter().collect() } else { v(2)?.seq() };
+            for x in &xs {
+                acc = call(&a[0], [&acc, x])?;
+            }
+            acc
+        }
+        "rapalache!FoldRight" => {
+            let mut acc = v(1)?;
+            for x in v(2)?.seq().iter().rev() {
+                acc = call(&a[0], [x, &acc])?;
+            }
+            acc
+        }
+        "Variants!Variant" => Val::Var(a[0].name().into(), Box::new(v(1)?)),
+        "Variants!VariantTag" => Val::Str(v(0)?.variant().0),
+        "Variants!VariantGetUnsafe" => {
+            let (tag, x) = v(1)?.variant();
+            assert_eq!(tag, a[0].name(), "a condition around it checks the tag");
+            x
+        }
+        "Variants!VariantGetOrElse" => match v(1)?.variant() {
+            (tag, x) if tag == a[0].name() => x,
+            _ => return v(2),
+        },
+        "Variants!VariantFilter" => {
+            let all = set(1)?.into_iter().map(Val::variant);
+            Val::Set(all.filter(|x| x.0 == a[0].name()).map(|x| x.1).collect())
+        }
+        "FUN_APP" => match v(0)? {
+            Val::Seq(s) | Val::Tup(s) => s[n(1)? as usize - 1].clone(),
+            Val::Rec(f) => f[a[1].name()].clone(),
+            f => f.fun()[&v(1)?].clone(),
+        },
+        "EXCEPT" => {
+            let K::Op(_, at) = &a[1].k else { panic!("not an index: {:?}", a[1]) };
+            let (mut f, i, x) = (v(0)?, eval(&at[0], env, next)?, v(2)?);
+            match &mut f {
+                Val::Seq(s) | Val::Tup(s) => {
+                    let i = i.int();
+                    if i >= 1 && i <= s.len() as i64 {
+                        s[i as usize - 1] = x;
+                    }
+                }
+                Val::Rec(f) => *f.get_mut(at[0].name()).unwrap() = x,
+                Val::Fun(f) => {
+                    if let Some(y) = f.get_mut(&i) {
+                        *y = x;
+                    }
+                }
+                f => panic!("EXCEPT of {f:?}"),
+            }
+            f
+        }
+        _ => panic!("unknown operator {o}"),
+    })
+}
+
+// ---- steps
+
+/// The variable that an expression gives a value to. In `Init`, variables have no prime.
+fn assigned<'a>(e: &'a Ex, init: bool) -> Option<&'a str> {
+    let K::Op("EQ" | "SET_IN", a) = &e.k else { return None };
+    match &a[0].k {
+        K::Name(n) if init && n.starts_with('v') => Some(n),
+        K::Op("PRIME", x) if !init => Some(x[0].name()),
+        _ => None,
+    }
+}
+
+fn assigns(e: &Ex, init: bool) -> bool {
+    assigned(e, init).is_some()
+        || match &e.k {
+            K::Op("UNCHANGED", _) => true,
+            K::Op(_, a) => a.iter().any(|x| assigns(x, init)),
+            K::Let(_, v, b) => assigns(v, init) || assigns(b, init),
+            K::Lambda(_, b) => assigns(b, init),
+            _ => false,
+        }
+}
+
+/// All ways to extend the partial state `next` so that e holds. e must have the form that `Gen::spec` makes.
+fn extend(e: &Ex, env: &Scope, next: State, init: bool) -> Res<Vec<State>> {
+    let test = |e: &Ex, next: &State| eval(e, env, Some(next)).map(Val::bool);
+    if let Some(n) = assigned(e, init) {
+        let K::Op(o, a) = &e.k else { unreachable!() };
+        let v = eval(&a[1], env, Some(&next))?;
+        let vs = if *o == "SET_IN" { v.set() } else { BTreeSet::from([v]) };
+        return Ok(match next.get(n) {
+            Some(old) if vs.contains(old) => vec![next],
+            Some(_) => vec![],
+            None => vs.into_iter().map(|v| with(&next, n, v)).collect(),
+        });
+    }
+    match &e.k {
+        K::Op("UNCHANGED", a) => Ok(vec![with(&next, a[0].name(), env.get(a[0].name()).clone())]),
+        K::Op("AND", a) => {
+            let mut r = vec![next];
+            for x in a {
+                r = r.into_iter().map(|s| extend(x, env, s, init)).collect::<Res<Vec<_>>>()?.concat();
+            }
+            Ok(r)
+        }
+        K::Op(o, a) if assigns(e, init) => match *o {
+            "OR" => Ok(a.iter().map(|x| extend(x, env, next.clone(), init)).collect::<Res<Vec<_>>>()?.concat()),
+            "IMPLIES" => {
+                let mut r = if test(&a[0], &next)? { vec![] } else { vec![next.clone()] };
+                r.extend(extend(&a[1], env, next, init)?);
+                Ok(r)
+            }
+            "IF_THEN_ELSE" => extend(&a[if test(&a[0], &next)? { 1 } else { 2 }], env, next, init),
+            "EXISTS3" => {
+                let mut r = vec![];
+                for x in eval(&a[1], env, Some(&next))?.set() {
+                    r.extend(extend(&a[2], &Scope::Bind(a[0].name(), &x, env), next.clone(), init)?);
+                }
+                Ok(r)
+            }
+            _ => panic!("an assignment in {o}"),
+        },
+        _ => Ok(if test(e, &next)? { vec![next] } else { vec![] }),
+    }
+}
+
+fn with(s: &State, n: &str, v: Val) -> State {
+    let mut r = s.clone();
+    r.insert(n.into(), v);
+    r
+}
+
+fn initial(spec: &Spec) -> Res<Vec<State>> {
+    extend(&spec.init, &Scope::State(&State::new()), State::new(), true)
+}
+fn successors(spec: &Spec, s: &State) -> Res<Vec<State>> {
+    extend(&spec.next, &Scope::State(s), State::new(), false)
+}
+fn holds(spec: &Spec, s: &State) -> Res<bool> {
+    eval(&spec.inv, &Scope::State(s), None).map(Val::bool)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Answer {
+    Ok,
+    /// `Init` allows no state.
+    Empty,
+    /// After so many steps, and not earlier
+    Violation(usize),
+    Deadlock(usize),
+}
+
+const MAX_STATES: usize = 3000;
+
+pub fn search(spec: &Spec, length: usize) -> Res<Answer> {
+    let few = |s: BTreeSet<State>| if s.len() > MAX_STATES { Err(Stop::TooLarge) } else { Ok(s) };
+    let mut layer = few(initial(spec)?.into_iter().collect())?;
+    if layer.is_empty() {
+        return Ok(Answer::Empty);
+    }
+    for step in 0..=length {
+        for s in &layer {
+            if !holds(spec, s)? {
+                return Ok(Answer::Violation(step));
+            }
+        }
+        if step == length {
+            break;
+        }
+        let mut next = BTreeSet::new();
+        for s in &layer {
+            next.extend(successors(spec, s)?);
+        }
+        layer = few(next)?;
+        if layer.is_empty() {
+            return Ok(Answer::Deadlock(step));
+        }
+    }
+    Ok(Answer::Ok)
+}
+
+/// Is the trace an execution of the spec that ends in a violation, if there should be one?
+pub fn replay(spec: &Spec, trace: &[State], violation: bool) -> Result<(), String> {
+    let again = |e: Stop| format!("the replay stops: {e:?}");
+    let Some(last) = trace.last() else { return Err("the trace is empty".into()) };
+    if !initial(spec).map_err(again)?.contains(&trace[0]) {
+        return Err("the first state is not initial".into());
+    }
+    for (i, s) in trace.windows(2).enumerate() {
+        if !successors(spec, &s[0]).map_err(again)?.contains(&s[1]) {
+            return Err(format!("step {} is not possible", i + 1));
+        }
+    }
+    if violation && holds(spec, last).map_err(again)? {
+        return Err("the last state satisfies the invariant".into());
+    }
+    Ok(())
+}

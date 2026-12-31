@@ -14,4 +14,4 @@ jobs:
       - uses: actions/checkout@v4
       - run: cargo build --release --features gh-release
       - run: cargo test --release --features gh-release
-      - run: python3 tests/fuzz/fuzz.py --bin=target/release/rapalache --count=3000 --seed=${{ github.run_number }}0000
+      - run: cargo run --release -p checks --bin fuzz -- --count=3000 --seed=${{ github.run_number }}0000

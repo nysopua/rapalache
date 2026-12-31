@@ -38,14 +38,15 @@ fi
 echo "== build and tests"
 cargo build --release ${features[@]+"${features[@]}"}
 cargo test --release ${features[@]+"${features[@]}"}
+cargo build --release -p checks
 echo "== $count random specs from seed $seed"
-python3 tests/fuzz/fuzz.py --count="$count" --seed="$seed" --keep=target/fuzz
+target/release/fuzz --count="$count" --seed="$seed" --keep=target/fuzz
 if [ -n "$apalache" ]; then
   echo "== 40 random specs against Apalache"
-  python3 tests/fuzz/fuzz.py --count=40 --seed="$seed" --keep=target/fuzz --apalache="$apalache"
+  target/release/fuzz --count=40 --seed="$seed" --keep=target/fuzz --apalache="$apalache"
 fi
 if [ -n "$mutants" ]; then
   echo "== mistakes on purpose"
-  python3 tests/mutants.py ${features[@]+"${features[@]}"}
+  target/release/mutants ${features[@]+"${features[@]}"}
 fi
 echo "== all checks passed"
