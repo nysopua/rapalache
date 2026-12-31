@@ -291,6 +291,22 @@ fn succeeds(c: &mut Command) -> bool {
     c.output().unwrap_or_else(|e| panic!("{c:?}: {e}")).status.success()
 }
 
+/// What the tests and the random specs say about the code in `dir`.
+fn checks_say(dir: &Path, fuzz: &Path, options: &[String]) -> &'static str {
+    let cargo = |what: &str| {
+        succeeds(Command::new("cargo").arg(what).args(FAST).args(options).current_dir(dir).env_remove("CARGO_TARGET_DIR"))
+    };
+    if !cargo("build") {
+        "OUTDATED, does not compile"
+    } else if !cargo("test") {
+        "noticed by the tests"
+    } else if !succeeds(Command::new(fuzz).args(["--count=1500", "--seed=50000", "--jobs=2"]).current_dir(dir)) {
+        "noticed by random specs"
+    } else {
+        "MISSED"
+    }
+}
+
 /// Tries a mutant in `dir`, which has a copy of the code.
 fn try_one(m: &Mutant, dir: &Path, fuzz: &Path, options: &[String]) -> &'static str {
     let file = dir.join(format!("src/{}.rs", m.file));
@@ -299,16 +315,7 @@ fn try_one(m: &Mutant, dir: &Path, fuzz: &Path, options: &[String]) -> &'static 
         return "OUTDATED, no such code";
     }
     std::fs::write(&file, code.replacen(m.old, m.new, 1)).unwrap();
-    let cargo = |what: &str| succeeds(Command::new("cargo").arg(what).args(FAST).args(options).current_dir(dir));
-    let r = if !cargo("build") {
-        "OUTDATED, does not compile"
-    } else if !cargo("test") {
-        "noticed by the tests"
-    } else if !succeeds(Command::new(fuzz).args(["--count=1500", "--seed=50000", "--jobs=2"]).current_dir(dir)) {
-        "noticed by random specs"
-    } else {
-        "MISSED"
-    };
+    let r = checks_say(dir, fuzz, options);
     std::fs::write(&file, code).unwrap();
     r
 }
@@ -337,6 +344,9 @@ fn main() {
                 for x in ["Cargo.toml", "Cargo.lock", "src", "tests", "checks"] {
                     copy(&root.join(x), &dir.join(x));
                 }
+                // Otherwise a check that fails for another reason would look like a mistake that it notices.
+                let clean = checks_say(&dir, fuzz, options);
+                assert!(clean == "MISSED", "the code without a mistake: {clean}");
                 while let Some(m) = chosen.get(next.fetch_add(1, Ordering::Relaxed)) {
                     let r = try_one(m, &dir, fuzz, options);
                     println!("{r:28}{}", m.name);
