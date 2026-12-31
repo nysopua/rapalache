@@ -183,6 +183,9 @@ impl Run<'_> {
             if let Err(o) = self.note(&vague, true, || "an ASSUME".into()) {
                 return Ok(o);
             }
+            if self.vague_states.is_none() {
+                self.e.cut.clear();
+            }
             self.assert(&b);
         }
         match self.ask(&Bool::from_bool(true), None) {
@@ -418,12 +421,7 @@ impl Run<'_> {
         }
         match found {
             Query::No => {
-                // Without `cut`, this is what was just asked.
-                if !cut.is_empty() {
-                    if let Err(o) = self.note(&bad, false, || format!("the invariant {} after step {step}", inv.name)) {
-                        return Ok(Err(o));
-                    }
-                }
+                // If only `cut` rules a violation out, the invariant or an earlier state is vague there.
                 let vague = and([cond.clone(), vague]);
                 Ok(self.note(&vague, false, || format!("the invariant {} after step {step}", inv.name)))
             }

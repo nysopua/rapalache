@@ -327,12 +327,6 @@ const MUTANTS: &[Mutant] = &[
         new: r#"let whole: Vec<Bool> = cut.iter().map(|_| Bool::from_bool(true)).collect();"#,
     },
     Mutant {
-        name: "no violation because a range is cut off",
-        file: "checker",
-        old: r#"if !cut.is_empty() {"#,
-        new: r#"if false {"#,
-    },
-    Mutant {
         name: "f[x] is the same for all types",
         file: "engine",
         old: r#"let key = (f, x, (!plain).then(|| ty.clone()));"#,
