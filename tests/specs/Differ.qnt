@@ -45,10 +45,25 @@ module Differ {
   val fieldZero = ({ a: 0, b: x }.a * x - 7) / 2 == x / 2
   def zeroOf(a) = a * 0 - 7
   val callZero = zeroOf(x) / 2 == x / 2
-  // But not of these, so that all agree.
+  // All checkers say 3 here, but 4 for two variables.
+  val foldedNegative = (x * 0 - 7) / (y * 0 - 2) == 3
+  // Apalache does not do that here, but rapalache does not know it.
   val onlyIf1 = (if (x < y) -7 else 7) / 2 == x / 2
-  val times1 = (x * 1 + 0) / 2 == x / 2
   val sizeLess = (Set(x, y).size() - 9) / 2 == x / 2
+  // For the element of a set, Apalache can put in the expression that makes it.
+  val mapped = Set(1, 2).map(k => -7).forall(i => i / 2 == x / 2)
+  val member = (-7).in(Set(x).filter(i => i / 2 == x / 2))
+  val sizeMinus = (x + Set(1).size() - (x + 1) - 7) / 2 == x / 2
+  val sameBranches = (if ((if (x < 0) y > 0 else y > 0) == (y > 0)) -7 else x) / 2 == x / 2
+  val staysSmall = x < 9
+  action fromMapped = {
+    nondet i = Set(1, 2).map(k => -7).oneOf()
+    all { x' = if (i / 2 == x / 2) x else 9, y' = y }
+  }
+  // And here it knows that all agree.
+  val times1 = (x * 1 + 0) / 2 == x / 2
+  val minusOther = (x - y + 2) / 2 == x / 2
+  val sameSign = (if (Set(y).contains(x)) 10 else -7) / 2 < 9
   // For TLC, % with a negative divisor is a mistake, also if nothing is left.
   val restExact = (x - 1) % -2 == 0
   val restUnused = x < 0 or x % -2 == 0

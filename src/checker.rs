@@ -167,7 +167,7 @@ pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
     };
     if matches!(first, Outcome::Violation(..) | Outcome::Deadlock(_) | Outcome::Unknown(_)) {
         if !ways.borrow().others.is_empty() && !matches!(first, Outcome::Unknown(_)) {
-            eprintln!("Maybe this is only for Apalache. It has / or % with a negative number, which quint run and TLC round differently");
+            eprintln!("Maybe not every checker finds this. The spec has / or % with a negative number, which they round differently");
         }
         return Ok(first);
     }
@@ -199,6 +199,22 @@ pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
             }
             (Err(Error::Unsupported(e)), _) => return unsupported(format!("{e}\nThis is about / or % with a negative number. In {name}")),
             (Err(Error::Input(e)), _) => return input(format!("{e}\nThis is about / or % with a negative number. In {name}")),
+        }
+    }
+    if ways.borrow().others.contains(&Rounding::Either) && opt.observe.is_empty() {
+        if !opt.quiet {
+            println!("Once more, for numbers that Apalache divides before its search");
+        }
+        ways.borrow_mut().now = Rounding::Either;
+        match check_one(&spec, opt) {
+            Ok(Outcome::NoError | Outcome::TooShort(_) | Outcome::Inductive) => (),
+            Ok(r @ Outcome::Unknown(_)) => return Ok(r),
+            _ => {
+                return unsupported(
+                    "/ or % with a negative number, where the result depends on what Apalache computes before its search: \
+                     -7 / 2 is -3 then, and -4 otherwise. Write the result as a number, or take a part like x * 0 or x - x out",
+                )
+            }
         }
     }
     Ok(first)
@@ -382,6 +398,7 @@ fn check_once(m: &Spec, opt: &Options, assumed: bool, strict: bool, ends: bool) 
     r.e.strict = strict;
     (r.e.asserted, r.e.eager) = (prep.asserted, prep.eager);
     r.e.rounding = spec.ways.borrow().now;
+    r.e.one_value = !opt.observe.is_empty();
 
     let result = r.search(cinit, &assumes, &init, &next, &invs, &props);
     spec.ways.borrow_mut().others.extend(&r.e.other_rounding);
@@ -461,7 +478,10 @@ impl Run<'_> {
             self.e.consts = self.join(all)?;
         }
         for a in assumes {
+            // A choice that makes it true would hide that it can be false.
+            let before = std::mem::replace(&mut self.e.one_value, true);
             let (mut b, mut vague) = self.e.watch(|e| e.holds(a, &None, false, true))?;
+            self.e.one_value = before;
             if self.e.strict {
                 b = and([b, not(&std::mem::replace(&mut vague, Bool::from_bool(false)))]);
             }

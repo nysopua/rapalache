@@ -514,7 +514,7 @@
 75 Differ --no-deadlock --next=same --length=1 --inv=constant
 75 Differ --no-deadlock --next=same --length=1 --inv=constantRest
 75 Differ --no-deadlock --next=same --length=1 --inv=constantNamed
-75 Differ --no-deadlock --next=same --length=1 --inv=constantUp
+12 Differ --no-deadlock --next=same --length=1 --inv=constantUp
 75 Differ --no-deadlock --next=same --length=1 --inv=constantOnly
 75 Differ --no-deadlock --next=same --length=1 --inv=zeroTimes
 75 Differ --no-deadlock --next=same --length=1 --inv=zeroRest
@@ -531,9 +531,19 @@
 75 Differ --no-deadlock --next=same --length=1 --inv=sizeZero
 75 Differ --no-deadlock --next=same --length=1 --inv=fieldZero
 75 Differ --no-deadlock --next=same --length=1 --inv=callZero
-0 Differ --no-deadlock --next=same --length=1 --inv=onlyIf1
+75 Differ --no-deadlock --next=same --length=1 --inv=foldedNegative
+75 Differ --no-deadlock --next=same --length=1 --inv=mapped
+75 Differ --no-deadlock --next=same --length=1 --inv=member
+75 Differ --no-deadlock --next=same --length=1 --inv=sizeMinus
+75 Differ --no-deadlock --next=same --length=1 --inv=sameBranches
+75 Differ --no-deadlock --next=fromMapped --length=1 --inv=staysSmall
+75 Differ --next=same --length=1 --observation=zeroTimes
+75 DifferAssume --inv=fine
+0 Differ --no-deadlock --next=same --length=1 --inv=minusOther
+0 Differ --no-deadlock --next=same --length=1 --inv=sameSign
+75 Differ --no-deadlock --next=same --length=1 --inv=onlyIf1
 0 Differ --no-deadlock --next=same --length=1 --inv=times1
-0 Differ --no-deadlock --next=same --length=1 --inv=sizeLess
+75 Differ --no-deadlock --next=same --length=1 --inv=sizeLess
 75 Differ --no-deadlock --next=same --length=1 --inv=restExact
 0 Differ --no-deadlock --next=same --length=1 --inv=restUnused
 0 Differ --no-deadlock --next=same --length=1 --inv=power

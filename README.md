@@ -101,9 +101,9 @@ such a value. A condition such as `x \in DOMAIN f` before `f[x]` avoids this.
 - **`/` and `%` with a negative number.** `-7 / 2` is -3 in `quint run` and -4 in TLC. `7 / -2` is -4 in TLC and -3 in the others. Apalache says -4 for
   `x / 2` with x = -7. If a spec can have such a division, rapalache checks it once for each way to round. So "no error" holds for all of them. If only one
   way gives a violation, the result says which one. An observation has to be reached for each of them.
-  `7 % -2`, where TLC stops, is refused if the result depends on it. A division of two constants such as `-7 / 2` is always refused, since Apalache rounds
-  only some of them to 0. Write the result as a number. The same goes for an expression with a variable
-  that Apalache could turn into a number before its search, such as `(x * 0 - 7) / 2` or `(if (x == x) -7 else x) / 2`. In doubt, it is refused, too.
+  `7 % -2`, where TLC stops, is refused if the result depends on it. What Apalache can turn into a number
+  before its search, such as `-7 / 2` or `(x * 0 - 7) / 2`, it rounds to 0 (-3) instead. rapalache does not guess which divisions these are. It asks if the
+  result is the same for both ways, and refuses the spec if it is not. Then it helps to write the result as a number.
   In TLA+, `\div` and `%` are only as in Apalache, see below.
 - **`nondet` in a value**, such as an invariant or the condition of an `if`. `quint run` picks one element, and Apalache and TLC ask if there is one
   that makes the value true. So "no error" could hide that the other elements break it. This is refused. Use `nondet` in an action, where each element
@@ -200,7 +200,8 @@ The original is the referee: expected results come from Apalache, never from rap
 - A temporal property is also violated if the first steps break it whatever comes after them. Apalache needs a loop, so it
   misses that `[](x < 3)` is wrong for a counter that only grows. It can also need more steps to see that something comes again in a loop.
 - Quantifiers can have temporal operators inside.
-- `\div` and `%` are the Euclidean ones of SMT-LIB, **as in Apalache**. For a negative divisor, they differ from those of TLA+.
+- `\div` and `%` are the Euclidean ones of SMT-LIB, **as in Apalache**. For a negative divisor, they differ from those of TLA+. But if Apalache computes a number before its search,
+  it says that `-7 \div 2` is -3. This is not what TLA+ says, and rapalache says -4.
 
 `quint verify --observation` also checks the invariants, and stops at a violation. rapalache answers one question at a time, so it refuses `--observation` with `--inv` or `--temporal`.
 
