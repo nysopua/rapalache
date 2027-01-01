@@ -1,6 +1,7 @@
 //! Puts mistakes into a copy of the code, one at a time, and checks that the tests or the random specs notice each.
 //!
-//! Add a mutant here for each new kind of rule. `--only=WORD` tries only the mutants with this word in their name.
+//! Add a mutant here for each new kind of rule. `--only=WORD` tries only the mutants with this word in their name,
+//! and `--part=2/8` the second of 8 parts, for several machines.
 //! Other arguments are passed on to cargo, such as `--features gh-release`.
 
 use std::path::{Path, PathBuf};
@@ -1588,10 +1589,28 @@ fn try_one(m: &Mutant, dir: &Path, fuzz: &Path, options: &[String]) -> &'static 
     r
 }
 
+/// `--part=2/8`: every 8th mutant from the second one. All parts together have each mutant once.
+fn part(args: &[String]) -> (usize, usize) {
+    let numbers = |a: &String| {
+        let (i, n) = a["--part=".len()..].split_once('/')?;
+        Some((i.parse().ok()?, n.parse().ok()?)).filter(|(i, n)| (1..=*n).contains(i))
+    };
+    match args {
+        [] => (1, 1),
+        [a] if let Some(x) = numbers(a) => x,
+        _ => {
+            eprintln!("--part needs the number of the part and how many there are, such as --part=2/8");
+            exit(2)
+        }
+    }
+}
+
 fn main() {
     let (only, options): (Vec<String>, Vec<String>) = std::env::args().skip(1).partition(|a| a.starts_with("--only="));
+    let (parts, options): (Vec<String>, Vec<String>) = options.into_iter().partition(|a| a.starts_with("--part="));
+    let (part, of) = part(&parts);
     let chosen: Vec<&Mutant> =
-        MUTANTS.iter().filter(|m| only.iter().all(|o| m.name.contains(&o["--only=".len()..]))).collect();
+        MUTANTS.iter().filter(|m| only.iter().all(|o| m.name.contains(&o["--only=".len()..]))).skip(part - 1).step_by(of).collect();
     if chosen.is_empty() {
         eprintln!("no mutant has this word in its name");
         exit(2);

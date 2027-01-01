@@ -1,0 +1,22 @@
+# Does a check notice each mistake on purpose? One machine needs 90 minutes for all of them, so each of these takes a part.
+name: Mutants
+on:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: mutants-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  mutants:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8]
+    env:
+      READ_ONLY_GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --release -p checks
+      - run: cargo run --release -p checks --bin mutants -- --part=${{ matrix.part }}/8 --features gh-release
