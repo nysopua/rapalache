@@ -39,8 +39,12 @@ Options:
   --length=N       the maximal number of steps, also --max-steps [10]
   --no-deadlock    do not report a deadlock. This is when no execution can go on after some number of steps.
                    A single state without a next one is not reported if another execution goes on, as in Apalache
+  --max-error=N    go on after a violation of an invariant, until there are N of them. Needs --view [1]
+  --view=NAME      with --max-error: an expression about one state. Two violations are only different if it has
+                   another value in one of their states, and one is not reported again with more steps after it
   --timeout=S      a limit for each query to Z3, in seconds [none]
-  --out-itf=FILE   write a counterexample in the Informal Trace Format
+  --out-itf=FILE   write a counterexample in the Informal Trace Format. With --max-error, the next ones are in
+                   FILE with 2, 3, ... before the first dot
   --quiet          print only the outcome
 
 Exit codes: 0 no error up to the length, 12 a violation or a deadlock,
@@ -72,6 +76,8 @@ fn run() -> i32 {
         length: 10,
         deadlock: true,
         timeout: 0,
+        max_error: 1,
+        view: None,
         quiet: false,
     };
     let (mut file, mut out, mut main, mut init, mut next, mut config) = (None, None, None, None, None, None);
@@ -103,6 +109,8 @@ fn run() -> i32 {
             "--config" => config = Some(text()),
             "--cinit" => opt.cinit = Some(text()),
             "--length" | "--max-steps" => opt.length = num() as usize,
+            "--max-error" => opt.max_error = num() as usize,
+            "--view" => opt.view = Some(text()),
             "--timeout" => opt.timeout = num(),
             "--out-itf" => out = Some(text()),
             "--no-deadlock" if matches!(v, None | Some("1" | "true")) => opt.deadlock = false,
@@ -122,12 +130,24 @@ fn run() -> i32 {
     if !opt.observe.is_empty() && opt.inductive.is_some() {
         usage("--observation searches for a state, and --inductive-invariant needs none. Use them in two runs.");
     }
+    if opt.max_error == 0 {
+        usage("--max-error needs a positive number.");
+    }
+    if opt.max_error > 1 && opt.view.is_none() {
+        usage("--max-error needs --view, which says when two errors are different.");
+    }
+    if opt.max_error > 1 && (!opt.observe.is_empty() || opt.inductive.is_some()) {
+        usage("--max-error is for the invariants of --inv, without --observation and --inductive-invariant.");
+    }
     let qnt = file.ends_with(".qnt");
     if main.is_some() && !qnt {
         usage("--main is only for .qnt files.");
     }
     if config.is_some() && qnt {
         usage("--config is only for the JSON of a TLA+ spec.");
+    }
+    if opt.view.is_some() && qnt {
+        usage("--view is only for JSON files, not for .qnt files.");
     }
     if qnt {
         return run_qnt(&Spec { file, main, init, next }, &opt, out.as_deref());
@@ -196,15 +216,22 @@ fn use_config(file: &str, m: &mut ir::Module, opt: &mut Options, other_names: bo
 
 /// Prints the outcome for one module, and gives the exit code.
 fn report(result: Result<Outcome, ir::Error>, opt: &Options, inv: bool, out: Option<&str>) -> i32 {
-    let save = |t| {
+    let save_as = |t, n: usize| {
         itf::print(t);
         if let Some(o) = out {
-            match std::fs::write(o, format!("{:#}\n", itf::itf(t))) {
+            let mut path = std::path::PathBuf::from(o);
+            if let (Some(name), true) = (path.file_name().and_then(|n| n.to_str()), n > 1) {
+                let (start, end) = name.split_at(name.find('.').unwrap_or(name.len()));
+                path.set_file_name(format!("{start}{n}{end}"));
+            }
+            let o = path.display();
+            match std::fs::write(&path, format!("{:#}\n", itf::itf(t))) {
                 Ok(()) => println!("The trace is in {o}"),
                 Err(e) => eprintln!("Cannot write {o}: {e}"),
             }
         }
     };
+    let save = |t| save_as(t, 1);
     // What was not checked, for a search that says nothing about errors.
     let only = "Invariants and deadlocks were not checked, because of --observation.";
     match result {
@@ -246,6 +273,17 @@ fn report(result: Result<Outcome, ir::Error>, opt: &Options, inv: bool, out: Opt
         Ok(Outcome::Violation(t, what)) => {
             save(&t);
             println!("The outcome is: Error ({what})");
+            12
+        }
+        Ok(Outcome::Violations(all, why)) => {
+            for (i, (t, what)) in all.iter().enumerate() {
+                println!("Error {}: {what}", i + 1);
+                save_as(t, i + 1);
+            }
+            if let Some(w) = why {
+                println!("There can be more errors, because the search ended early. {w}");
+            }
+            println!("Found {} error(s)\nThe outcome is: Error", all.len());
             12
         }
         Ok(Outcome::Deadlock(t)) => {

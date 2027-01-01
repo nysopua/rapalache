@@ -300,6 +300,7 @@ pub fn module(s: &Spec, obs: Option<&Ex>, history: History) -> J {
     }
     ds.push(if history == History::No { j.decl("Inv", &s.inv) } else { with_history(&s.inv, &s.vars, history, &mut j) });
     ds.extend(s.prop.iter().map(|e| j.decl("Prop", e)));
+    ds.extend(s.vars.iter().map(|(n, t)| j.decl(&format!("View_{n}"), &name(t, n))));
     ds.extend(s.ind.iter().map(|e| j.decl("Ind", e)));
     ds.extend(j.general);
     json!({"name": "ApalacheIR", "version": "1.0", "description": "https://apalache-mc.org/docs/adr/005adr-json.html",

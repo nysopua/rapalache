@@ -989,6 +989,36 @@ pub fn search(spec: &Spec, length: usize) -> Res<Answer> {
     Ok(Answer::Ok)
 }
 
+/// How many violations `--max-error` finds with a variable as the view: two of them are different if the variable has other values on the
+/// way, and one is not counted again with more steps.
+pub fn count_violations(spec: &Spec, length: usize, view: &str) -> Res<usize> {
+    let mut count = 0;
+    let mut layer: BTreeSet<(Vec<Val>, State)> = initial(spec)?.into_iter().map(|s| (vec![s[view].clone()], s)).collect();
+    for step in 0..=length {
+        let mut wrong = BTreeSet::new();
+        for (path, s) in &layer {
+            if !holds(spec, s)? {
+                wrong.insert(path.clone());
+            }
+        }
+        count += wrong.len();
+        layer.retain(|(path, _)| !wrong.contains(path));
+        if step == length {
+            break;
+        }
+        let mut next = BTreeSet::new();
+        for (path, s) in &layer {
+            let longer = |n: State| (path.iter().chain([&n[view]]).cloned().collect(), n);
+            next.extend(successors(spec, s)?.into_iter().map(longer));
+            if next.len() > MAX_STATES {
+                return Err(Stop::TooLarge);
+            }
+        }
+        layer = next;
+    }
+    Ok(count)
+}
+
 /// The states that satisfy the inductive invariant, whether an execution reaches them or not.
 fn inductive_states(spec: &Spec, ind: &Ex) -> Res<BTreeSet<State>> {
     let all = states(ind, spec)?;

@@ -10,6 +10,7 @@ fn compare(dir: &str, at_least: usize) {
     let list = std::fs::read_to_string(format!("{dir}/expected.txt")).unwrap();
     let (mut n, mut bad) = (0, vec![]);
     for line in list.lines().filter(|l| !l.starts_with('#')) {
+        let (line, errors) = line.split_once(" # ").map_or((line, None), |(l, n)| (l, n.strip_suffix(" errors")));
         let mut w = line.split(' ');
         let (want, spec) = (w.next().unwrap().parse::<i32>().unwrap(), w.next().unwrap());
         let r = Command::new(env!("CARGO_BIN_EXE_rapalache"))
@@ -20,7 +21,8 @@ fn compare(dir: &str, at_least: usize) {
             .output()
             .unwrap();
         n += 1;
-        if r.status.code() != Some(want) {
+        let count = errors.map(|n| format!("Found {n} error(s)"));
+        if r.status.code() != Some(want) || count.is_some_and(|c| !String::from_utf8_lossy(&r.stdout).contains(&c)) {
             bad.push(format!("{line}: {:?} {}", r.status.code(), String::from_utf8_lossy(&r.stderr)));
         }
     }
@@ -30,7 +32,7 @@ fn compare(dir: &str, at_least: usize) {
 
 #[test]
 fn same_results_as_apalache() {
-    compare("apalache", 105);
+    compare("apalache", 140);
 }
 
 /// The examples of Quint, compiled by `quint`.
@@ -57,7 +59,7 @@ fn always_is_an_invariant() {
     for dir in ["apalache", "specs"] {
         let list = std::fs::read_to_string(format!("{tests}/{dir}/expected.txt")).unwrap();
         // 255 is for a temporal property as an invariant. Inside of [], it is fine. An inductive invariant starts from other states.
-        for line in list.lines().filter(|l| !l.starts_with('#') && !l.starts_with("255") && !l.contains("--inductive") && !l.contains("--config")) {
+        for line in list.lines().filter(|l| !l.starts_with('#') && !l.starts_with("255") && !l.contains("--inductive") && !l.contains("--config") && !l.contains("--view")) {
             let words: Vec<&str> = line.split(' ').collect();
             let Some(inv) = words.iter().find_map(|w| w.strip_prefix("--inv=")).filter(|i| !i.contains(',')) else { continue };
             let mut j: J = serde_json::from_str(&std::fs::read_to_string(format!("{tests}/{dir}/{}.json", words[1])).unwrap()).unwrap();
@@ -173,4 +175,14 @@ fn configuration_is_not_ignored() {
     run(&format!("{names} PROPERTY AlwaysBelow"), "--inductive-invariant=Ind", 255, "temporal property");
     run(&format!("{names} CHECK_DEADLOCK TRUE CHECK_DEADLOCK FALSE"), "--inv=Below", 255, "CHECK_DEADLOCK");
     std::fs::remove_file(&file).unwrap();
+}
+
+/// A value that TLA+ does not specify could be another one each time, and then the same violation would count again.
+#[test]
+fn view_has_one_value() {
+    let spec = format!("{}/tests/specs/Views.json", env!("CARGO_MANIFEST_DIR"));
+    let options = ["check", "--cinit=CInit", "--length=2", "--inv=Small", "--view=VOutside", "--max-error=100"];
+    let r = Command::new(env!("CARGO_BIN_EXE_rapalache")).args(options).arg(spec).output().unwrap();
+    assert_eq!(r.status.code(), Some(75));
+    assert!(String::from_utf8_lossy(&r.stderr).contains("a --view with a value that TLA+ does not specify"));
 }

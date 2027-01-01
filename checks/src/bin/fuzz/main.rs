@@ -281,6 +281,23 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
             }
         }
     }
+    if result == "violation" && bad.is_none() && o.apalache.is_none() && seed % 2 == 0 {
+        const MOST: usize = 40;
+        let view = &spec.vars[seed as usize / 2 % spec.vars.len()].0;
+        if let Ok(want) = search::count_violations(&spec, length, view) {
+            let mut c = Command::new(&o.bin);
+            c.args(["check", "--quiet", "--timeout=20", "--inv=Inv"]).args(&args).args((!spec.deadlock).then_some("--no-deadlock"));
+            c.args([format!("--view=View_{view}"), format!("--max-error={MOST}")]);
+            let Some(q) = run(&mut c, Duration::from_secs(60)) else { return ("timeout".into(), None) };
+            let text = String::from_utf8_lossy(&q.stdout);
+            result += " with a count";
+            // An `assert` can fail after them, which ends the search.
+            let got = text.lines().filter(|l| l.ends_with(": Inv is violated")).count();
+            if q.status.code() != Some(12) || got != want.min(MOST) {
+                bad = Some(format!("there are {want} violations with another {view}, rapalache: {}", tail(&q.stdout)));
+            }
+        }
+    }
     if let (Some(apalache), None, "ok" | "violation" | "deadlock") = (&o.apalache, &bad, got) {
         let out = dir.join(format!("{seed}.out"));
         let ask = |length: usize| {

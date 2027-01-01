@@ -8,6 +8,7 @@
 //! term, and Z3 shares equal terms. The only new constants are those for choices, so that a translation cannot
 //! constrain the solver by accident.
 
+use crate::checker::Value;
 use crate::ir::*;
 use crate::prep::{has_assert, mentions, ANY, ASSERT, FOLD_RIGHT, GEN, QUOTIENT, RANGE, REMAINDER, REPLACE, SLICE, TAIL};
 use crate::trans::ONE_ARM;
@@ -493,6 +494,47 @@ impl Engine {
     }
 
     // -------------------------------------------- equality and membership
+
+    /// Does the cell have this value?
+    pub fn is(&self, id: Id, v: &Value) -> Res<Bool> {
+        let all = |xs: &[Id], vs: &[Value]| xs.iter().zip(vs).map(|(x, v)| self.is(*x, v)).collect::<Res<Vec<_>>>();
+        let number = |n: &str| n.parse::<Int>().or_else(|_| unsupported("a view with a number that Z3 does not give"));
+        let text = |s: &str| match self.strings.iter().position(|x| x == s) {
+            Some(i) => Ok(Int::from_i64(i as i64)),
+            None => number(s.strip_prefix("unknown_").unwrap_or("-1")),
+        };
+        // For each element on one side, there is one on the other.
+        let same = |es: Vec<(Bool, Vec<Bool>)>, n: usize| {
+            let known = es.iter().map(|(g, is)| or([not(g), or(is.iter().cloned())])).collect::<Vec<_>>();
+            let there = (0..n).map(|i| or(es.iter().map(|(g, is)| and([g.clone(), is[i].clone()])))).collect::<Vec<_>>();
+            and(known.into_iter().chain(there))
+        };
+        Ok(match (self.cell(id), v) {
+            (V::B(b), Value::Bool(v)) => if *v { b.clone() } else { not(b) },
+            (V::I(i), Value::Int(v)) => i.eq(number(v)?),
+            (V::S(i), Value::Str(v)) => i.eq(text(v)?),
+            (V::Tup(xs), Value::Tup(vs)) => and(all(xs, vs)?),
+            (V::Rec(xs), Value::Rec(vs)) => and(xs.iter().zip(vs).map(|(x, v)| self.is(x.1, &v.1)).collect::<Res<Vec<_>>>()?),
+            (V::Set(es), Value::Set(vs)) => {
+                let one = |(e, g): &(Id, Bool)| Ok((g.clone(), vs.iter().map(|v| self.is(*e, v)).collect::<Res<Vec<_>>>()?));
+                same(es.iter().map(one).collect::<Res<_>>()?, vs.len())
+            }
+            (V::Fun(ps), Value::Fun(vs)) => {
+                let pair = |k: Id, x: Id, v: &(Value, Value)| Ok(and([self.is(k, &v.0)?, self.is(x, &v.1)?]));
+                let one = |(k, x, g): &(Id, Id, Bool)| Ok((g.clone(), vs.iter().map(|v| pair(*k, *x, v)).collect::<Res<Vec<_>>>()?));
+                same(ps.iter().map(one).collect::<Res<_>>()?, vs.len())
+            }
+            (V::Seq(xs, n), Value::Seq(vs)) if vs.len() <= xs.len() => {
+                and([n.eq(Int::from_u64(vs.len() as u64))].into_iter().chain(all(xs, vs)?))
+            }
+            (V::Seq(..), Value::Seq(_)) => Bool::from_bool(false),
+            (V::Variant(i, xs), Value::Variant(tag, v)) => match xs.iter().find(|x| *x.0 == **tag) {
+                Some(x) => and([i.eq(text(tag)?), self.is(x.1, v)?]),
+                None => Bool::from_bool(false),
+            },
+            _ => return unsupported("a view with an infinite set, or with a set such as SUBSET S or [S -> T]"),
+        })
+    }
 
     pub fn equal(&mut self, a: Id, b: Id) -> Res<Bool> {
         if a == b {

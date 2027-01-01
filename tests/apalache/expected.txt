@@ -140,3 +140,7 @@
 255 Bug2750 --config=configs/Bug2750.cfg
 0 Test2750 --config=configs/Test2750.cfg
 0 Test1623 --length=3 --config=configs/Test1623.cfg --inv=Inv
+12 View --inv=Inv --max-error=50 --view=View1 # 37 errors
+12 View2 --inv=Inv --max-error=50 --view=View1 # 20 errors
+255 View2 --inv=Inv --max-error=10
+12 Test1305 --inv=Inv --view=View --max-error=10 # 10 errors

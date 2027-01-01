@@ -28,6 +28,10 @@ pub struct Options {
     pub deadlock: bool,
     /// For each query to Z3, in seconds. 0 means no limit.
     pub timeout: u32,
+    /// Goes on after a violation of an invariant, until there are this many. Needs `view`.
+    pub max_error: usize,
+    /// Two counterexamples are different if this expression has another value in one of their states.
+    pub view: Option<String>,
     pub quiet: bool,
 }
 
@@ -40,6 +44,8 @@ pub enum Outcome {
     Inductive,
     /// The text says what is violated.
     Violation(Trace, String),
+    /// Only with `Options::max_error`: what is violated, and why the search ended before it was complete, if it did.
+    Violations(Vec<(Trace, String)>, Option<String>),
     Deadlock(Trace),
     /// The last state satisfies the definition with this place in `Options::observe`. If no execution of up to `length` steps
     /// has such a state, the outcome is `NoError` or `TooShort`.
@@ -132,7 +138,14 @@ struct Run<'a> {
     mistakes: Option<Mistakes>,
     /// During a question about loops: when the last state is the same as each of the earlier ones.
     loops: Vec<Bool>,
+    /// Only to find more than one violation. Each state has the value of this expression as `VIEW`.
+    view: Option<E>,
+    found: Vec<(Trace, String)>,
+    /// The value of `view` in each state of a violation
+    seen: Vec<Vec<Value>>,
 }
+
+const VIEW: &str = "rapalache!View";
 
 /// An invariant, split into its conjuncts, with the variables that it reads.
 struct Inv {
@@ -167,7 +180,7 @@ pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
         }
         r => r?,
     };
-    if matches!(first, Outcome::Violation(..) | Outcome::Deadlock(_) | Outcome::Unknown(_)) {
+    if matches!(first, Outcome::Violation(..) | Outcome::Violations(..) | Outcome::Deadlock(_) | Outcome::Unknown(_)) {
         if !ways.borrow().others.is_empty() && !matches!(first, Outcome::Unknown(_)) {
             eprintln!("Maybe not every checker finds this. The spec has / or % with a negative number, which they round differently");
         }
@@ -187,6 +200,10 @@ pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
         let r = check_one(&spec, opt);
         match (r, &first) {
             (Ok(Outcome::Violation(t, what)), _) => return Ok(Outcome::Violation(t, format!("{what}. In {name}"))),
+            (Ok(Outcome::Violations(all, why)), _) => {
+                let all = all.into_iter().map(|(t, what)| (t, format!("{what}. In {name}"))).collect();
+                return Ok(Outcome::Violations(all, why));
+            }
             (Ok(Outcome::Observed(_, i)), Outcome::Observed(_, j)) if i == *j => (),
             (Ok(Outcome::NoError | Outcome::TooShort(_) | Outcome::Inductive), x) if !matches!(x, Outcome::Observed(..)) => (),
             (Ok(r @ (Outcome::Deadlock(_) | Outcome::Unknown(_))), _) => {
@@ -209,6 +226,9 @@ pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
 fn check_one(m: &Spec, opt: &Options) -> Res<Outcome> {
     if !opt.observe.is_empty() && !(opt.inv.is_empty() && opt.temporal.is_empty() && opt.inductive.is_none()) {
         return input("a search for an observation checks no invariants and no temporal properties");
+    }
+    if opt.max_error > 1 && (!opt.observe.is_empty() || opt.inductive.is_some() || opt.view.is_none()) {
+        return input("more than one error needs --view, and no --observation or --inductive-invariant");
     }
     match &opt.inductive {
         Some(i) => check_inductive(m, opt, i),
@@ -388,6 +408,17 @@ fn check_once(m: &Spec, opt: &Options, assumed: bool, strict: bool, ends: bool) 
         props.push(Property::new(n, &e, &names)?);
     }
 
+    let view = match &opt.view {
+        Some(v) => {
+            let e = prep.operator(v)?;
+            if has_prime(&e) || has_gen(&e) {
+                return input(format!("the view {v} has to be about one state, without Gen"));
+            }
+            Some(e).filter(|_| opt.max_error > 1)
+        }
+        None => None,
+    };
+
     let solver = Solver::new();
     let mut p = Params::new();
     if opt.timeout > 0 {
@@ -398,6 +429,7 @@ fn check_once(m: &Spec, opt: &Options, assumed: bool, strict: bool, ends: bool) 
     let mut r = Run {
         opt, assumed, e: Engine::default(), solver, path: vec![], vars: m.vars.clone(), consts: m.consts.clone(),
         vague_states: None, vague_inv: None, no_loop: None, mistakes: None, way_back: true, ends, loops: vec![],
+        view, found: vec![], seen: vec![],
     };
     r.e.variants = m.variants();
     r.e.strict = strict;
@@ -405,10 +437,23 @@ fn check_once(m: &Spec, opt: &Options, assumed: bool, strict: bool, ends: bool) 
     r.e.rounding = spec.ways.borrow().now;
 
     let result = r.search(cinit, &assumes, &init, &next, &invs, &props);
+    if !r.found.is_empty() {
+        let why = match result {
+            Ok(Outcome::Violation(t, what)) => {
+                r.found.push((t, what));
+                None
+            }
+            Ok(Outcome::Unknown(w)) => Some(format!("Z3 gave up: {w}")),
+            Err(e) => Some(e.to_string()),
+            // A deadlock comes after the violations. As in Apalache, it is not reported then.
+            Ok(_) => None,
+        };
+        return Ok((Outcome::Violations(r.found, why), false));
+    }
     spec.ways.borrow_mut().others.extend(&r.e.other_rounding);
     // A violation is real (see `Engine::cut`), but without one, there can be others that need the values that are missing.
     let vague = match &result {
-        Ok(Outcome::Violation(..) | Outcome::Observed(..) | Outcome::Unknown(_)) | Err(Error::Unsupported(_)) => None,
+        Ok(Outcome::Violation(..) | Outcome::Violations(..) | Outcome::Observed(..) | Outcome::Unknown(_)) | Err(Error::Unsupported(_)) => None,
         Ok(Outcome::Deadlock(_)) | Err(_) => r.vague_states,
         Ok(Outcome::NoError | Outcome::TooShort(_) | Outcome::Inductive) => r.vague_states.or(r.vague_inv),
     };
@@ -873,7 +918,30 @@ impl Run<'_> {
             if cond.as_bool() == Some(false) {
                 continue;
             }
-            let next = std::mem::take(&mut self.e.next);
+            let mut next = std::mem::take(&mut self.e.next);
+            if let (Some(view), false) = (self.view.clone(), constants) {
+                let old = std::mem::replace(&mut self.e.cur, next.clone());
+                let cuts = self.e.cut.len();
+                // `strict` also notes numbers that are not specified.
+                let (strict, guessed) = (std::mem::replace(&mut self.e.strict, true), self.e.guessed);
+                let value = self.e.watch(|e| e.eval(&view, &None));
+                (self.e.strict, self.e.guessed) = (strict, guessed);
+                let cut = self.e.cut.split_off(cuts);
+                self.e.cur = old;
+                let (value, vague) = value?;
+                // Otherwise the solver could choose another value for the same states, and find the same violation again.
+                match self.ask(&and([cond.clone(), or(cut.into_iter().chain([vague]))]), None) {
+                    Query::No => (),
+                    Query::Yes(_) => {
+                        return unsupported(
+                            "a --view with a value that TLA+ does not specify, such as f[x] for an x outside of the domain, Head(<<>>), a division by 0, \
+                             or a CHOOSE without a witness or with several of them. A condition before it helps, such as IF x \\in DOMAIN f THEN f[x] ELSE ...",
+                        );
+                    }
+                    Query::Unknown(w) => return Ok(Err(Outcome::Unknown(w))),
+                }
+                next.insert(VIEW.into(), value);
+            }
             let last = if constants { None } else { Some(&next) };
             match self.ask(&cond, last) {
                 Query::Yes(_) => (),
@@ -881,13 +949,29 @@ impl Run<'_> {
                 Query::Unknown(w) => return Ok(Err(Outcome::Unknown(w))),
             }
             for (i, inv) in invs.iter().enumerate() {
-                if let Err(o) = self.check_inv(step, no, i, inv, &cond, &next)? {
-                    return Ok(Err(o));
+                loop {
+                    let new = self.not_seen(&next)?;
+                    match self.check_inv(step, no, i, inv, &and([cond.clone(), new]), &next)? {
+                        Ok(()) => break,
+                        Err(Outcome::Violation(t, what)) if self.found.len() + 1 < self.opt.max_error => {
+                            self.seen.push(t.states.iter().map(|s| s[VIEW].clone()).collect());
+                            self.found.push((t, what));
+                        }
+                        Err(o) => return Ok(Err(o)),
+                    }
                 }
             }
             on.push(Enabled { cond, next });
         }
         Ok(Ok(on))
+    }
+
+    /// Is the execution up to `next` different from those in `seen`, and does it not go on from one of them?
+    fn not_seen(&mut self, next: &State) -> Res<Bool> {
+        let views: Vec<Id> = if self.seen.is_empty() { vec![] } else { self.path.iter().chain([next]).map(|s| s[VIEW]).collect() };
+        let same = |x: &Vec<Value>| x.iter().zip(&views).map(|(v, id)| self.e.is(*id, v)).collect::<Res<Vec<_>>>();
+        let seen = self.seen.iter().map(same).collect::<Res<Vec<_>>>()?;
+        Ok(and(seen.into_iter().map(|x| not(&and(x)))))
     }
 
     fn check_inv(&mut self, step: usize, no: usize, i: usize, inv: &Inv, cond: &Bool, next: &State) -> Res<Result<(), Outcome>> {

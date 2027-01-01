@@ -230,6 +230,8 @@ impl Resolver<'_> {
             length: 0,
             deadlock: false,
             timeout: opt.timeout,
+            max_error: 1,
+            view: None,
             quiet: true,
         };
         match check(&m, &opt) {

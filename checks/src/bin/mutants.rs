@@ -1410,6 +1410,66 @@ const MUTANTS: &[Mutant] = &[
         old: r#""INVARIANT" | "INVARIANTS" => r.inv.extend(p.names(&key)?),"#,
         new: r#""INVARIANT" | "INVARIANTS" => r.inv.extend(p.names(&key)?.into_iter().take(1)),"#,
     },
+    Mutant {
+        name: "several violations, then no error",
+        file: "checker",
+        old: r#"if !r.found.is_empty() {"#,
+        new: r#"if !r.found.is_empty() && !matches!(result, Ok(Outcome::NoError | Outcome::TooShort(_))) {"#,
+    },
+    Mutant {
+        name: "the same violation is found again",
+        file: "checker",
+        old: r#"Ok(and(seen.into_iter().map(|x| not(&and(x)))))"#,
+        new: r#"let _ = seen; Ok(and([]))"#,
+    },
+    Mutant {
+        name: "two violations differ only if all states differ",
+        file: "checker",
+        old: r#"Ok(and(seen.into_iter().map(|x| not(&and(x)))))"#,
+        new: r#"Ok(and(seen.into_iter().map(|x| not(&or(x)))))"#,
+    },
+    Mutant {
+        name: "several violations: a smaller set is the same",
+        file: "engine",
+        old: r#"and(known.into_iter().chain(there))"#,
+        new: r#"{ let _ = there; and(known) }"#,
+    },
+    Mutant {
+        name: "several violations: a larger set is the same",
+        file: "engine",
+        old: r#"and(known.into_iter().chain(there))"#,
+        new: r#"{ let _ = known; and(there) }"#,
+    },
+    Mutant {
+        name: "several violations: functions with the same domain are the same",
+        file: "engine",
+        old: r#"Ok(and([self.is(k, &v.0)?, self.is(x, &v.1)?]))"#,
+        new: r#"{ self.is(x, &v.1)?; self.is(k, &v.0) }"#,
+    },
+    Mutant {
+        name: "several violations: the start of a sequence is the same",
+        file: "engine",
+        old: r#"and([n.eq(Int::from_u64(vs.len() as u64))].into_iter().chain(all(xs, vs)?))"#,
+        new: r#"{ let _ = n; and(all(xs, vs)?) }"#,
+    },
+    Mutant {
+        name: "several violations: the tag of a variant does not matter",
+        file: "engine",
+        old: r#"Some(x) => and([i.eq(text(tag)?), self.is(x.1, v)?]),"#,
+        new: r#"Some(x) => self.is(x.1, v)?,"#,
+    },
+    Mutant {
+        name: "one violation too many",
+        file: "checker",
+        old: r#"self.found.len() + 1 < self.opt.max_error"#,
+        new: r#"self.found.len() < self.opt.max_error"#,
+    },
+    Mutant {
+        name: "several violations: the view can have any value",
+        file: "checker",
+        old: r#"or(cut.into_iter().chain([vague]))"#,
+        new: r#"{ let _ = (cut, vague); Bool::from_bool(false) }"#,
+    },
 ];
 
 const FAST: [&str; 5] = ["--release", "--config", "profile.release.debug=0", "--config", "profile.release.opt-level=1"];
