@@ -952,6 +952,12 @@ const MUTANTS: &[Mutant] = &[
         new: "(Some(_), _) => steady(y)",
     },
     Mutant {
+        name: "Quint, folded: a product with 0 on the right keeps its variable",
+        file: "engine",
+        old: "(_, Some(i)) => i != 0 && steady(x)",
+        new: "(_, Some(_)) => steady(x)",
+    },
+    Mutant {
         name: "Quint, folded: a difference of the same keeps its variable",
         file: "engine",
         old: "if i != j) || are_apart(f, g, env, consts)",

@@ -517,6 +517,7 @@
 12 Differ --no-deadlock --next=same --length=1 --inv=constantUp
 75 Differ --no-deadlock --next=same --length=1 --inv=constantOnly
 75 Differ --no-deadlock --next=same --length=1 --inv=zeroTimes
+75 Differ --no-deadlock --next=same --length=1 --inv=zeroFirst
 75 Differ --no-deadlock --next=same --length=1 --inv=zeroRest
 75 Differ --no-deadlock --next=same --length=1 --inv=minusSelf
 75 Differ --no-deadlock --next=same --length=1 --inv=minusSum

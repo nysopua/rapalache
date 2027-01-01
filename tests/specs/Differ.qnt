@@ -30,6 +30,7 @@ module Differ {
   val constantOnly = -7 / 2 == -3 or -7 / 2 == -4
   // Apalache makes a number of these first, although they have variables. So it finds a violation of each: -3 is not -4.
   val zeroTimes = (x * 0 - 7) / 2 == x / 2
+  val zeroFirst = (0 * x - 7) / 2 == x / 2
   val zeroRest = (x * 0 - 7) % 2 == x % 2
   val minusSelf = (x - x - 7) / 2 == x / 2
   val minusSum = ((x + y) - (x + y) - 7) / 2 == x / 2
