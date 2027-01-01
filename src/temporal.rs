@@ -11,13 +11,16 @@
 //! the spec (`TableauEncoder`). Here, the value of each part in each state is a term over the states of the execution, so
 //! nothing has to be guessed. This follows Biere et al., "Linear Encodings of Bounded LTL Model Checking" (2006).
 //!
+//! A condition about a step is only allowed in `[][A]_v` and `<><<A>>_v`, as in TLA+. A step that changes nothing always fits the first
+//! one, and never the second. So the answer is the same whether or not such steps come in between, and the last state, which has no
+//! step after it here, never decides one of them.
+//!
 //! What we search for is the *negation* of the property, with all negations moved down to its atoms. So all parts count in
 //! one direction only: if more of them are true, there are more violations.
 
 use crate::engine::*;
 use crate::ir::*;
-use crate::prep::{has_prime, mentions};
-use crate::trans::T;
+use crate::prep::{has_prime, mentions, KEEP_OR, MUST_CHANGE};
 use std::collections::HashSet;
 use std::rc::Rc;
 use z3::ast::Bool;
@@ -50,6 +53,8 @@ enum F {
         neg: bool,
         /// It reads no variable, so it says the same about all states.
         constant: bool,
+        /// It is about a step.
+        step: bool,
     },
     And(Vec<F>),
     Or(Vec<F>),
@@ -74,14 +79,9 @@ enum N {
         env: Env,
         neg: bool,
         constant: bool,
+        step: bool,
         /// For each state. If the atom is about a step, the last state has none.
         at: Vec<Part>,
-        /// If the atom is about a step: what is enough for it, whatever the next state is (see `already`).
-        now: Option<E>,
-        /// `now` in the last state.
-        last: Option<Part>,
-        /// The atom in the last state, with each of the next states that were tried so far (see `N::try_next`).
-        tried: Vec<Part>,
     },
     /// The same in all states.
     Fixed(Bool),
@@ -106,8 +106,6 @@ pub struct Search {
 pub enum Which {
     Sure,
     Maybe,
-    /// Holds or can hold, if the next state after the last one is the one of this number (see `Search::undecided`).
-    Next(usize),
 }
 
 impl Property {
@@ -136,7 +134,7 @@ fn close(e: &E, lets: &[Rc<Def>]) -> E {
     if used.is_empty() { e.clone() } else { mk(e.ty.clone(), K::Let(used, e.clone())) }
 }
 
-/// Does `e` read one of these variables, or the next state? A definition that is not used does not count.
+/// Does `e` read one of these variables? A definition that is not used does not count.
 fn reads_state(e: &E, vars: &HashSet<Rc<str>>) -> bool {
     match &e.k {
         K::Name(n) => vars.contains(n),
@@ -149,8 +147,17 @@ fn reads_state(e: &E, vars: &HashSet<Rc<str>>) -> bool {
             }
             reads_state(b, &vars)
         }
-        K::Op(o, a) => matches!(&**o, "PRIME" | "UNCHANGED" | "STUTTER" | "NO_STUTTER") || a.iter().any(|x| reads_state(x, vars)),
+        K::Op(_, a) => a.iter().any(|x| reads_state(x, vars)),
         _ => false,
+    }
+}
+
+/// The action in `[A]_v` or `<A>_v`, together with what the brackets say. `form` is which of them.
+fn bracket(e: &E, form: &str) -> Option<E> {
+    match &e.k {
+        K::Op(o, a) if &**o == form => Some(a[0].clone()),
+        K::Let(ds, b) => Some(mk(e.ty.clone(), K::Let(ds.clone(), bracket(b, form)?))),
+        _ => None,
     }
 }
 
@@ -158,8 +165,15 @@ fn reads_state(e: &E, vars: &HashSet<Rc<str>>) -> bool {
 fn build(e: &E, neg: bool, lets: &[Rc<Def>], vars: &HashSet<Rc<str>>) -> Res<F> {
     if !is_temporal(e) {
         let body = close(e, lets);
+        if has_prime(&body) {
+            return unsupported(
+                "a condition about a step, such as next(x), in another place than always(A.orKeep(e)) or eventually(A.mustChange(e)) \
+                 (in TLA+: [][A]_e or <><<A>>_e). Its result could depend on steps that change nothing, so TLA+ does not allow it. \
+                 Write always((next(x) > x).orKeep(x)), or always((c implies A).orKeep(e)) with a guard c",
+            );
+        }
         let constant = !reads_state(&body, vars);
-        return Ok(F::Atom { body, neg, constant });
+        return Ok(F::Atom { body, neg, constant, step: false });
     }
     let go = |x: &E, n: bool| build(x, n != neg, lets, vars);
     let one = |x: F, y: F| if neg { F::And(vec![x, y]) } else { F::Or(vec![x, y]) };
@@ -170,9 +184,13 @@ fn build(e: &E, neg: bool, lets: &[Rc<Def>], vars: &HashSet<Rc<str>>) -> Res<F> 
         K::Op(o, a) => (&**o, &a[..]),
         _ => return unsupported("a temporal operator inside of a value"),
     };
+    let part = |x: &E, form: &str| match bracket(x, form) {
+        Some(a) if !is_temporal(&a) => Ok(F::Atom { body: close(&a, lets), neg, constant: false, step: true }),
+        _ => go(x, false),
+    };
     Ok(match (o, a) {
-        (ALWAYS, [x]) => always(go(x, false)?),
-        (EVENTUALLY, [x]) => eventually(go(x, false)?),
+        (ALWAYS, [x]) => always(part(x, KEEP_OR)?),
+        (EVENTUALLY, [x]) => eventually(part(x, MUST_CHANGE)?),
         (LEADS_TO, [x, y]) => always(one(go(x, true)?, eventually(go(y, false)?))),
         ("NOT", [x]) => go(x, true)?,
         ("AND" | "OR", _) => {
@@ -214,64 +232,11 @@ fn build(e: &E, neg: bool, lets: &[Rc<Def>], vars: &HashSet<Rc<str>>) -> Res<F> 
     })
 }
 
-/// A condition about one state that is enough for `e`, or for its negation, whatever the next state is. For example,
-/// `x < 3 /\ x' > x` is certainly false in a state with x = 3. So this can hold in the last state, which has no step after it.
-///
-/// It need not find all such conditions, but may never claim one that some next state contradicts. An operator that reads the next
-/// state and is not listed here is not known, as in `(IF x < 3 THEN x' ELSE 0) > x`. `Search::undecided` finds what is left.
-fn already(e: &E, neg: bool) -> E {
-    if !has_prime(e) {
-        return if neg { op(Ty::Bool, "NOT", vec![e.clone()]) } else { e.clone() };
-    }
-    let both = |x: E, y: E| op(Ty::Bool, "AND", vec![x, y]);
-    let one = |x: E, y: E| op(Ty::Bool, "OR", vec![x, y]);
-    let (o, a) = match &e.k {
-        K::Let(ds, b) if !ds.iter().any(|d| has_prime(&d.body)) => {
-            return mk(Ty::Bool, K::Let(ds.clone(), already(b, neg)));
-        }
-        K::Op(o, a) => (&**o, &a[..]),
-        _ => return boolean(false),
-    };
-    match (o, a) {
-        ("NOT", [x]) => already(x, !neg),
-        ("AND" | "OR", _) => {
-            let o = if (o == "AND") != neg { "AND" } else { "OR" };
-            op(Ty::Bool, o, a.iter().map(|x| already(x, neg)).collect())
-        }
-        ("IMPLIES", [x, y]) if neg => both(already(x, false), already(y, true)),
-        ("IMPLIES", [x, y]) => one(already(x, true), already(y, false)),
-        ("EQUIV" | "EQ" | "NE", [x, y]) if x.ty == Ty::Bool => {
-            let differ = (o == "NE") != neg;
-            one(both(already(x, false), already(y, differ)), both(already(x, true), already(y, !differ)))
-        }
-        ("IF_THEN_ELSE", [c, x, y]) => {
-            let (x, y) = (already(x, neg), already(y, neg));
-            if !has_prime(c) {
-                return op(Ty::Bool, o, vec![c.clone(), x, y]);
-            }
-            let known = one(both(already(c, false), x.clone()), both(already(c, true), y.clone()));
-            one(known, both(x, y))
-        }
-        ("CASE", _) => already(&case_as_or(o, a), neg),
-        // Whatever the guards are, one of the arms counts.
-        ("CASE_OTHER", _) => {
-            let arms = std::iter::once(&a[0]).chain(a[1..].chunks(2).map(|p| &p[1]));
-            one(already(&case_as_or(o, a), neg), op(Ty::Bool, "AND", arms.map(|x| already(x, neg)).collect()))
-        }
-        ("EXISTS3" | "FORALL3", [x, s, p]) if !has_prime(s) => {
-            let o = if (o == "FORALL3") != neg { "FORALL3" } else { "EXISTS3" };
-            op(Ty::Bool, o, vec![x.clone(), s.clone(), already(p, neg)])
-        }
-        _ => boolean(false),
-    }
-}
-
 fn open(f: &F, env: &Env, e: &mut Engine) -> Res<N> {
     let mut all = |fs: &[F]| fs.iter().map(|f| open(f, env, e)).collect::<Res<Vec<_>>>();
     Ok(match f {
-        F::Atom { body, neg, constant } => {
-            let now = has_prime(body).then(|| already(body, *neg));
-            N::Atom { body: body.clone(), env: env.clone(), neg: *neg, constant: *constant, at: vec![], now, last: None, tried: vec![] }
+        F::Atom { body, neg, constant, step } => {
+            N::Atom { body: body.clone(), env: env.clone(), neg: *neg, constant: *constant, step: *step, at: vec![] }
         }
         F::And(fs) => N::And(all(fs)?),
         F::Or(fs) => N::Or(all(fs)?),
@@ -303,46 +268,15 @@ impl N {
             N::Fixed(_) => (),
             N::And(ns) | N::Or(ns) => ns.iter_mut().try_for_each(|n| n.extend(e, path))?,
             N::Always(n) | N::Eventually(n) => n.extend(e, path)?,
-            N::Atom { body, env, neg, at, now, last, tried, .. } => {
-                tried.clear();
-                while at.len() + (now.is_some() as usize) < path.len() {
+            N::Atom { body, env, neg, step, at, .. } => {
+                while at.len() + (*step as usize) < path.len() {
                     let i = at.len();
-                    let next = if now.is_some() { path[i + 1].clone() } else { State::new() };
+                    let next = if *step { path[i + 1].clone() } else { State::new() };
                     at.push(Part::new(e, body, env, *neg, &path[i], next)?);
                 }
-                if let (Some(now), Some(s)) = (now, path.last()) {
-                    *last = Some(Part::new(e, now, env, false, s, State::new())?);
-                }
             }
         }
         Ok(())
-    }
-
-    /// Translates the atoms about a step for the last state of `path`, as if `next` came after it.
-    fn try_next(&mut self, e: &mut Engine, last: &State, next: &State) -> Res<()> {
-        match self {
-            N::Fixed(_) => (),
-            N::And(ns) | N::Or(ns) => ns.iter_mut().try_for_each(|n| n.try_next(e, last, next))?,
-            N::Always(n) | N::Eventually(n) => n.try_next(e, last, next)?,
-            N::Atom { body, env, neg, now, tried, .. } => {
-                if now.is_some() {
-                    tried.push(Part::new(e, body, env, *neg, last, next.clone())?);
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Next states for which this may be false, so that the property holds.
-    fn ways_out(&self, e: &mut Engine) -> Vec<State> {
-        match self {
-            N::Fixed(_) => vec![State::new()],
-            N::Or(ns) => ns.iter().fold(vec![State::new()], |r, n| cross(r, n.ways_out(e))),
-            N::And(ns) => ns.iter().flat_map(|n| n.ways_out(e)).take(MOST).collect(),
-            N::Always(n) | N::Eventually(n) => n.ways_out(e),
-            // The atom holds where `body` is not `neg`.
-            N::Atom { body, env, neg, .. } => ways(body, *neg, env, e),
-        }
     }
 
     /// Is there a part that `found` accepts? It also gets whether the part is inside of `Always` or `Eventually`.
@@ -378,11 +312,8 @@ impl N {
         let b = Bool::from_bool;
         match self {
             N::Fixed(b) => vec![b.clone(); last + 1],
-            N::Atom { at, last: end, .. } => {
-                // The last state may already be enough for an atom about the step after it.
-                let end = end.iter().map(|p| if later { b(true) } else { p.get(Which::Maybe) });
-                at.iter().map(|p| p.get(Which::Maybe)).chain(end).collect()
-            }
+            // Inside of an `Always`, the step after the last state is still missing. Outside, it may change nothing.
+            N::Atom { at, step, .. } => at.iter().map(|p| p.get(Which::Maybe)).chain(step.then(|| b(later))).collect(),
             N::And(ns) => columns(ns.iter().map(|n| n.pending(last, later)).collect(), last + 1, and),
             N::Or(ns) => columns(ns.iter().map(|n| n.pending(last, later)).collect(), last + 1, or),
             N::Always(n) => until_end(n.pending(last, true), b(true), |a, b| and([a, b])),
@@ -395,11 +326,8 @@ impl N {
     fn before(&self, last: usize, w: Which) -> Vec<Bool> {
         match self {
             N::Fixed(b) => vec![b.clone(); last + 1],
-            // The step after the last state is not known, only what holds for all of them.
-            N::Atom { at, last, tried, .. } => {
-                let end = if let Which::Next(i) = w { tried.get(i) } else { last.as_ref() };
-                at.iter().chain(end).map(|p| p.get(w)).collect()
-            }
+            // The step after the last state is not known. It may change nothing, and that violates no property.
+            N::Atom { at, step, .. } => at.iter().map(|p| p.get(w)).chain(step.then(|| Bool::from_bool(false))).collect(),
             N::And(ns) => columns(ns.iter().map(|n| n.before(last, w)).collect(), last + 1, and),
             N::Or(ns) => columns(ns.iter().map(|n| n.before(last, w)).collect(), last + 1, or),
             N::Always(n) if n.constant() => n.before(last, w),
@@ -455,160 +383,9 @@ impl Part {
     fn get(&self, w: Which) -> Bool {
         match w {
             Which::Sure => self.sure.clone(),
-            Which::Maybe | Which::Next(_) => self.maybe.clone(),
+            Which::Maybe => self.maybe.clone(),
         }
     }
-}
-
-/// Not more next states than this are tried.
-const MOST: usize = 24;
-
-/// Each of `a` together with each of `b`. If both have a value for a variable, that of `a` stays.
-fn cross(a: Vec<State>, b: Vec<State>) -> Vec<State> {
-    let join = |x: &State, y: &State| y.iter().chain(x).map(|(n, v)| (n.clone(), *v)).collect();
-    a.iter().flat_map(|x| b.iter().map(move |y| join(x, y))).take(MOST).collect()
-}
-
-/// Values of some variables in the next state that may make `e` equal to `want`. This is only a guess, so that no harm is done
-/// if it is wrong or misses some: each of them is tried. While this runs, the next state is the same as the current one.
-fn ways(e: &E, want: bool, env: &Env, g: &mut Engine) -> Vec<State> {
-    let none = || vec![State::new()];
-    if !has_prime(e) {
-        return none();
-    }
-    let (o, a) = match &e.k {
-        K::Let(ds, b) => return ways(b, want, &bind_defs(env, ds), g),
-        K::Op(o, a) => (&**o, &a[..]),
-        _ => return none(),
-    };
-    let either = |x: Vec<State>, y: Vec<State>| x.into_iter().chain(y).take(MOST).collect::<Vec<_>>();
-    match (o, a) {
-        ("NOT", [x]) => ways(x, !want, env, g),
-        ("AND" | "OR", _) if (o == "AND") == want => a.iter().fold(none(), |r, x| cross(r, ways(x, want, env, g))),
-        ("AND" | "OR", _) => a.iter().flat_map(|x| ways(x, want, env, g)).take(MOST).collect(),
-        ("IMPLIES", [x, y]) => {
-            let (x, y) = (ways(x, !want, env, g), ways(y, want, env, g));
-            if want { either(x, y) } else { cross(x, y) }
-        }
-        ("EQUIV" | "EQ" | "NE", [x, y]) if x.ty == Ty::Bool && !is_next(x) && !is_next(y) => {
-            let same = (o != "NE") == want;
-            let mut pair = |b: bool| cross(ways(x, b, env, g), ways(y, b == same, env, g));
-            either(pair(true), pair(false))
-        }
-        ("IF_THEN_ELSE", [c, x, y]) => {
-            let x = cross(ways(c, true, env, g), ways(x, want, env, g));
-            either(x, cross(ways(c, false, env, g), ways(y, want, env, g)))
-        }
-        ("CASE" | "CASE_OTHER", _) => ways(&case_as_or(o, a), want, env, g),
-        ("EXISTS3" | "FORALL3", [x, s, p]) => {
-            let mut elems = some_elems(s, env, g);
-            if has_prime(s) {
-                // The next state can have others in this set, as in `\E y \in s': s' = s \union {y}`.
-                elems.extend(guess(g, |g| g.anything(&x.ty)));
-            }
-            let x = x.as_name().expect("the preprocessor makes each bound variable a name");
-            let r: Vec<State> = elems.into_iter().flat_map(|c| ways(p, want, &bind(env, x, c), g)).take(MOST).collect();
-            if has_prime(s) { either(steps(s, env, g), r) } else { r }
-        }
-        _ => {
-            let mut r = none();
-            for (x, y) in a.first().zip(a.get(1)).into_iter().flat_map(|(x, y)| [(x, y), (y, x)]) {
-                let Some(n) = next_name(x) else { continue };
-                let mut try_all = |vs: Vec<Id>| r.extend(vs.into_iter().map(|v| State::from([(n.clone(), v)])));
-                if o == "SET_IN" {
-                    try_all(some_elems(y, env, g));
-                } else if x.ty == y.ty {
-                    try_all(guess(g, |g| Ok(vec![g.eval(y, env)?])).unwrap_or_default());
-                    if x.ty == Ty::Int {
-                        try_all(near(y, env, g));
-                    } else if x.ty == Ty::Bool {
-                        try_all(booleans(env, g));
-                    }
-                }
-            }
-            r.extend(steps(e, env, g));
-            r.truncate(MOST);
-            r
-        }
-    }
-}
-
-/// Next states that a step can lead to, whether or not its conditions hold. `next` has the variables that have a value so far.
-fn results(t: &T, env: &Env, next: State, last: &State, g: &mut Engine) -> Vec<State> {
-    let with = |name: &Rc<str>, vs: Vec<Id>| vs.into_iter().map(|v| next.iter().map(|(n, v)| (n.clone(), *v)).chain([(name.clone(), v)]).collect()).collect();
-    // A later part of the step can read what an earlier one gives.
-    g.next = last.iter().chain(&next).map(|(n, v)| (n.clone(), *v)).collect();
-    match t {
-        T::Cond(_) => vec![next],
-        T::Assign(n, e) => with(n, guess(g, |g| Ok(vec![g.eval(e, env)?])).unwrap_or_default()),
-        T::AssignIn(n, s) => with(n, some_elems(s, env, g)),
-        T::And(ts) => ts.iter().fold(vec![next], |r, t| r.into_iter().flat_map(|n| results(t, env, n, last, g)).take(MOST).collect()),
-        T::Exists(x, s, t) => {
-            some_elems(s, env, g).into_iter().flat_map(|c| results(t, &bind(env, x, c), next.clone(), last, g)).take(MOST).collect()
-        }
-        T::Let(ds, t) => results(t, &bind_defs(env, ds), next, last, g),
-    }
-}
-
-/// Some values that can be in a set, whether or not they are in this one
-fn some_elems(s: &E, env: &Env, g: &mut Engine) -> Vec<Id> {
-    let elems = guess(g, |g| g.eval(s, env).and_then(|s| g.elems(s))).unwrap_or_default();
-    elems.into_iter().take(MOST).map(|x| x.0).collect()
-}
-
-fn next_name(e: &E) -> Option<&Rc<str>> {
-    e.as_op().filter(|(o, _)| *o == "PRIME").and_then(|(_, a)| a[0].as_name())
-}
-fn is_next(e: &E) -> bool {
-    next_name(e).is_some()
-}
-
-/// The variables that have a prime in `e`
-fn read_next(e: &E, out: &mut Vec<E>) {
-    match &e.k {
-        K::Op(o, a) if &**o == "PRIME" => out.push(a[0].clone()),
-        K::Op(_, a) => a.iter().for_each(|x| read_next(x, out)),
-        K::Let(ds, b) => {
-            ds.iter().for_each(|d| read_next(&d.body, out));
-            read_next(b, out);
-        }
-        _ => (),
-    }
-}
-
-/// One more or less than now, for each number that has a prime in `e`, and both values of each Boolean
-fn steps(e: &E, env: &Env, g: &mut Engine) -> Vec<State> {
-    let mut names = vec![];
-    read_next(e, &mut names);
-    let mut r = vec![];
-    for v in &names {
-        let values = match v.ty {
-            Ty::Int => near(v, env, g),
-            Ty::Bool => booleans(env, g),
-            _ => continue,
-        };
-        r.extend(values.into_iter().map(|c| State::from([(v.as_name().unwrap().clone(), c)])));
-    }
-    r
-}
-
-fn booleans(env: &Env, g: &mut Engine) -> Vec<Id> {
-    [true, false].iter().filter_map(|b| guess(g, |g| g.eval(&boolean(*b), env))).collect()
-}
-
-/// e + 1 and e - 1
-fn near(e: &E, env: &Env, g: &mut Engine) -> Vec<Id> {
-    let one = mk(Ty::Int, K::Int("1".into()));
-    let by = |o: &str| op(Ty::Int, o, vec![e.clone(), one.clone()]);
-    [by("PLUS"), by("MINUS")].iter().filter_map(|e| guess(g, |g| g.eval(e, env))).collect()
-}
-
-/// A value to try. So it does not matter if it is not specified, or if there is none.
-fn guess<T>(g: &mut Engine, f: impl FnOnce(&mut Engine) -> Res<T>) -> Option<T> {
-    let cuts = g.cut.len();
-    let r = g.watch(f);
-    g.cut.truncate(cuts);
-    r.ok().map(|x| x.0)
 }
 
 /// Joins the rows, place by place.
@@ -650,42 +427,6 @@ impl Search {
     /// The property is violated in `last` steps, whatever comes after them.
     pub fn now(&self, last: usize, w: Which) -> Bool {
         self.negation.before(last, w).swap_remove(0)
-    }
-
-    /// The first `last` steps may violate the property whatever the next state is, although `now` does not show it.
-    ///
-    /// If they do, then with each single next state as well. So this tries some next states, and only where the property is
-    /// violated with all of them, it is not decided. More of them mean fewer refusals, and never a missed violation.
-    /// Most properties are about what the steps of the spec do. So its own steps are tried, too, even where they are not possible.
-    pub fn undecided(&mut self, e: &mut Engine, path: &[State], steps: &[T]) -> Res<Bool> {
-        let no = Bool::from_bool(false);
-        if !self.negation.has(false, &|n, _| matches!(n, N::Atom { now: Some(_), .. })) {
-            return Ok(no);
-        }
-        let last = path.last().expect("there is a state");
-        // The other states of the execution are likely to be possible values, too.
-        let mut tries = vec![last.clone()];
-        let old = (std::mem::replace(&mut e.cur, last.clone()), std::mem::replace(&mut e.next, last.clone()));
-        let mut ways = self.negation.ways_out(e);
-        ways.extend(steps.iter().take(MOST).flat_map(|t| results(t, &None, State::new(), last, e)).take(2 * MOST));
-        (e.cur, e.next) = old;
-        for w in ways {
-            let next: State = last.iter().chain(&w).map(|(n, v)| (n.clone(), *v)).collect();
-            if !tries.contains(&next) {
-                tries.push(next);
-            }
-        }
-        tries.extend(path[..path.len() - 1].iter().rev().take(2).cloned());
-        let mut all = vec![];
-        for (i, next) in tries.iter().enumerate() {
-            self.negation.try_next(e, last, next)?;
-            let b = self.negation.before(path.len() - 1, Which::Next(i)).swap_remove(0);
-            if b.as_bool() == Some(false) {
-                return Ok(no);
-            }
-            all.push(b);
-        }
-        Ok(and(all))
     }
 
     /// The property is violated if the execution goes back to the state i for which `loops[i]` holds.

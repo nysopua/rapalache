@@ -403,10 +403,46 @@ const MUTANTS: &[Mutant] = &[
         new: "N::Always(n) => until_end(n.before(last, w), Bool::from_bool(true), |a, b| and([a, b])),",
     },
     Mutant {
-        name: "the step after the last state violates everything",
+        name: "a step after the last state violates the property",
         file: "temporal",
-        old: "_ => boolean(false),\n    }\n}",
-        new: "_ => boolean(true),\n    }\n}",
+        old: "chain(step.then(|| Bool::from_bool(false))).collect(),",
+        new: "chain(step.then(|| Bool::from_bool(true))).collect(),",
+    },
+    Mutant {
+        name: "a missing step after the last state counts as decided without a loop",
+        file: "temporal",
+        old: "chain(step.then(|| b(later))).collect(),",
+        new: "chain(step.then(|| b(false))).collect(),",
+    },
+    Mutant {
+        name: "a missing step after the last state leaves each always open",
+        file: "temporal",
+        old: "chain(step.then(|| b(later))).collect(),",
+        new: "chain(step.then(|| b(true))).collect(),",
+    },
+    Mutant {
+        name: "a condition about a step is allowed everywhere",
+        file: "temporal",
+        old: "if has_prime(&body) {",
+        new: "if false {",
+    },
+    Mutant {
+        name: "mustChange is allowed inside of always",
+        file: "temporal",
+        old: "always(part(x, KEEP_OR)?)",
+        new: "always(part(x, if bracket(x, MUST_CHANGE).is_some() { MUST_CHANGE } else { KEEP_OR })?)",
+    },
+    Mutant {
+        name: "orKeep is allowed inside of eventually",
+        file: "temporal",
+        old: "eventually(part(x, MUST_CHANGE)?)",
+        new: "eventually(part(x, if bracket(x, KEEP_OR).is_some() { KEEP_OR } else { MUST_CHANGE })?)",
+    },
+    Mutant {
+        name: "orKeep is the same as mustChange",
+        file: "prep",
+        old: "let e = if &**o == KEEP_OR {",
+        new: "let e = if false {",
     },
     Mutant {
         name: "a loop is not used if eventually is inside of eventually",
@@ -445,12 +481,6 @@ const MUTANTS: &[Mutant] = &[
         new: "let _ = (l, q);",
     },
     Mutant {
-        name: "a condition with a prime says nothing about the last state",
-        file: "temporal",
-        old: "    let both = |x: E, y: E| op(Ty::Bool, \"AND\", vec![x, y]);",
-        new: "    if true { return boolean(false); }\n    let both = |x: E, y: E| op(Ty::Bool, \"AND\", vec![x, y]);",
-    },
-    Mutant {
         name: "a temporal quantifier goes over a set that is not specified",
         file: "temporal",
         old: "if vague.as_bool() != Some(false) || e.cut.len() > cuts {",
@@ -463,46 +493,10 @@ const MUTANTS: &[Mutant] = &[
         new: "let differ = neg;\n            let pair",
     },
     Mutant {
-        name: "a CASE says nothing about the last state",
-        file: "temporal",
-        old: "one(already(&case_as_or(o, a), neg), op(Ty::Bool, \"AND\", arms.map(|x| already(x, neg)).collect()))",
-        new: "{ let _ = arms; boolean(false) }",
-    },
-    Mutant {
-        name: "a condition without a prime is read twice for the last state",
-        file: "temporal",
-        old: "return op(Ty::Bool, o, vec![c.clone(), x, y]);",
-        new: "return both(one(already(c, true), x), one(already(c, false), y));",
-    },
-    Mutant {
         name: "an IF with temporal branches needs its condition",
         file: "temporal",
         old: "F::And(vec![go(x, false)?, go(y, false)?]),",
         new: "",
-    },
-    Mutant {
-        name: "nothing is said about a last state that cannot be decided",
-        file: "checker",
-        old: "if open.as_bool() != Some(false) {",
-        new: "if false {",
-    },
-    Mutant {
-        name: "one next state that violates the property is enough to refuse it",
-        file: "temporal",
-        old: "return Ok(no);\n            }\n            all.push(b);",
-        new: "return Ok(no);\n            }\n            all.push(b);\n            if i == 0 { break; }",
-    },
-    Mutant {
-        name: "it is not tried whether the property fails with every next state",
-        file: "temporal",
-        old: "if !tries.contains(&next) {",
-        new: "if false {",
-    },
-    Mutant {
-        name: "the steps of the spec are not tried as next states",
-        file: "temporal",
-        old: "steps.iter().take(MOST)",
-        new: "steps.iter().take(0)",
     },
     Mutant {
         name: "only the last temporal property counts",
@@ -545,18 +539,6 @@ const MUTANTS: &[Mutant] = &[
         file: "checker",
         old: "for p in props.iter().filter(|p| p.needs_loop()) {",
         new: "for p in props.iter().filter(|p| p.needs_loop()).take(1) {",
-    },
-    Mutant {
-        name: "the step after the last state counts as decided",
-        file: "temporal",
-        old: "if later { b(true) } else { p.get(Which::Maybe) }",
-        new: "p.get(Which::Maybe)",
-    },
-    Mutant {
-        name: "what the last state shows about the step after it does not count without a loop",
-        file: "temporal",
-        old: "if later { b(true) } else { p.get(Which::Maybe) }",
-        new: "{ let _ = p; b(later) }",
     },
     Mutant {
         name: "an always inside of an eventually counts as shown",

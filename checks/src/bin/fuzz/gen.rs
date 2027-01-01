@@ -477,62 +477,64 @@ impl Gen {
         }
     }
 
-    /// A temporal property: its atoms are about a state or a step.
+    /// A condition about a step
+    fn step(&mut self, vars: &Env, env: &Env) -> Ex {
+        let v = self.r.pick(vars);
+        let step = match self.r.range(0, 9) {
+            // Any condition, with the next value of a variable somewhere in it
+            7.. => {
+                let x = self.fresh();
+                let p = self.ex(BOOL, &with(env, &[(&x, &v.1)]), 3);
+                replace(&p, &x, &prime(&v))
+            }
+            // The next state inside of a value, a set or a guard, where it is harder to see what the state before decides
+            3 => {
+                let (c, y) = (self.ex(BOOL, env, 1), self.ex(&v.1, env, 1));
+                let x = op(&v.1, "IF_THEN_ELSE", vec![c, prime(&v), y]);
+                op(BOOL, self.r.pick(&["EQ", "NE"]), vec![x, self.ex(&v.1, env, 1)])
+            }
+            4 => {
+                let x = self.fresh();
+                let s = op(&set(&v.1), "SET_ENUM", vec![prime(&v), self.ex(&v.1, env, 1)]);
+                let p = self.ex(BOOL, &with(env, &[(&x, &v.1)]), 2);
+                op(BOOL, self.r.pick(&["EXISTS3", "FORALL3"]), vec![name(&v.1, &x), s, p])
+            }
+            5 => {
+                let c = op(BOOL, "EQ", vec![prime(&v), self.ex(&v.1, env, 1)]);
+                let (x, y) = (self.ex(BOOL, env, 1), self.ex(BOOL, env, 1));
+                if self.r.chance(0.5) { op(BOOL, "CASE_OTHER", vec![y, c, x]) } else { op(BOOL, "IF_THEN_ELSE", vec![c, x, y]) }
+            }
+            6 => {
+                let one = |g: &mut Self| op(BOOL, "EQ", vec![prime(&v), g.ex(&v.1, env, 1)]);
+                let (x, y) = (one(self), one(self));
+                op(BOOL, self.r.pick(&["AND", "OR"]), vec![x, y])
+            }
+            0 => op(BOOL, "UNCHANGED", vec![name(&v.1, &v.0)]),
+            1 => op(BOOL, "EQ", vec![prime(&v), self.ex(&v.1, env, 1)]),
+            _ => op(BOOL, "SET_IN", vec![prime(&v), self.ex(&set(&v.1), env, 2)]),
+        };
+        // Together with a condition about the state, which can decide it before there is a next one
+        let o = self.r.pick(&["", "", "OR", "OR", "AND", "AND", "IMPLIES", "EQUIV", "IF_THEN_ELSE", "NOT", "EXISTS3", "FORALL3", "CASE", "CASE_OTHER"]);
+        match o {
+            "" => step,
+            "NOT" => op(BOOL, "NOT", vec![op(BOOL, "OR", vec![self.ex(BOOL, env, 2), step])]),
+            "IF_THEN_ELSE" => op(BOOL, o, vec![self.ex(BOOL, env, 2), step, self.ex(BOOL, env, 2)]),
+            "CASE" => op(BOOL, o, vec![self.ex(BOOL, env, 2), step, self.ex(BOOL, env, 2), self.ex(BOOL, env, 2)]),
+            "CASE_OTHER" => op(BOOL, o, vec![self.ex(BOOL, env, 2), self.ex(BOOL, env, 2), step]),
+            "EXISTS3" | "FORALL3" => {
+                let (u, x) = (self.ty(0), self.fresh());
+                let s = self.ex(&set(&u), env, 1);
+                let p = self.ex(BOOL, &with(env, &[(&x, &u)]), 2);
+                op(BOOL, o, vec![name(&u, &x), s, op(BOOL, self.r.pick(&["AND", "OR"]), vec![p, step])])
+            }
+            _ => op(BOOL, o, vec![self.ex(BOOL, env, 2), step]),
+        }
+    }
+
+    /// A temporal property. It has conditions about a step only in `[][A]_v` and `<><<A>>_v`, since TLA+ allows no others.
     fn property(&mut self, vars: &Env, env: &Env, d: i32) -> Ex {
         if d <= 0 {
-            if self.r.chance(0.6) {
-                return self.ex(BOOL, env, 2);
-            }
-            let v = self.r.pick(vars);
-            let step = match self.r.range(0, 9) {
-                // Any condition, with the next value of a variable somewhere in it
-                7.. => {
-                    let x = self.fresh();
-                    let p = self.ex(BOOL, &with(env, &[(&x, &v.1)]), 3);
-                    replace(&p, &x, &prime(&v))
-                }
-                // The next state inside of a value, a set or a guard, where it is harder to see what the state before decides
-                3 => {
-                    let (c, y) = (self.ex(BOOL, env, 1), self.ex(&v.1, env, 1));
-                    let x = op(&v.1, "IF_THEN_ELSE", vec![c, prime(&v), y]);
-                    op(BOOL, self.r.pick(&["EQ", "NE"]), vec![x, self.ex(&v.1, env, 1)])
-                }
-                4 => {
-                    let x = self.fresh();
-                    let s = op(&set(&v.1), "SET_ENUM", vec![prime(&v), self.ex(&v.1, env, 1)]);
-                    let p = self.ex(BOOL, &with(env, &[(&x, &v.1)]), 2);
-                    op(BOOL, self.r.pick(&["EXISTS3", "FORALL3"]), vec![name(&v.1, &x), s, p])
-                }
-                5 => {
-                    let c = op(BOOL, "EQ", vec![prime(&v), self.ex(&v.1, env, 1)]);
-                    let (x, y) = (self.ex(BOOL, env, 1), self.ex(BOOL, env, 1));
-                    if self.r.chance(0.5) { op(BOOL, "CASE_OTHER", vec![y, c, x]) } else { op(BOOL, "IF_THEN_ELSE", vec![c, x, y]) }
-                }
-                6 => {
-                    let one = |g: &mut Self| op(BOOL, "EQ", vec![prime(&v), g.ex(&v.1, env, 1)]);
-                    let (x, y) = (one(self), one(self));
-                    op(BOOL, self.r.pick(&["AND", "OR"]), vec![x, y])
-                }
-                0 => op(BOOL, "UNCHANGED", vec![name(&v.1, &v.0)]),
-                1 => op(BOOL, "EQ", vec![prime(&v), self.ex(&v.1, env, 1)]),
-                _ => op(BOOL, "SET_IN", vec![prime(&v), self.ex(&set(&v.1), env, 2)]),
-            };
-            // Together with a condition about the state, which can decide it before there is a next one
-            let o = self.r.pick(&["", "", "OR", "OR", "AND", "AND", "IMPLIES", "EQUIV", "IF_THEN_ELSE", "NOT", "EXISTS3", "FORALL3", "CASE", "CASE_OTHER"]);
-            return match o {
-                "" => step,
-                "NOT" => op(BOOL, "NOT", vec![op(BOOL, "OR", vec![self.ex(BOOL, env, 2), step])]),
-                "IF_THEN_ELSE" => op(BOOL, o, vec![self.ex(BOOL, env, 2), step, self.ex(BOOL, env, 2)]),
-                "CASE" => op(BOOL, o, vec![self.ex(BOOL, env, 2), step, self.ex(BOOL, env, 2), self.ex(BOOL, env, 2)]),
-                "CASE_OTHER" => op(BOOL, o, vec![self.ex(BOOL, env, 2), self.ex(BOOL, env, 2), step]),
-                "EXISTS3" | "FORALL3" => {
-                    let (u, x) = (self.ty(0), self.fresh());
-                    let s = self.ex(&set(&u), env, 1);
-                    let p = self.ex(BOOL, &with(env, &[(&x, &u)]), 2);
-                    op(BOOL, o, vec![name(&u, &x), s, op(BOOL, self.r.pick(&["AND", "OR"]), vec![p, step])])
-                }
-                _ => op(BOOL, o, vec![self.ex(BOOL, env, 2), step]),
-            };
+            return self.ex(BOOL, env, 2);
         }
         let e = d - 1;
         let (always, eventually) = ("GLOBALLY", "EVENTUALLY");
@@ -541,6 +543,15 @@ impl Gen {
             "IF_THEN_ELSE", "EXISTS3", "FORALL3", "LET",
         ]);
         let n = match o {
+            "GLOBALLY" | "EVENTUALLY" if self.r.chance(if d == 1 { 0.5 } else { 0.25 }) => {
+                let act = self.step(vars, env);
+                let some = self.r.pick(vars);
+                let some = if self.r.chance(0.5) { vec![some] } else { vars.clone() };
+                let t = Ty::Tup(some.iter().map(|v| v.1.clone()).collect());
+                let some = op(&t, "TUPLE", some.iter().map(|v| name(&v.1, &v.0)).collect());
+                let form = if o == always { "STUTTER" } else { "NO_STUTTER" };
+                return op(BOOL, o, vec![op(BOOL, form, vec![act, some])]);
+            }
             "GLOBALLY" | "EVENTUALLY" | "NOT" => 1,
             "IF_THEN_ELSE" => 3,
             "EXISTS3" | "FORALL3" => {

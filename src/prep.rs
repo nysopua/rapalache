@@ -44,6 +44,8 @@ pub struct Prep<'a> {
     depth: usize,
     /// The definitions without parameters whose value is the same in all states.
     constant: HashMap<Rc<str>, E>,
+    /// Keep the outermost `[A]_v` and `<A>_v`, see `KEEP_OR`.
+    brackets: bool,
 }
 
 /// Can two evaluations of an expression give different results in the same state?
@@ -60,6 +62,10 @@ pub const FOLD_RIGHT: &str = "rapalache!FoldRight";
 
 /// The body of a definition that could not be read. Its only argument says why.
 pub const UNREADABLE: &str = "rapalache!Unreadable";
+
+/// `[A]_v` and `<A>_v` in a temporal property, where it matters that it has this form. The only argument is what it means.
+pub const KEEP_OR: &str = "STUTTER";
+pub const MUST_CHANGE: &str = "NO_STUTTER";
 
 const MAX_DEPTH: usize = 2_000;
 
@@ -90,6 +96,7 @@ impl<'a> Prep<'a> {
             fresh: 0,
             depth: 0,
             constant: HashMap::new(),
+            brackets: false,
         }
     }
 
@@ -102,6 +109,14 @@ impl<'a> Prep<'a> {
             }
             Some(d) => self.apply_def(&d, &None),
         }
+    }
+
+    /// As `operator`, for a temporal property.
+    pub fn property(&mut self, name: &str) -> Res<E> {
+        self.brackets = true;
+        let r = self.operator(name);
+        self.brackets = false;
+        r
     }
 
     pub fn expr(&mut self, e: &E) -> Res<E> {
@@ -385,16 +400,18 @@ impl<'a> Prep<'a> {
                     let x = self.go(&a[0], env)?;
                     self.unchanged(&x)
                 }
-                // [A]_v and <A>_v
-                "STUTTER" | "NO_STUTTER" => {
-                    let act = self.go(&a[0], env)?;
+                KEEP_OR | MUST_CHANGE => {
+                    let keep = std::mem::take(&mut self.brackets);
+                    let act = self.go(&a[0], env);
+                    self.brackets = keep;
                     let v = self.go(&a[1], env)?;
                     let same = self.unchanged(&v)?;
-                    Ok(if &**o == "STUTTER" {
-                        op(Ty::Bool, "OR", vec![act, same])
+                    let e = if &**o == KEEP_OR {
+                        op(Ty::Bool, "OR", vec![act?, same])
                     } else {
-                        op(Ty::Bool, "AND", vec![act, op(Ty::Bool, "NOT", vec![same])])
-                    })
+                        op(Ty::Bool, "AND", vec![act?, op(Ty::Bool, "NOT", vec![same])])
+                    };
+                    Ok(if keep { op(Ty::Bool, o, vec![e]) } else { e })
                 }
                 _ => {
                     let args = a.iter().map(|x| self.go(x, env)).collect::<Res<_>>()?;
