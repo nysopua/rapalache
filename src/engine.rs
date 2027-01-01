@@ -158,6 +158,8 @@ pub struct Engine {
     /// the values that are possible, so a violation does not count then. It does not say whether that matters, as `vague` does.
     /// The checker takes those out that cannot matter any more.
     pub cut: Vec<Bool>,
+    /// How many more elements the quantifiers may go through, if there is a limit.
+    pub budget: Option<usize>,
     pub consts: State,
     pub cur: State,
     pub next: State,
@@ -2322,6 +2324,12 @@ impl Engine {
                 let s = self.eval(s, env)?;
                 let (mut r, mut vague) = (vec![], vec![]);
                 for (c, g) in self.elems(s)? {
+                    if let Some(n) = &mut self.budget {
+                        *n = match n.checked_sub(1) {
+                            Some(n) => n,
+                            None => return unsupported("too many choices in one step"),
+                        };
+                    }
                     let (b, v) = self.watch(|e| e.holds(p, &bind(env, x, c), neg_body, witness))?;
                     let v = and([g.clone(), v]);
                     let b = if exists { and([g, b]) } else { or([not(&g), b]) };

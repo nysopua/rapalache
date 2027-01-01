@@ -543,14 +543,14 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "an execution that ends before the others is forgotten",
         file: "checker",
-        old: "self.find_end(&props, &possible);",
-        new: "let _ = &possible;",
+        old: "None if !ends && !r.way_back && result.is_ok() => {",
+        new: "None if false && !ends && !r.way_back && result.is_ok() => {",
     },
     Mutant {
         name: "a step is possible even if there is no next value to choose",
         file: "trans",
-        old: "T::AssignIn(n, s) => some(&next_name(n), s, then(&[])),",
-        new: "T::AssignIn(..) => then(&[]),",
+        old: "if nonempty(s) && !mentions(",
+        new: "if !mentions(",
     },
     Mutant {
         name: "a step is possible whatever its conditions say",
@@ -563,6 +563,12 @@ const MUTANTS: &[Mutant] = &[
         file: "trans",
         old: "ts.iter().map(|t| possible_then(&[t])).collect()",
         new: "ts.iter().take(1).map(|t| possible_then(&[t])).collect()",
+    },
+    Mutant {
+        name: "the value from a large set does not matter for whether a step is possible",
+        file: "trans",
+        old: "if nonempty(s) && !mentions(&rest, &HashSet::from([next_name(n)])) {",
+        new: "if nonempty(s) {",
     },
     Mutant {
         name: "an execution counts as ended although it may go on",

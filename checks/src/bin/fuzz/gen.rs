@@ -599,7 +599,28 @@ impl Gen {
             let d = self.r.range(1, 3) as i32;
             self.property(&vars, &vars, d)
         });
-        Spec { vars, init: op(BOOL, "AND", init), next: op(BOOL, "OR", next), inv, prop, ind: None, outside: self.outside, deadlock: true }
+        let mut s = Spec { vars, init: op(BOOL, "AND", init), next: op(BOOL, "OR", next), inv, prop, ind: None, outside: self.outside, deadlock: true };
+        if self.temporal && self.r.chance(0.35) {
+            self.count(&mut s);
+        }
+        s
+    }
+
+    /// Adds a counter, so that no execution comes back to an earlier state. It starts with several values, and some of them can rule
+    /// out the first step or a later one. So some executions end before the others.
+    fn count(&mut self, s: &mut Spec) {
+        let c = (format!("v{}", s.vars.len()), Ty::Int);
+        let (now, next) = (name(&c.1, &c.0), prime(&c));
+        let start = op(&set(&Ty::Int), "SET_ENUM", vec![int(0), int(3), int(6)]);
+        let more = op(&Ty::Int, "PLUS", vec![now.clone(), int(1)]);
+        let end = op(BOOL, "NE", vec![now.clone(), int(self.r.range(0, 7) as i64)]);
+        s.init = op(BOOL, "AND", vec![s.init.clone(), op(BOOL, "SET_IN", vec![now.clone(), start])]);
+        s.next = op(BOOL, "AND", vec![end, s.next.clone(), op(BOOL, "EQ", vec![next, more])]);
+        let late = op(BOOL, "GE", vec![now, int(self.r.range(1, 7) as i64)]);
+        let happens = op(BOOL, "EVENTUALLY", vec![op(BOOL, "OR", vec![late, self.ex(BOOL, &s.vars, 1)])]);
+        s.vars.push(c);
+        let old = s.prop.take().expect("there is a property");
+        s.prop = Some(if self.r.chance(0.5) { happens } else { op(BOOL, self.r.pick(&["AND", "OR"]), vec![happens, old]) });
     }
 
     /// Like `spec`, with an inductive invariant. An arbitrary one is almost never kept by the steps, so most of

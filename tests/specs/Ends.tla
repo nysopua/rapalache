@@ -11,6 +11,7 @@ VARIABLES
 Init == x \in {0, 5} /\ n = 0
 Next == x = 5 /\ x' = 6 /\ n' = n + 1
 Only5 == x = 5 /\ n = 0
+Near5 == x \in {4, 5} /\ n = 0
 \* From x = 5, it goes on forever, and n makes each state new.
 Count == x >= 5 /\ x' = 6 /\ n' = n + 1
 \* The same with a way back
@@ -21,6 +22,10 @@ JumpIn == x' \in {i \in 1..9: i = x + 2} /\ x' = 7 /\ n' = n
 \* Possible from 5. From 0, there is nothing to choose.
 None == n' = n + 1 /\ x' \in {i \in {7}: i = x + 2}
 Second == (x = 9 /\ x' = 1 /\ n' = n) \/ (x = 5 /\ x' = 6 /\ n' = n)
+\* Each value will do, so it does not matter that there are so many.
+Free == x = 5 /\ x' = 6 /\ n' \in Int
+\* Too many choices to try all of them
+Many == x < 6 /\ x' = 6 /\ \E i, j \in 1..300: i + j = x /\ n' = i
 Any == x = 5 /\ x' \in Int /\ x' > 5 /\ n' = n + 1
 Gets6 == <>(x = 6)
 Gets6OrNone == x = 5 => <>(x = 6)

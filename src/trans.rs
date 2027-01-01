@@ -2,7 +2,8 @@
 //! its next value exactly once. This is the job of `tla-assignments` in Apalache.
 
 use crate::ir::*;
-use std::collections::BTreeSet;
+use crate::prep::mentions;
+use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
 
 #[derive(Debug, Clone)]
@@ -185,13 +186,33 @@ fn possible_then(ts: &[&T]) -> E {
             let d = Def { name: next_name(n), params: vec![], body: name_next(e), recursive: false };
             mk(Ty::Bool, K::Let(vec![Rc::new(d)], then(&[])))
         }
-        T::AssignIn(n, s) => some(&next_name(n), s, then(&[])),
+        T::AssignIn(n, s) => {
+            let rest = then(&[]);
+            // Without a need for the value, this does not go through all elements.
+            if nonempty(s) && !mentions(&rest, &HashSet::from([next_name(n)])) { rest } else { some(&next_name(n), s, rest) }
+        }
         T::And(ts) => then(&ts.iter().collect::<Vec<_>>()),
         T::Exists(x, s, t) => some(x, s, then(&[t])),
         T::Let(ds, t) => {
             let ds = ds.iter().map(|d| Rc::new(Def { body: name_next(&d.body), ..(**d).clone() })).collect();
             mk(Ty::Bool, K::Let(ds, then(&[t])))
         }
+    }
+}
+
+/// Does the set always have an element? This only knows some of them, which can have very many.
+fn nonempty(s: &E) -> bool {
+    match &s.k {
+        K::IntSet | K::NatSet => true,
+        K::Op(o, a) => match &**o {
+            "SET_POWERSET" => true,
+            "FUN_SET" => nonempty(&a[1]),
+            "SET_ENUM" => !a.is_empty(),
+            "SET_UNION2" => a.iter().any(nonempty),
+            "INT_RANGE" => matches!((&a[0].k, &a[1].k), (K::Int(a), K::Int(b)) if matches!((a.parse::<i64>(), b.parse()), (Ok(a), Ok(b)) if a <= b)),
+            _ => false,
+        },
+        _ => false,
     }
 }
 

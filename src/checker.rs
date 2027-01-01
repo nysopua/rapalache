@@ -86,8 +86,10 @@ struct Run<'a> {
     /// This temporal property says that something happens at some time, no execution of up to `length` steps comes back to one
     /// of its states, and in one of them it is still open whether it happens. So nothing could show a violation.
     no_loop: Option<String>,
-    /// What `find_end` found. This only matters if no execution has a loop.
-    ended: Option<Res<End>>,
+    /// Is there an execution that comes back to an earlier state? Only known to be false after `find_open`.
+    way_back: bool,
+    /// See `check_once`.
+    ends: bool,
     /// During a question about loops: when the last state is the same as each of the earlier ones.
     loops: Vec<Bool>,
 }
@@ -105,13 +107,6 @@ struct Inv {
 struct Enabled {
     cond: Bool,
     next: State,
-}
-
-enum End {
-    /// An execution ends and leaves this temporal property open.
-    Open(String),
-    /// The solver gave up.
-    Unknown(String),
 }
 
 enum Query {
@@ -199,19 +194,19 @@ fn check_inductive(m: &Module, opt: &Options, name: &str) -> Res<Outcome> {
 
 /// Checks all executions of up to `length` steps.
 fn check_bounded(m: &Module, opt: &Options, assumed: bool) -> Res<Outcome> {
-    Ok(check_once(m, opt, assumed, false)?.0)
+    Ok(check_once(m, opt, assumed, false, false)?.0)
 }
 
 /// Searches for an observation.
 fn check_observe(m: &Module, opt: &Options) -> Res<Outcome> {
-    let (r, guessed) = check_once(m, opt, false, false)?;
+    let (r, guessed) = check_once(m, opt, false, false, false)?;
     let Outcome::Observed(..) = r else { return Ok(r) };
     if !guessed {
         return Ok(r);
     }
     // Any value where TLA+ specifies none is right for a violation, since it can only find too many. But here it would claim
     // that a state is reached. So there has to be an execution that needs none of these values.
-    match check_once(m, opt, false, true) {
+    match check_once(m, opt, false, true, false) {
         Ok((r @ (Outcome::Observed(..) | Outcome::Unknown(_)), _)) => Ok(r),
         _ => unsupported(
             "an observation that is only reached with a value that TLA+ does not specify. It is f[x] for an x outside of the domain, \
@@ -222,8 +217,9 @@ fn check_observe(m: &Module, opt: &Options) -> Res<Outcome> {
 }
 
 /// With `strict`, an observation only counts if it does not depend on values that TLA+ does not specify, and any other outcome
-/// says nothing. Also returns whether there are such values.
-fn check_once(m: &Module, opt: &Options, assumed: bool, strict: bool) -> Res<(Outcome, bool)> {
+/// says nothing. With `ends`, this only looks for an execution that ends and leaves a temporal property open, and that the search before
+/// has not seen since others went on. Also returns whether there are such values.
+fn check_once(m: &Module, opt: &Options, assumed: bool, strict: bool, ends: bool) -> Res<(Outcome, bool)> {
     let mut prep = Prep::new(m);
     let cinit = match &opt.cinit {
         Some(c) => {
@@ -283,7 +279,7 @@ fn check_once(m: &Module, opt: &Options, assumed: bool, strict: bool) -> Res<(Ou
     solver.set_params(&p).map_err(|e| Error::Input(format!("Z3 refuses its parameters: {e:?}")))?;
     let mut r = Run {
         opt, assumed, e: Engine::default(), solver, path: vec![], vars: m.vars.clone(), consts: m.consts.clone(),
-        vague_states: None, vague_inv: None, no_loop: None, ended: None, loops: vec![],
+        vague_states: None, vague_inv: None, no_loop: None, way_back: true, ends, loops: vec![],
     };
     r.e.variants = m.variants();
     r.e.strict = strict;
@@ -307,6 +303,14 @@ fn check_once(m: &Module, opt: &Options, assumed: bool, strict: bool) -> Res<(Ou
                  So {name} was not checked. A larger --length can help, or fewer values for the variables",
                 opt.length
             )),
+            None if !ends && !r.way_back && result.is_ok() => {
+                // Only the longest executions were asked so far whether they leave a property open.
+                let opt = Options { inv: vec![], quiet: true, ..opt.clone() };
+                match check_once(m, &opt, assumed, strict, true)? {
+                    (Outcome::Unknown(w), guessed) => Ok((Outcome::Unknown(w), guessed)),
+                    _ => result.map(|x| (x, r.e.guessed)),
+                }
+            }
             None => result.map(|x| (x, r.e.guessed)),
         },
     }
@@ -375,7 +379,7 @@ impl Run<'_> {
 
         let mut props = props.iter().map(|p| p.open(&mut self.e)).collect::<Res<Vec<_>>>()?;
 
-        let possible = possible(next);
+        let possible = self.ends.then(|| possible(next));
         for step in 0..=self.opt.length {
             let ts = if step == 0 { init } else { next };
             self.e.next = State::new();
@@ -409,12 +413,19 @@ impl Run<'_> {
             self.e.cur = s.clone();
             self.path.push(s);
             for p in &mut props {
-                if let Err(o) = self.check_temporal(p)? {
+                if let Some(possible) = &possible {
+                    p.extend(&mut self.e, &self.path)?;
+                    match self.find_end(p, possible)? {
+                        Query::No => (),
+                        Query::Yes(_) => self.no_loop = Some(p.name.clone()),
+                        Query::Unknown(w) => return Ok(Outcome::Unknown(w)),
+                    }
+                } else if let Err(o) = self.check_temporal(p)? {
                     return Ok(o);
                 }
             }
-            if step < self.opt.length {
-                self.find_end(&props, &possible);
+            if self.ends && (self.no_loop.is_some() || step + 1 >= self.opt.length) {
+                return Ok(Outcome::NoError);
             }
         }
         if props.iter().any(|p| p.needs_loop()) {
@@ -429,37 +440,30 @@ impl Run<'_> {
         Ok(Outcome::NoError)
     }
 
-    /// Remembers a property that an execution leaves open which ends here, while others may go on.
-    fn find_end(&mut self, props: &[Search], possible: &E) {
-        for p in props.iter().filter(|p| p.needs_loop()) {
-            let open = p.open(self.path.len() - 1);
-            if self.ended.is_some() || open.as_bool() == Some(false) {
-                continue;
+    /// Is there an execution that ends here and leaves the property open? Others may go on.
+    fn find_end(&mut self, p: &Search, possible: &E) -> Res<Query> {
+        let open = p.open(self.path.len() - 1);
+        if !p.needs_loop() || open.as_bool() == Some(false) {
+            return Ok(Query::No);
+        }
+        // Most often, this is enough, and it is much cheaper.
+        match self.ask(&open, None) {
+            Query::Yes(_) => (),
+            r => return Ok(r),
+        }
+        match can_fail(&mut self.e, possible, self.path.last().expect("there is a state")) {
+            Ok(end) => Ok(self.ask(&and([open, end]), None)),
+            Err(Error::Unsupported(e)) => {
+                unsupported(format!("the question whether an execution ends and leaves {} open, if none comes back to one of its states: {e}", p.name))
             }
-            let last = self.path.last().expect("there is a state");
-            let end = can_fail(&mut self.e, possible, last).map(|end| self.ask(&and([open, end]), None));
-            self.ended = match end {
-                Ok(Query::No) => None,
-                Ok(Query::Yes(_)) => Some(Ok(End::Open(p.name.clone()))),
-                Ok(Query::Unknown(w)) => Some(Ok(End::Unknown(w))),
-                Err(Error::Unsupported(e)) => Some(unsupported(format!("the question whether an execution ends and leaves {} open: {e}", p.name))),
-                Err(e) => Some(Err(e)),
-            };
+            Err(e) => Err(e),
         }
     }
 
     /// Where no execution has a loop: remembers a property that needs one, and that an execution leaves open. The result is only for
     /// a solver that gives up.
     fn find_open(&mut self, props: &[Search]) -> Res<Option<Outcome>> {
-        match self.ended.take() {
-            Some(Ok(End::Open(name))) => {
-                self.no_loop = Some(name);
-                return Ok(None);
-            }
-            Some(Ok(End::Unknown(w))) => return Ok(Some(Outcome::Unknown(w))),
-            Some(Err(e)) => return Err(e),
-            None => (),
-        }
+        self.way_back = false;
         for p in props.iter().filter(|p| p.needs_loop()) {
             match self.ask(&p.open(self.path.len() - 1), None) {
                 Query::No => (),

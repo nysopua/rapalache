@@ -375,5 +375,7 @@
 0 Ends --no-deadlock --length=4 --init=Only5 --next=Second --temporal=Gets6
 # With a way back, there is an execution that could show a violation.
 0 Ends --length=4 --next=Back --temporal=Gets6
-# This holds, but whether a step is possible is not known here.
+0 Ends --no-deadlock --length=4 --init=Only5 --next=Free --temporal=Moves
+# These hold, but whether a step is possible is not known here.
+75 Ends --no-deadlock --length=4 --init=Near5 --next=Many --temporal=Moves
 75 Ends --no-deadlock --length=4 --init=Only5 --next=Any --temporal=Moves
