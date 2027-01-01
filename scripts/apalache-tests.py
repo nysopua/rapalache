@@ -48,6 +48,8 @@ def main():
     if not shutil.which("java"):
         sys.exit("java is not in PATH")
     specs = source + "/test/tla"
+    # Another version of Apalache or of its tests needs other files.
+    cache += f"/{os.path.basename(apalache)}-{os.path.basename(source)}"
     os.makedirs(cache, exist_ok=True)
     tests = read_tests(specs + "/cli-integration-tests.md")
 
@@ -61,10 +63,11 @@ def main():
     def convert(spec):
         if not os.path.exists(json_of(spec)):
             part = json_of(spec)[:-5] + ".part.json"
-            subprocess.run([f"{apalache}/bin/apalache-mc", "typecheck", f"--out-dir={cache}/out", f"--output={part}", spec],
-                           cwd=specs, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                           env={**os.environ, "JVM_ARGS": "-Xmx1500m"})
-            if os.path.exists(part):
+            r = subprocess.run([f"{apalache}/bin/apalache-mc", "typecheck", f"--out-dir={cache}/out", f"--output={part}", spec],
+                               cwd=specs, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               env={**os.environ, "JVM_ARGS": "-Xmx1500m"})
+            # A conversion that stopped halfway can leave a part of the file.
+            if r.returncode == 0:
                 os.rename(part, json_of(spec))
 
     def run(test):
@@ -79,12 +82,13 @@ def main():
         except subprocess.TimeoutExpired:
             return "no answer in time", ""
         why = r.stderr.strip().split("\n")[0][:150]
-        if r.returncode == expected:
-            return "same", ""
-        if r.returncode == 75:
-            return "not supported", why
+        # First, because the exit code is also that of a mistake in the input, which some tests expect.
         if "Unknown option" in why or "Expected the command" in why:
             return "no such option", why
+        if r.returncode == expected:
+            return "same", why
+        if r.returncode == 75:
+            return "not supported", why
         return "different", f"{expected} expected, {r.returncode} found. {why}"
 
     with ThreadPoolExecutor(os.cpu_count()) as pool:

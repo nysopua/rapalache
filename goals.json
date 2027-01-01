@@ -8,6 +8,6 @@
     { "id": "differences", "what": "random specs where rapalache and the explicit search disagree", "max": 0 },
     { "id": "unnoticed", "what": "mistakes on purpose that no check notices", "max": 0 },
     { "id": "examples", "what": "official examples of Quint that give an answer without any option", "min": 55, "target": 50 },
-    { "id": "apalache", "what": "integration tests of Apalache where rapalache gives the same exit code", "min": 191 }
+    { "id": "apalache", "what": "integration tests of Apalache where rapalache gives the same exit code", "min": 186 }
   ]
 }
