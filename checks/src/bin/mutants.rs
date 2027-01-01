@@ -1194,6 +1194,24 @@ const MUTANTS: &[Mutant] = &[
         old: r#"all.into_iter().filter(|x| x.0 == one).collect(),"#,
         new: r#"{ let _ = one; Variables::new() }"#,
     },
+    Mutant {
+        name: "an operator keeps its type variables",
+        file: "prep",
+        old: "d.instance(ty).unwrap_or_else(|| d.clone())",
+        new: "{ let _ = ty; d.clone() }",
+    },
+    Mutant {
+        name: "a constant is the same for all types",
+        file: "prep",
+        old: "self.constant.insert((d.name.clone(), d.ty.clone()), e.clone())",
+        new: "self.constant.insert((d.name.clone(), d.ty.clone()), e.clone()); self.constant.insert((d.name.clone(), Ty::Oper(vec![], Rc::new(Ty::Str))), e.clone())",
+    },
+    Mutant {
+        name: "only the first parameter gives the type",
+        file: "ir",
+        old: "a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.matches(b, at)) && r.matches(s, at)",
+        new: "a.len() == b.len() && a.iter().zip(b).take(1).all(|(a, b)| a.matches(b, at)) && (s.is_known() || r.matches(s, at))",
+    },
 ];
 
 const FAST: [&str; 5] = ["--release", "--config", "profile.release.debug=0", "--config", "profile.release.opt-level=1"];

@@ -35,6 +35,11 @@ fn find(env: &Env, name: &str) -> Option<Sub> {
     None
 }
 
+/// `d` for a place where it has the type `ty`.
+fn instance(d: &Rc<Def>, ty: &Ty) -> Rc<Def> {
+    d.instance(ty).unwrap_or_else(|| d.clone())
+}
+
 pub struct Prep<'a> {
     module: &'a Module,
     defs: HashMap<Rc<str>, Rc<Def>>,
@@ -48,8 +53,8 @@ pub struct Prep<'a> {
     shared: HashMap<Rc<str>, E>,
     fresh: usize,
     depth: usize,
-    /// The definitions without parameters whose value is the same in all states.
-    constant: HashMap<Rc<str>, E>,
+    /// The definitions without parameters, for each type, whose value is the same in all states.
+    constant: HashMap<(Rc<str>, Ty), E>,
     /// Mark `[A]_v` and `<A>_v`, see `KEEP_OR`.
     brackets: bool,
 }
@@ -233,7 +238,7 @@ impl<'a> Prep<'a> {
 
     /// A top-level definition without parameters. If it is a constant, the engine computes it only once.
     fn global(&mut self, d: &Rc<Def>) -> Res<E> {
-        if let Some(e) = self.constant.get(&d.name) {
+        if let Some(e) = self.constant.get(&(d.name.clone(), d.ty.clone())) {
             return Ok(e.clone());
         }
         let e = self.apply_def(d, &None)?;
@@ -242,7 +247,7 @@ impl<'a> Prep<'a> {
             return Ok(e);
         }
         let e = op(e.ty.clone(), "constant", vec![e]);
-        self.constant.insert(d.name.clone(), e.clone());
+        self.constant.insert((d.name.clone(), d.ty.clone()), e.clone());
         Ok(e)
     }
 
@@ -268,9 +273,9 @@ impl<'a> Prep<'a> {
     fn as_operator(&mut self, e: &E, env: &Env) -> Res<Sub> {
         match &e.k {
             K::Name(n) => match find(env, n) {
-                Some(s @ Sub::Op(..)) => Ok(s),
+                Some(Sub::Op(d, denv)) => Ok(Sub::Op(instance(&d, &e.ty), denv)),
                 _ => match self.defs.get(n) {
-                    Some(d) => Ok(Sub::Op(d.clone(), None)),
+                    Some(d) => Ok(Sub::Op(instance(d, &e.ty), None)),
                     None => unsupported(format!("{n} as an operator")),
                 },
             },
@@ -329,7 +334,7 @@ impl<'a> Prep<'a> {
         }
         let r = name(value.ty.clone(), &n);
         self.shared.insert(n.clone(), value.clone());
-        defs.push(Rc::new(Def { name: n, params: vec![], body: value, recursive: false }));
+        defs.push(Def::value(n, value));
         r
     }
 
@@ -362,10 +367,10 @@ impl<'a> Prep<'a> {
         match &e.k {
             K::Name(n) => match find(env, n) {
                 Some(Sub::Ex(x)) => Ok(x),
-                Some(Sub::Op(d, denv)) if d.params.is_empty() => self.apply_def(&d, &denv),
+                Some(Sub::Op(d, denv)) if d.params.is_empty() => self.apply_def(&instance(&d, ty), &denv),
                 Some(Sub::Op(..)) => unsupported(format!("the operator {n} as a value")),
                 None => match self.defs.get(n).cloned() {
-                    Some(d) if d.params.is_empty() => self.global(&d),
+                    Some(d) if d.params.is_empty() => self.global(&instance(&d, ty)),
                     Some(_) => unsupported(format!("the operator {n} as a value")),
                     None if self.module.vars.contains(n) || self.module.consts.contains(n) => Ok(e.clone()),
                     None => input(format!("unknown name {n}")),

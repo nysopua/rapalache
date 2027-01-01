@@ -1324,7 +1324,7 @@ impl Engine {
                 self.side.push(and([n.ge(Int::from_i64(0)), n.le(&all)]));
                 V::Seq(out, n)
             }
-            (V::Variant(_, xs), Ty::Other(_)) => {
+            (V::Variant(_, xs), t) if !matches!(t, Ty::Variant(_)) => {
                 let has = |t: &&Ty| match t {
                     Ty::Variant(ts) => xs.iter().all(|x| ts.iter().any(|t| *t.0 == *x.0)),
                     _ => false,
@@ -1384,7 +1384,8 @@ impl Engine {
                 }
                 V::Variant(self.tag(&os[0].0), xs)
             }
-            Ty::Other(o) => return unsupported(format!("a value of type {o}")),
+            Ty::Var(o) | Ty::Open(_, o) | Ty::Other(o) => return unsupported(format!("a value of type {o}")),
+            Ty::Oper(..) => return unsupported("an operator as a value"),
         };
         Ok(self.add(v))
     }
@@ -1905,12 +1906,12 @@ impl Engine {
             }
             ("TUPLE", _) => {
                 let xs = a.iter().map(|x| self.eval(x, env)).collect::<Res<Vec<_>>>()?;
-                if matches!(e.ty, Ty::Other(_)) {
-                    return unsupported(format!("<<...>> of type {:?}", e.ty));
-                }
                 if matches!(e.ty, Ty::Seq(_)) {
                     let n = Int::from_u64(xs.len() as u64);
                     return Ok(self.add_seq(xs, n));
+                }
+                if !matches!(e.ty, Ty::Tup(_)) {
+                    return unsupported(format!("<<...>> of type {:?}", e.ty));
                 }
                 self.add(V::Tup(xs))
             }
@@ -1997,7 +1998,8 @@ impl Engine {
                 }
                 self.add(V::Fun(out))
             }
-            ("Sequences!Len", [s]) => {
+            // Apalache takes the number of cells for the capacity. The length itself is as good: nothing else is in the sequence.
+            ("Sequences!Len" | "ApalacheInternal!__ApalacheSeqCapacity", [s]) => {
                 let s = self.eval(s, env)?;
                 let n = self.sequence(s)?.1;
                 self.add(V::I(n))

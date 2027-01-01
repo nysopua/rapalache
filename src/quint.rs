@@ -15,20 +15,24 @@ struct Reader<'a> {
 
 const UNIT: &str = "UNIT";
 
-fn row(j: &J) -> Option<Vec<(String, Ty)>> {
+/// The fields, and the variable for more of them
+fn row(j: &J) -> Option<(Vec<(String, Ty)>, Option<String>)> {
     match j["kind"].as_str()? {
-        "empty" => Some(vec![]),
+        "empty" => Some((vec![], None)),
+        "var" => Some((vec![], Some(j["name"].as_str()?.to_string()))),
         "row" => {
-            let mut fs = vec![];
+            let (mut fs, mut more) = (vec![], None);
             for f in j["fields"].as_array()? {
                 fs.push((f["fieldName"].as_str()?.to_string(), ty(&f["fieldType"])));
             }
             if !j["other"].is_null() {
-                fs.extend(row(&j["other"])?);
+                let (others, var) = row(&j["other"])?;
+                fs.extend(others);
+                more = var;
             }
-            Some(fs)
+            Some((fs, more))
         }
-        _ => None, // a row variable
+        _ => None,
     }
 }
 
@@ -44,17 +48,20 @@ fn ty(j: &J) -> Ty {
         // An uninterpreted type has a name in capitals. Its values are strings to rapalache.
         "const" => j["name"].as_str().map_or_else(other, |n| Ty::Const(n.to_string())),
         "tup" => match row(&j["fields"]) {
-            Some(fs) if fs.is_empty() => Ty::Rec(vec![("tag".into(), Ty::Str)]),
-            Some(fs) => Ty::Tup(fs.into_iter().map(|f| f.1).collect()),
-            None => other(),
+            Some((fs, None)) if fs.is_empty() => Ty::Rec(vec![("tag".into(), Ty::Str)]),
+            Some((fs, None)) => Ty::Tup(fs.into_iter().map(|f| f.1).collect()),
+            _ => other(),
         },
         "rec" | "sum" => match row(&j["fields"]) {
-            Some(mut fs) => {
+            Some((mut fs, more)) => {
                 fs.sort_by(|a, b| a.0.cmp(&b.0));
-                if j["kind"] == "rec" { Ty::Rec(fs) } else { Ty::Variant(fs) }
+                let t = if j["kind"] == "rec" { Ty::Rec(fs) } else { Ty::Variant(fs) };
+                if let Some(v) = more { Ty::Open(Rc::new(t), v) } else { t }
             }
             None => other(),
         },
+        "var" => j["name"].as_str().map_or_else(other, |n| Ty::Var(n.to_string())),
+        "oper" => Ty::Oper(j["args"].as_array().into_iter().flatten().map(ty).collect(), Rc::new(ty(&j["res"]))),
         _ => other(),
     }
 }
@@ -65,8 +72,8 @@ fn int(i: i64) -> E {
 fn string(s: &str) -> E {
     mk(Ty::Str, K::Str(s.into()))
 }
-fn def(n: &str, params: Vec<(Rc<str>, usize)>, body: E) -> Rc<Def> {
-    Rc::new(Def { name: n.into(), params, body, recursive: false })
+fn def(n: &str, ty: Ty, params: Vec<(Rc<str>, usize)>, body: E) -> Rc<Def> {
+    Rc::new(Def { name: n.into(), ty, params, body, recursive: false })
 }
 
 /// Quint's operators that have the same arguments as one of TLA+.
@@ -173,12 +180,12 @@ impl Reader<'_> {
         // A parameter that is an operator itself has an operator type.
         let arity = |p: &J| self.types[Self::id(p)]["type"]["args"].as_array().map_or(0, Vec::len);
         let ps = ps.iter().zip(list(j, "params")?).map(|(e, p)| (e.as_name().unwrap().clone(), arity(p))).collect();
-        Ok(def(n, ps, self.ex(&j["expr"])?))
+        Ok(def(n, self.type_of(j), ps, self.ex(&j["expr"])?))
     }
 
     /// An argument that is an operator.
     fn operator(&self, j: &J) -> Res<E> {
-        let t = Ty::Other("oper".into());
+        let t = self.type_of(j);
         match text(j, "kind")? {
             "lambda" => {
                 let n = format!("lambda_{}", Self::id(j));
@@ -193,7 +200,7 @@ impl Reader<'_> {
                 let body = self.apply(o, ty(&sig["res"]), ps.clone())?;
                 let n = format!("lambda_{}", Self::id(j));
                 let ps = ps.iter().map(|p| (p.as_name().unwrap().clone(), 0)).collect();
-                Ok(mk(t.clone(), K::Let(vec![def(&n, ps, body)], name(t, &n))))
+                Ok(mk(t.clone(), K::Let(vec![def(&n, t.clone(), ps, body)], name(t, &n))))
             }
             _ => unsupported("an operator that is the result of an expression"),
         }
@@ -245,15 +252,15 @@ impl Reader<'_> {
         if e["kind"] == "lambda" {
             self.lambda(e, n)
         } else {
-            Ok(def(n, vec![], self.ex(e)?))
+            Ok(Def::value(n.into(), self.ex(e)?))
         }
     }
 
     fn app(&self, j: &J) -> Res<E> {
         let (o, args, t) = (text(j, "opcode")?, list(j, "args")?, self.type_of(j));
         if self.known.contains(o) {
-            let f = name(Ty::Other("oper".into()), o);
-            let mut a = vec![f];
+            let at = Ty::Oper(args.iter().map(|x| self.type_of(x)).collect(), Rc::new(t.clone()));
+            let mut a = vec![name(at, o)];
             for x in args {
                 // Only an operator can take an operator, and its type says so.
                 let is_op = x["kind"] == "lambda" || self.types[Self::id(x)]["type"]["kind"] == "oper";
@@ -305,7 +312,7 @@ impl Reader<'_> {
                 let new = self.call(f, v.clone(), vec![op(v, "FUN_APP", vec![m2.clone(), k.clone()])])?;
                 let path = op(Ty::Tup(vec![k.ty.clone()]), "TUPLE", vec![k]);
                 let body = op(t.clone(), REPLACE, vec![m2, path, new]);
-                Ok(mk(t, K::Let(vec![def(&n, vec![], m)], body)))
+                Ok(mk(t, K::Let(vec![Def::value(n.into(), m)], body)))
             }
             ("matchVariant", [v, cases @ ..]) => {
                 let v = self.ex(v)?;
@@ -340,7 +347,7 @@ impl Reader<'_> {
                     }
                     None => op(t.clone(), "CASE", arms),
                 };
-                Ok(mk(t, K::Let(vec![def(&n, vec![], v)], body)))
+                Ok(mk(t, K::Let(vec![Def::value(n.into(), v)], body)))
             }
             _ => {
                 let a = args.iter().map(|x| self.ex(x)).collect::<Res<Vec<_>>>()?;
@@ -389,8 +396,8 @@ impl Reader<'_> {
                 // MkSeq(hi - lo, LAMBDA i: lo + i - 1)
                 let i = name(Ty::Int, "index");
                 let x = op(Ty::Int, "MINUS", vec![op(Ty::Int, "PLUS", vec![lo.clone(), i]), int(1)]);
-                let oper = Ty::Other("oper".into());
-                let f = mk(oper.clone(), K::Let(vec![def("at", vec![("index".into(), 0)], x)], name(oper, "at")));
+                let oper = Ty::Oper(vec![Ty::Int], Rc::new(Ty::Int));
+                let f = mk(oper.clone(), K::Let(vec![def("at", oper.clone(), vec![("index".into(), 0)], x)], name(oper, "at")));
                 let n = op(Ty::Int, "MINUS", vec![hi.clone(), lo.clone()]);
                 // Quint does not say what it is if hi < lo.
                 op(t.clone(), RANGE, vec![op(Ty::Bool, "LE", vec![lo.clone(), hi.clone()]), op(t, "Apalache!MkSeq", vec![n, f])])
@@ -613,7 +620,7 @@ pub fn module(j: &J) -> Res<Module> {
             "def" => out.defs.push(match read(d) {
                 Ok(x) => x,
                 // Only a definition that is used has to be readable.
-                Err(e) => def(text(d, "name")?, vec![], op(Ty::Bool, UNREADABLE, vec![string(&e.to_string())])),
+                Err(e) => Def::value(text(d, "name")?.into(), op(Ty::Bool, UNREADABLE, vec![string(&e.to_string())])),
             }),
             "assume" => {
                 choices.value(&d["assumption"], &choices.top)?;

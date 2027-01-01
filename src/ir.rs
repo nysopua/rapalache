@@ -2,7 +2,7 @@
 //! (`apalache-mc typecheck --output=spec.json`).
 
 use serde_json::Value as J;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::rc::Rc;
 
@@ -48,7 +48,13 @@ pub enum Ty {
     Seq(Rc<Ty>),
     /// A sum type: each tag with the type of its value.
     Variant(Vec<(String, Ty)>),
-    /// Anything else, as it was written: operators, type variables, open rows, ...
+    /// A type variable, such as the `a` of `Seq(a)`. `Prep` replaces it where an operator is used.
+    Var(String),
+    /// An operator: the types of its parameters, and the one of its result.
+    Oper(Vec<Ty>, Rc<Ty>),
+    /// A record or a variant that can have more fields or tags, and the variable for these.
+    Open(Rc<Ty>, String),
+    /// Anything else, as it was written.
     Other(String),
 }
 
@@ -61,9 +67,94 @@ impl Ty {
             Ty::Fun(s, t) => s.is_known() && t.is_known(),
             Ty::Tup(ts) => ts.iter().all(Ty::is_known),
             Ty::Rec(ts) | Ty::Variant(ts) => ts.iter().all(|t| t.1.is_known()),
-            Ty::Other(_) => false,
+            Ty::Var(_) | Ty::Oper(..) | Ty::Open(..) | Ty::Other(_) => false,
         }
     }
+
+    /// The type with other types inside of it changed by `f`.
+    fn map(&self, f: &mut impl FnMut(&Ty) -> Ty) -> Ty {
+        let fields = |ts: &[(String, Ty)], f: &mut dyn FnMut(&Ty) -> Ty| ts.iter().map(|(n, t)| (n.clone(), f(t))).collect();
+        match self {
+            Ty::Set(t) => Ty::Set(Rc::new(f(t))),
+            Ty::Seq(t) => Ty::Seq(Rc::new(f(t))),
+            Ty::Fun(s, t) => Ty::Fun(Rc::new(f(s)), Rc::new(f(t))),
+            Ty::Tup(ts) => Ty::Tup(ts.iter().map(f).collect()),
+            Ty::Rec(ts) => Ty::Rec(fields(ts, f)),
+            Ty::Variant(ts) => Ty::Variant(fields(ts, f)),
+            Ty::Oper(ps, r) => Ty::Oper(ps.iter().map(&mut *f).collect(), Rc::new(f(r))),
+            Ty::Open(t, v) => Ty::Open(Rc::new(f(t)), v.clone()),
+            Ty::Int | Ty::Bool | Ty::Str | Ty::Const(_) | Ty::Var(_) | Ty::Other(_) => self.clone(),
+        }
+    }
+
+    /// The type with the types in `at` for its variables.
+    fn instance(&self, at: &HashMap<String, Ty>) -> Ty {
+        match self {
+            Ty::Var(v) => at.get(v).unwrap_or(self).clone(),
+            Ty::Open(t, v) => {
+                let (t, more) = (t.instance(at), at.get(v));
+                match (&t, more) {
+                    (Ty::Rec(a), Some(Ty::Rec(b))) => Ty::Rec(joined(a, b)),
+                    (Ty::Variant(a), Some(Ty::Variant(b))) => Ty::Variant(joined(a, b)),
+                    (Ty::Rec(a), Some(Ty::Open(b, v))) => match &**b {
+                        Ty::Rec(b) => Ty::Open(Rc::new(Ty::Rec(joined(a, b))), v.clone()),
+                        _ => self.clone(),
+                    },
+                    (Ty::Variant(a), Some(Ty::Open(b, v))) => match &**b {
+                        Ty::Variant(b) => Ty::Open(Rc::new(Ty::Variant(joined(a, b))), v.clone()),
+                        _ => self.clone(),
+                    },
+                    _ => Ty::Open(Rc::new(t), v.clone()),
+                }
+            }
+            _ => self.map(&mut |t| t.instance(at)),
+        }
+    }
+
+    /// Finds the types for the variables of `self` that make it `to`. False if there are none.
+    fn matches(&self, to: &Ty, at: &mut HashMap<String, Ty>) -> bool {
+        let mut set = |v: &String, t: Ty| match at.get(v) {
+            Some(old) if *old == t || !t.is_known() => true,
+            Some(old) if old.is_known() => false,
+            _ => {
+                at.insert(v.clone(), t);
+                true
+            }
+        };
+        match (self, to) {
+            (Ty::Var(v), _) => set(v, to.clone()),
+            // Nothing to learn from these
+            (_, Ty::Var(_) | Ty::Other(_)) | (Ty::Other(_), _) => true,
+            (Ty::Set(a), Ty::Set(b)) | (Ty::Seq(a), Ty::Seq(b)) => a.matches(b, at),
+            (Ty::Fun(a, b), Ty::Fun(c, d)) => a.matches(c, at) && b.matches(d, at),
+            (Ty::Tup(a), Ty::Tup(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.matches(b, at)),
+            (Ty::Oper(a, r), Ty::Oper(b, s)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.matches(b, at)) && r.matches(s, at)
+            }
+            (Ty::Rec(a), Ty::Rec(b)) | (Ty::Variant(a), Ty::Variant(b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.0 == b.0 && a.1.matches(&b.1, at))
+            }
+            (Ty::Open(a, v), _) => {
+                let (b, more) = if let Ty::Open(b, w) = to { (&**b, Some(w)) } else { (to, None) };
+                let (fs, gs, variant) = match (&**a, b) {
+                    (Ty::Rec(fs), Ty::Rec(gs)) => (fs, gs, false),
+                    (Ty::Variant(fs), Ty::Variant(gs)) => (fs, gs, true),
+                    _ => return false,
+                };
+                let rest: Vec<_> = gs.iter().filter(|g| fs.iter().all(|f| f.0 != g.0)).cloned().collect();
+                let rest = if variant { Ty::Variant(rest) } else { Ty::Rec(rest) };
+                set(v, more.map_or(rest.clone(), |w| Ty::Open(Rc::new(rest), w.clone())))
+                    && fs.iter().all(|f| gs.iter().find(|g| g.0 == f.0).is_some_and(|g| f.1.matches(&g.1, at)))
+            }
+            _ => self == to,
+        }
+    }
+}
+
+fn joined(a: &[(String, Ty)], b: &[(String, Ty)]) -> Vec<(String, Ty)> {
+    let mut r = [a, b].concat();
+    r.sort_by(|a, b| a.0.cmp(&b.0));
+    r
 }
 
 #[derive(Debug, Clone)]
@@ -91,10 +182,39 @@ pub enum K {
 #[derive(Debug, Clone)]
 pub struct Def {
     pub name: Rc<str>,
+    /// With type variables, if it can be used for values of several types
+    pub ty: Ty,
     /// Each parameter with its arity. An arity above 0 means a higher-order parameter.
     pub params: Vec<(Rc<str>, usize)>,
     pub body: E,
     pub recursive: bool,
+}
+
+impl Def {
+    /// A definition without parameters
+    pub fn value(name: Rc<str>, body: E) -> Rc<Def> {
+        Rc::new(Def { name, ty: body.ty.clone(), params: vec![], body, recursive: false })
+    }
+
+    /// The definition for a place where it has the type `ty`, if its own type has variables. If the types do not fit, this is
+    /// `None`, and the variables stay. Then the spec is refused if a value of such a type is needed.
+    pub fn instance(&self, ty: &Ty) -> Option<Rc<Def>> {
+        // `x` and `x()` are the same.
+        let result = |t: &Ty| match t {
+            Ty::Oper(ps, r) if ps.is_empty() => (**r).clone(),
+            t => t.clone(),
+        };
+        let mut at = HashMap::new();
+        if self.ty.is_known() || !result(&self.ty).matches(&result(ty), &mut at) {
+            return None;
+        }
+        at.retain(|v, t| *t != Ty::Var(v.clone()));
+        (!at.is_empty()).then(|| Rc::new(self.at(&at)))
+    }
+
+    fn at(&self, at: &HashMap<String, Ty>) -> Def {
+        Def { ty: self.ty.instance(at), body: self.body.at(at), ..self.clone() }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -132,16 +252,6 @@ impl Module {
 
     /// All variant types that are fully written somewhere in the module.
     pub fn variants(&self) -> Vec<Ty> {
-        fn known(t: &Ty) -> bool {
-            match t {
-                Ty::Other(_) => false,
-                Ty::Set(a) | Ty::Seq(a) => known(a),
-                Ty::Fun(a, b) => known(a) && known(b),
-                Ty::Tup(ts) => ts.iter().all(known),
-                Ty::Rec(ts) | Ty::Variant(ts) => ts.iter().all(|t| known(&t.1)),
-                _ => true,
-            }
-        }
         fn in_type(t: &Ty, out: &mut Vec<Ty>) {
             match t {
                 Ty::Set(a) | Ty::Seq(a) => in_type(a, out),
@@ -151,9 +261,10 @@ impl Module {
                 }
                 Ty::Tup(ts) => ts.iter().for_each(|t| in_type(t, out)),
                 Ty::Rec(ts) | Ty::Variant(ts) => ts.iter().for_each(|t| in_type(&t.1, out)),
+                Ty::Oper(ps, r) => ps.iter().chain([&**r]).for_each(|t| in_type(t, out)),
                 _ => (),
             }
-            if matches!(t, Ty::Variant(_)) && known(t) && !out.contains(t) {
+            if matches!(t, Ty::Variant(_)) && t.is_known() && !out.contains(t) {
                 out.push(t.clone());
             }
         }
@@ -188,6 +299,14 @@ pub fn boolean(b: bool) -> E {
 }
 
 impl Ex {
+    fn at(&self, at: &HashMap<String, Ty>) -> E {
+        let k = match &self.k {
+            K::Op(o, a) => K::Op(o.clone(), a.iter().map(|x| x.at(at)).collect()),
+            K::Let(ds, b) => K::Let(ds.iter().map(|d| Rc::new(d.at(at))).collect(), b.at(at)),
+            k => k.clone(),
+        };
+        mk(self.ty.instance(at), k)
+    }
     pub fn as_op(&self) -> Option<(&str, &[E])> {
         match &self.k {
             K::Op(o, a) => Some((o, a)),
@@ -214,6 +333,16 @@ pub fn parse_type(s: &str) -> Ty {
     match p.ty() {
         Some(t) if p.at_end() => t,
         _ => Ty::Other(s.to_string()),
+    }
+}
+
+fn is_var(n: &str) -> bool {
+    n.starts_with(|c: char| c.is_ascii_lowercase())
+}
+fn open(t: Ty, more: Option<String>) -> Ty {
+    match more {
+        Some(v) => Ty::Open(Rc::new(t), v),
+        None => t,
     }
 }
 
@@ -244,12 +373,17 @@ impl TyParser<'_> {
         (self.i > st).then(|| String::from_utf8_lossy(&self.s[st..self.i]).into_owned())
     }
     fn fields(&mut self, close: &str) -> Option<Ty> {
-        let mut fs = vec![];
+        let (mut fs, mut more) = (vec![], None);
         if !self.eat(close) {
             loop {
                 let f = self.ident()?;
                 if !self.eat(":") {
-                    return None; // an open row, such as `{ a: Int, c }`
+                    // An open row, such as `{ a: Int, c }`
+                    if !is_var(&f) || !self.eat(close) {
+                        return None;
+                    }
+                    more = Some(f);
+                    break;
                 }
                 fs.push((f, self.ty()?));
                 if self.eat(close) {
@@ -261,7 +395,7 @@ impl TyParser<'_> {
             }
         }
         fs.sort_by(|a, b| a.0.cmp(&b.0));
-        Some(Ty::Rec(fs))
+        Some(open(Ty::Rec(fs), more))
     }
     fn ty(&mut self) -> Option<Ty> {
         let t = self.part()?;
@@ -272,11 +406,14 @@ impl TyParser<'_> {
     }
     /// `A(Int) | B({ x: Int })`, after the name of the first tag.
     fn variant(&mut self, tag: String) -> Option<Ty> {
-        let mut opts = vec![];
+        let (mut opts, mut more) = (vec![], None);
         let mut tag = tag;
         loop {
             if !self.eat("(") {
-                return None;
+                // `A(Int) | c`
+                more = Some(tag).filter(|t| is_var(t));
+                more.as_ref()?;
+                break;
             }
             opts.push((tag, self.ty()?));
             if !self.eat(")") {
@@ -288,7 +425,7 @@ impl TyParser<'_> {
             tag = self.ident()?;
         }
         opts.sort_by(|a, b| a.0.cmp(&b.0));
-        Some(Ty::Variant(opts))
+        Some(open(Ty::Variant(opts), more))
     }
     fn part(&mut self) -> Option<Ty> {
         if self.eat("<<") {
@@ -313,8 +450,17 @@ impl TyParser<'_> {
             return self.fields("]");
         }
         if self.eat("(") {
-            let t = self.ty()?;
-            return self.eat(")").then_some(t);
+            let mut ts = vec![];
+            while !self.eat(")") {
+                if !ts.is_empty() && !self.eat(",") {
+                    return None;
+                }
+                ts.push(self.ty()?);
+            }
+            if self.eat("=>") {
+                return Some(Ty::Oper(ts, Rc::new(self.ty()?)));
+            }
+            return if ts.len() == 1 { ts.pop() } else { None };
         }
         match self.ident()?.as_str() {
             "Int" => Some(Ty::Int),
@@ -341,9 +487,10 @@ impl TyParser<'_> {
             {
                 self.variant(n.to_string())
             }
-            n if n.len() > 1 && n.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_') => {
+            n if n.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_') => {
                 Some(Ty::Const(n.to_string()))
             }
+            n if is_var(n) => Some(Ty::Var(n.to_string())),
             _ => None,
         }
     }
@@ -408,6 +555,7 @@ fn read_def(j: &J) -> Res<Rc<Def>> {
         .collect::<Res<_>>()?;
     Ok(Rc::new(Def {
         name: text(j, "name")?.into(),
+        ty: parse_type(j["type"].as_str().unwrap_or("Untyped")),
         params,
         body: read_ex(&j["body"])?,
         recursive: j["isRecursive"].as_bool().unwrap_or(false),
@@ -444,18 +592,16 @@ pub fn read_module(src: &str) -> Res<Module> {
             "TlaOperDecl" => match read_def(d) {
                 Ok(x) => r.defs.push(x),
                 // Only a definition that is used has to be readable.
-                Err(e) => r.defs.push(Rc::new(Def {
-                    name: text(d, "name")?.into(),
-                    params: vec![],
-                    body: op(Ty::Bool, UNREADABLE, vec![mk(Ty::Str, K::Str(e.to_string()))]),
-                    recursive: false,
-                })),
+                Err(e) => {
+                    let why = op(Ty::Bool, UNREADABLE, vec![mk(Ty::Str, K::Str(e.to_string()))]);
+                    r.defs.push(Def::value(text(d, "name")?.into(), why))
+                }
             },
             "TlaAssumeDecl" => {
                 let body = read_ex(&d["body"])?;
                 // The expressions can refer to an assumption by its name.
                 if let Some(n) = d["name"].as_str() {
-                    r.defs.push(Rc::new(Def { name: n.into(), params: vec![], body: body.clone(), recursive: false }));
+                    r.defs.push(Def::value(n.into(), body.clone()));
                 }
                 r.assumes.push(body);
             }

@@ -29,7 +29,7 @@ fn compare(dir: &str, at_least: usize) {
 
 #[test]
 fn same_results_as_apalache() {
-    compare("apalache", 80);
+    compare("apalache", 87);
 }
 
 /// The examples of Quint, compiled by `quint`.
