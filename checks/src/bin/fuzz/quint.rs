@@ -1294,7 +1294,13 @@ impl Gen {
                 let kind = g.r.pick(&[0, 0, 0, 0, 1, 1, 1, 2, 2]);
                 g.now = Flags { division: kind == 0, asserts: kind == 1, places: kind == 2, ..Flags::default() };
             }
-            let step = if small { g.same() } else { g.action(&vec![], 4) };
+            // A deadlock for one way to round
+            let stuck = small && g.now.division && g.r.chance(0.3);
+            let step = match small {
+                true if stuck => Q::All(vec![g.rounded(&vec![], 2, 7), g.same()]),
+                true => g.same(),
+                false => g.action(&vec![], 4),
+            };
             g.add("action", &format!("step{i}"), step);
             let mut refuse = false;
             let (mut keep, mut temporal, mut inductive) = (vec![], None, String::new());
@@ -1329,6 +1335,7 @@ impl Gen {
                 what
             } else {
                 let mut inv = match small {
+                    true if stuck => op("ilt", vec![Q::Name("x".into()), Q::Int(9)]),
                     true if g.now.division => g.rounded(&vec![], 2, if goal == Goal::Observe { 7 } else { 0 }),
                     true if g.now.asserts => g.asserting(),
                     true => g.placed(),
@@ -1353,7 +1360,7 @@ impl Gen {
                 step: format!("step{i}"),
                 what,
                 goal,
-                deadlock: goal != Goal::Steps && inductive.is_empty() && g.r.chance(0.6),
+                deadlock: goal != Goal::Steps && inductive.is_empty() && (stuck || g.r.chance(0.6)),
                 keep,
                 temporal,
                 inductive,

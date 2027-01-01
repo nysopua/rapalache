@@ -89,6 +89,7 @@ impl Made {
             0..=3 => (format!("{n} > {}", value + 1 - by), by > 1),
             4..=6 => (format!("Set({n}, 1).contains({})", value + by / 2 - 1), by == 2),
             // With -3 or -4 for the result, depending on how to round
+            7 | 8 if self.r.chance(0.3) => (format!("({n} - {}) / 2 > -4", value + 7), false),
             7 | 8 => (format!("({n} - {}) / 2 > {}", value + 7, -3 - by), by > 1),
             // rapalache does not support it.
             _ => (format!("Int.{}(i => i > {n})", if by > 0 { "exists" } else { "forall" }), by > 0),
