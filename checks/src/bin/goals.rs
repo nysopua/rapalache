@@ -10,9 +10,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "Usage: goals --examples=DIR [--count=3000] [--seed=1] [-- options of cargo for the mutants]
-DIR has the examples of Quint. `quint` has to be in PATH.
-       goals --pins   prints the versions of Quint and of its examples";
+const USAGE: &str = "Usage: goals --examples=DIR --apalache=DIR --apalache-source=DIR [--count=3000] [--seed=1] [-- options of cargo for the mutants]
+The directories have the examples of Quint, a release of Apalache, and its source. `quint` and `java` have to be in PATH.
+       goals --pins   prints the versions of these four";
 
 /// The value of a goal, out of how many, and what to say about it.
 type Measured = Result<(u64, u64, String), String>;
@@ -73,6 +73,25 @@ fn unnoticed(dir: &Path, options: &[String]) -> Measured {
     let (line, code) = last_line(Command::new(dir.join("mutants")).args(options))?;
     let (missed, all) = read_mutants(&line, code)?;
     Ok((missed, all, String::new()))
+}
+
+fn read_apalache(line: &str, code: Option<i32>) -> Result<(u64, u64), String> {
+    if code != Some(0) {
+        return Err(format!("the exit code is {code:?}"));
+    }
+    match number(line, "tests")? {
+        0 => Err("no test was found".into()),
+        all => Ok((number(line, "same")?, all)),
+    }
+}
+
+fn apalache(dir: &Path, release: &Path, source: &Path) -> Measured {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut c = Command::new("python3");
+    c.arg(root.join("scripts/apalache-tests.py")).arg(dir.join("rapalache")).args([release, source]);
+    let (line, code) = last_line(c.arg(root.join("target/apalache-tests")))?;
+    let (same, all) = read_apalache(&line, code)?;
+    Ok((same, all, line))
 }
 
 /// Whether the value is good enough. A limit that cannot be read is an error, not "no limit".
@@ -164,13 +183,13 @@ fn examples(dir: &Path, examples: &Path) -> Measured {
     Ok((count("answer"), all.len() as u64, note))
 }
 
-/// The version of Quint and the commit of its examples.
+/// The version of Quint, the commit of its examples, the version of Apalache, and the commit of its source.
 fn pins(file: &J) -> Result<String, String> {
     let pin = |k: &str| {
         let ok = |x: &&str| !x.is_empty() && x.chars().all(|c| c.is_ascii_alphanumeric() || ".-".contains(c));
         file[k].as_str().filter(ok).ok_or_else(|| format!("goals.json does not say which {k}"))
     };
-    Ok(format!("{} {}", pin("quint")?, pin("examples")?))
+    Ok(format!("{} {} {} {}", pin("quint")?, pin("examples")?, pin("apalache")?, pin("apalache_source")?))
 }
 
 fn main() {
@@ -187,13 +206,16 @@ fn main() {
         }
         return;
     }
-    let (mut count, mut seed, mut dir, mut cargo) = (3000, 1, None, vec![]);
+    let (mut count, mut seed, mut cargo) = (3000, 1, vec![]);
+    let (mut dir, mut release, mut source) = (None, None, None);
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.split_once('=') {
             Some(("--count", n)) if n.parse::<u64>().is_ok() => count = n.parse().unwrap(),
             Some(("--seed", n)) if n.parse::<u64>().is_ok() => seed = n.parse().unwrap(),
             Some(("--examples", d)) => dir = Some(PathBuf::from(d)),
+            Some(("--apalache", d)) => release = Some(PathBuf::from(d)),
+            Some(("--apalache-source", d)) => source = Some(PathBuf::from(d)),
             _ if a == "--" => cargo.extend(args.by_ref()),
             _ => {
                 eprintln!("unknown option {a}\n{USAGE}");
@@ -201,12 +223,12 @@ fn main() {
             }
         }
     }
-    let Some(dir) = dir else {
+    let (Some(dir), Some(release), Some(source)) = (dir, release, source) else {
         eprintln!("{USAGE}");
         exit(2)
     };
     let goals = file["goals"].as_array().expect("goals");
-    for id in ["differences", "unnoticed", "examples"] {
+    for id in ["differences", "unnoticed", "examples", "apalache"] {
         assert!(goals.iter().any(|g| g["id"] == id), "goals.json has no goal {id}");
     }
     let programs = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
@@ -219,6 +241,7 @@ fn main() {
             "differences" => differences(&programs, count, seed),
             "unnoticed" => unnoticed(&programs, &cargo),
             "examples" => examples(&programs, &dir),
+            "apalache" => apalache(&programs, &release, &source),
             _ => Err("nothing measures this goal".into()),
         };
         let r = r.and_then(|(value, of, note)| Ok((value, of, note, judge(g, value)?)));
@@ -273,6 +296,14 @@ mod tests {
     }
 
     #[test]
+    fn tests_of_apalache_need_tests() {
+        assert_eq!(read_apalache("259 tests; 191 same, 27 not supported", Some(0)), Ok((191, 259)));
+        assert!(read_apalache("0 tests; 0 same", Some(0)).is_err());
+        assert!(read_apalache("259 tests; 191 same", Some(1)).is_err());
+        assert!(read_apalache("", Some(0)).is_err());
+    }
+
+    #[test]
     fn a_limit_that_cannot_be_read_is_an_error() {
         assert_eq!(judge(&json!({"max": 0}), 0), Ok(true));
         assert_eq!(judge(&json!({"max": 0}), 1), Ok(false));
@@ -285,8 +316,14 @@ mod tests {
 
     #[test]
     fn versions_are_never_empty() {
-        assert_eq!(pins(&json!({"quint": "0.35.1", "examples": "2cc1"})).unwrap(), "0.35.1 2cc1");
-        assert!(pins(&json!({"quint": "0.35.1"})).is_err());
-        assert!(pins(&json!({"quint": "", "examples": "2cc1"})).is_err());
+        let good = json!({"quint": "0.35.1", "examples": "2cc1", "apalache": "0.62.3", "apalache_source": "3eb1"});
+        assert_eq!(pins(&good).unwrap(), "0.35.1 2cc1 0.62.3 3eb1");
+        for k in ["quint", "examples", "apalache", "apalache_source"] {
+            let mut bad = good.clone();
+            bad[k] = json!("");
+            assert!(pins(&bad).is_err(), "{k}");
+            bad.as_object_mut().unwrap().remove(k);
+            assert!(pins(&bad).is_err(), "{k}");
+        }
     }
 }
