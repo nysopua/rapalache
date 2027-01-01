@@ -1,4 +1,4 @@
-// rapalache does not support apalache::generate.
+// rapalache refuses -7 / 2, since tools round it in two ways.
 module good {
   var x: int
   action Init = x' = 0
@@ -7,11 +7,8 @@ module good {
 }
 
 module broke {
-  var s: Set[int]
-  action init = {
-    nondet i: Set[int] = apalache::generate(3)
-    s' = i
-  }
+  var s: int
+  action init = s' = -7 / 2
   action step = s' = s
 }
 

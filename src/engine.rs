@@ -9,7 +9,7 @@
 //! constrain the solver by accident.
 
 use crate::ir::*;
-use crate::prep::{has_assert, mentions, ANY, ASSERT, FOLD_RIGHT, QUOTIENT, RANGE, REMAINDER, REPLACE, SLICE, TAIL};
+use crate::prep::{has_assert, mentions, ANY, ASSERT, FOLD_RIGHT, GEN, QUOTIENT, RANGE, REMAINDER, REPLACE, SLICE, TAIL};
 use crate::trans::ONE_ARM;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
@@ -188,6 +188,8 @@ pub enum Rounding {
 
 /// How many elements of `Engine::pool` there are for each type. More of them find more violations, but take more time.
 const POOL: usize = 2;
+/// For `Gen`, in the whole search
+const MAX_GENERATED: usize = 100_000;
 const MAX_POWERSET: usize = 12;
 const MAX_FUNCTIONS: usize = 5_000;
 const MAX_PRODUCT: usize = 200_000;
@@ -265,6 +267,8 @@ pub struct Engine {
     pub cut: Vec<Bool>,
     /// How much work is left, if there is a limit. See `spend`.
     pub budget: Option<usize>,
+    /// How many values `generate` has made
+    generated: usize,
     pub consts: State,
     pub cur: State,
     pub next: State,
@@ -1420,6 +1424,53 @@ impl Engine {
         Ok(self.add(v))
     }
 
+    /// Any value of a type, where each set, function and sequence has up to `n` elements. This is a choice of the spec, and
+    /// not a value that TLA+ does not specify.
+    fn generate(&mut self, ty: &Ty, n: usize) -> Res<Id> {
+        self.generated += 1;
+        if self.generated > MAX_GENERATED {
+            return unsupported(format!("Gen for more than {MAX_GENERATED} values in all. A smaller bound helps"));
+        }
+        let v = match ty {
+            Ty::Int => V::I(self.fresh_int("gen", Known::Any)),
+            Ty::Bool => V::B(Bool::fresh_const("gen")),
+            Ty::Str | Ty::Const(_) => V::S(Int::fresh_const("gen")),
+            Ty::Tup(ts) => V::Tup(ts.iter().map(|t| self.generate(t, n)).collect::<Res<_>>()?),
+            Ty::Rec(fs) => V::Rec(fs.iter().map(|(f, t)| Ok((f.as_str().into(), self.generate(t, n)?))).collect::<Res<_>>()?),
+            Ty::Set(t) => {
+                let es = (0..n).map(|_| Ok((self.generate(t, n)?, Bool::fresh_const("gen")))).collect::<Res<Vec<_>>>()?;
+                return Ok(self.add_set(es));
+            }
+            Ty::Fun(s, t) => {
+                let mut ps: Vec<(Id, Id, Bool)> = vec![];
+                for _ in 0..n {
+                    let (k, v) = (self.generate(s, n)?, self.generate(t, n)?);
+                    let mut c = vec![Bool::fresh_const("gen")];
+                    for (l, _, g) in &ps {
+                        c.push(not(&and([g.clone(), self.equal(k, *l)?])));
+                    }
+                    ps.push((k, v, and(c)));
+                }
+                V::Fun(ps)
+            }
+            Ty::Seq(t) => {
+                let xs = (0..n).map(|_| self.generate(t, n)).collect::<Res<Vec<_>>>()?;
+                let all = Int::from_u64(n as u64);
+                let len = self.fresh_int("gen", Known::Between(Int::from_i64(0), all.clone()));
+                self.side.push(and([len.ge(Int::from_i64(0)), len.le(&all)]));
+                V::Seq(xs, len)
+            }
+            Ty::Variant(ts) => {
+                let tag = Int::fresh_const("gen");
+                let is: Vec<Bool> = ts.iter().map(|t| self.has_tag(&tag, &t.0)).collect();
+                self.side.push(or(is));
+                V::Variant(tag, ts.iter().map(|(t, x)| Ok((t.as_str().into(), self.generate(x, n)?))).collect::<Res<_>>()?)
+            }
+            Ty::Var(_) | Ty::Oper(..) | Ty::Open(..) | Ty::Other(_) => return unsupported("Gen for a type that is not known"),
+        };
+        Ok(self.add(v))
+    }
+
     /// Some elements of a type about which nothing is known. None if the type is not known.
     fn pool(&mut self, ty: &Ty) -> Vec<Id> {
         if let Some(r) = self.pool.get(ty) {
@@ -2326,6 +2377,19 @@ impl Engine {
                 }
                 self.add(V::I(sum))
             }
+            (GEN, [n]) => {
+                if self.budget.is_some() {
+                    return unsupported("all choices of a step with Gen");
+                }
+                let n = self.eval(n, env)?;
+                match self.cell(n) {
+                    V::I(n) => match literal(n) {
+                        Some(n @ 1..) => self.generate(&e.ty, n as usize)?,
+                        _ => return input("Gen(n) needs a constant n above 0"),
+                    },
+                    _ => return input("Gen(n) needs a number"),
+                }
+            }
             ("CHOOSE3", _) | ("Apalache!Guess", _) => {
                 let o_is_choose = o == "CHOOSE3";
                 let set = if o_is_choose {
@@ -2695,7 +2759,7 @@ impl Engine {
                 and(c)
             }
             (
-                "FUN_APP" | "PRIME" | "CHOOSE3" | "Apalache!Guess" | "constant" | "Sequences!Head" | "Apalache!ApaFoldSet"
+                "FUN_APP" | "PRIME" | "CHOOSE3" | "Apalache!Guess" | GEN | "constant" | "Sequences!Head" | "Apalache!ApaFoldSet"
                 | "Apalache!ApaFoldSeqLeft" | FOLD_RIGHT | "Apalache!Repeat" | "Variants!VariantGetUnsafe" | "rapalache!Payload"
                 | "Variants!VariantGetOrElse",
                 _,

@@ -62,8 +62,22 @@ pub struct Prep<'a> {
 /// Can two evaluations of an expression give different results in the same state?
 fn has_choice(e: &Ex) -> bool {
     match &e.k {
-        K::Op(o, a) => matches!(&**o, "CHOOSE3" | "Apalache!Guess" | "Apalache!Gen") || a.iter().any(|x| has_choice(x)),
+        K::Op(o, a) => matches!(&**o, "CHOOSE3" | "Apalache!Guess" | GEN) || a.iter().any(|x| has_choice(x)),
         K::Let(ds, b) => has_choice(b) || ds.iter().any(|d| has_choice(&d.body)),
+        _ => false,
+    }
+}
+
+/// `Gen(n)` is some value of its type, a new one for each place where it is written.
+pub const GEN: &str = "Apalache!Gen";
+
+const UNNAMED_GEN: &str = "Gen inside of another expression, since Apalache can make several values of it. \
+                           Give it a name first, as in `\\E x \\in { Gen(3) }: P(x)`";
+
+pub fn has_gen(e: &Ex) -> bool {
+    match &e.k {
+        K::Op(o, a) => &**o == GEN || a.iter().any(|x| has_gen(x)),
+        K::Let(ds, b) => has_gen(b) || ds.iter().any(|d| has_gen(&d.body)),
         _ => false,
     }
 }
@@ -162,7 +176,39 @@ impl<'a> Prep<'a> {
             Some(d) if !d.params.is_empty() => {
                 unsupported(format!("{name} has parameters (trace invariants are not supported yet)"))
             }
-            Some(d) => self.apply_def(&d, &None),
+            Some(d) => {
+                let e = self.apply_def(&d, &None)?;
+                if !self.brackets {
+                    self.named_gen(&e)?; // A temporal property cannot have it at all.
+                }
+                Ok(e)
+            }
+        }
+    }
+
+    /// Is each `Gen` in a place where it gets a name? Apalache copies expressions in several of its passes (`ExprOptimizer`, `Keramelizer`,
+    /// `Desugarer`), and compares their text (`ConstSimplifier`). There, one `Gen` has several values, or two have the same one.
+    /// It does nothing like this to names. So this goes only into operators of which Apalache does not copy or compare the arguments.
+    fn named_gen(&self, e: &E) -> Res<()> {
+        if !has_gen(e) {
+            return Ok(());
+        }
+        let is_gen = |e: &E| matches!(e.as_op(), Some((GEN, [n])) if !has_gen(n));
+        let is_variable = |e: &E| match e.as_op() {
+            Some(("PRIME", [x])) => x.as_name().is_some(),
+            _ => e.as_name().is_some_and(|n| self.module.vars.contains(n) || self.module.consts.contains(n)),
+        };
+        match &e.k {
+            K::Let(ds, b) if ds.iter().all(|d| !has_gen(&d.body) || is_gen(&d.body)) => self.named_gen(b),
+            K::Op(o, a) => match (&**o, &a[..]) {
+                ("AND" | "OR" | "NOT" | "IMPLIES", _) => a.iter().try_for_each(|x| self.named_gen(x)),
+                ("IF_THEN_ELSE", [c, x, y]) if !has_gen(c) => self.named_gen(x).and(self.named_gen(y)),
+                ("EXISTS3", [_, s, b]) if matches!(s.as_op(), Some(("SET_ENUM", [g])) if is_gen(g)) => self.named_gen(b),
+                ("EXISTS3" | "FORALL3", [_, s, b]) if !has_gen(s) => self.named_gen(b),
+                ("EQ", [x, g]) if is_variable(x) && is_gen(g) => Ok(()),
+                _ => unsupported(UNNAMED_GEN),
+            },
+            _ => unsupported(UNNAMED_GEN),
         }
     }
 
@@ -305,6 +351,10 @@ impl<'a> Prep<'a> {
                 self.as_operator(a, env)?
             } else {
                 let a = self.go(a, env)?;
+                // Apalache makes a new value for each use of the parameter.
+                if has_gen(&a) {
+                    return unsupported(UNNAMED_GEN);
+                }
                 let first = self.may_assert(&a);
                 if first && has_prime(&a) {
                     return unsupported(format!("an action with an assert as an argument of {}", d.name));
@@ -382,10 +432,14 @@ impl<'a> Prep<'a> {
                 for d in ds {
                     let sub = if d.params.is_empty() && !d.recursive {
                         let v = self.apply_def(d, &env)?;
+                        // It depends on the negations around it whether Apalache makes one value of it or several.
+                        if v.ty == Ty::Bool && has_gen(&v) {
+                            return unsupported(UNNAMED_GEN);
+                        }
                         // Boolean definitions stay in place: they can be actions, or have quantifiers that need a witness.
                         let atom = !matches!(v.k, K::Op(..) | K::Let(..));
                         let first = d.name.starts_with(MATCHED) && self.may_assert(&v);
-                        if !first && (atom || v.ty == Ty::Bool || has_prime(&v)) {
+                        if !first && (atom || has_prime(&v) || v.ty == Ty::Bool) {
                             Sub::Ex(v)
                         } else {
                             let n = self.fresh(&d.name);

@@ -651,3 +651,51 @@
 # These hold. Apalache stops with 255, since a type variable is left.
 75 Generic --no-deadlock --cinit=CInit --length=4 --inv=LeftOk
 75 Generic --no-deadlock --cinit=CInit --length=4 --inv=LeftTwiceOk
+# Gen: any value of a type, up to a bound
+0 Generate --cinit=CInit --length=1 --inv=SetOk
+0 Generate --cinit=CInit --length=1 --inv=FunOk
+0 Generate --cinit=CInit --length=1 --inv=KeyOk
+0 Generate --cinit=CInit --length=1 --inv=SeqOk
+0 Generate --cinit=CInit --length=1 --inv=TagOk
+0 Generate --cinit=CInit --length=1 --inv=ConstOk
+0 Generate --cinit=CInit --length=1 --inv=ExistsOk
+0 Generate --cinit=CInit --length=1 --inv=IfOk
+12 Generate --cinit=CInit --length=1 --inv=SetBad
+12 Generate --cinit=CInit --length=1 --inv=FunBad
+12 Generate --cinit=CInit --length=1 --inv=EmptyBad
+12 Generate --cinit=CInit --length=1 --inv=SeqBad
+12 Generate --cinit=CInit --length=1 --inv=TagBad
+12 Generate --cinit=CInit --length=1 --inv=IntBad
+12 Generate --cinit=CInit --length=1 --inv=StrBad
+12 Generate --cinit=CInit --length=1 --inv=ConstBad
+12 Generate --cinit=CInit --length=1 --inv=AnyBad
+12 Generate --cinit=CInit --length=1 --inv=IfBad
+0 Generate --cinit=CInit --length=1 --init=OneInit --inv=NameOk
+12 Generate --cinit=CInit --length=1 --init=OneInit --inv=PlaceBad
+12 Generate --cinit=CInit --length=1 --init=OneInit --next=NextTwice
+0 Generate --cinit=CInit --length=1 --init=SubInit --inv=SubOk
+12 Generate --cinit=CInit --length=1 --init=SubInit --inv=SubBad
+0 Generate --cinit=CInit --length=2 --next=NextAct --inv=StepOk
+12 Generate --cinit=CInit --length=2 --next=NextAct --inv=StepBad
+# A temporal property or an inductive invariant would need all values at once
+75 Generate --cinit=CInit --length=1 --temporal=AlwaysOne
+75 Generate --cinit=CInit --length=1 --inductive-invariant=Ind
+0 GenerateInside --next=Keep --length=0 --inv=Named
+0 GenerateInside --next=Keep --length=0 --inv=NamedSet
+12 GenerateInside --next=NextNamed --length=1
+# Apalache says 12 here, and 0 for LetIntersect and Condition
+75 GenerateInside --next=Keep --length=0 --inv=Argument
+75 GenerateInside --next=Keep --length=0 --inv=BoolLet
+75 GenerateInside --next=Keep --length=0 --inv=BoolLetOnce
+75 GenerateInside --next=Keep --length=0 --inv=BoolLetExists
+75 GenerateInside --next=Keep --length=0 --inv=InRange
+75 GenerateInside --next=Keep --length=0 --inv=MapTwice
+75 GenerateInside --next=Keep --length=0 --inv=Intersect
+75 GenerateInside --next=Keep --length=0 --inv=LetIntersect
+75 GenerateInside --next=Keep --length=0 --inv=LetInRange
+75 GenerateInside --next=Keep --length=0 --inv=Condition
+75 GenerateInside --next=Keep --length=0 --inv=Iff
+75 GenerateInside --next=NextSelf --length=1
+75 GenerateInside --next=NextMinus --length=1
+75 GenerateInside --next=NextUnion --length=1
+75 GenerateInside --next=NextUnchanged --length=1

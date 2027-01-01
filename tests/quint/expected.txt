@@ -115,3 +115,4 @@
 12 coinTemporal --length=5
 12 ewd840Temporal --length=3
 0 two_layered_cacheTemporal --length=5
+0 generate --length=5

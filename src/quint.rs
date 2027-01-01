@@ -2,7 +2,7 @@
 //! The translation is the one of Apalache (`Quint.scala`).
 
 use crate::ir::*;
-use crate::prep::{ANY, ASSERT, FOLD_RIGHT, MATCHED, QUOTIENT, RANGE, REMAINDER, REPLACE, SLICE, TAIL, UNREADABLE};
+use crate::prep::{ANY, ASSERT, FOLD_RIGHT, GEN, MATCHED, QUOTIENT, RANGE, REMAINDER, REPLACE, SLICE, TAIL, UNREADABLE};
 use serde_json::Value as J;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -233,11 +233,15 @@ impl Reader<'_> {
                 let n = text(d, "name")?;
                 if d["qualifier"] == "nondet" {
                     let e = &d["expr"];
-                    if e["opcode"] != "oneOf" {
-                        return unsupported(format!("nondet {n} without oneOf"));
-                    }
-                    let set = self.ex(&list(e, "args")?[0])?;
-                    return Ok(op(Ty::Bool, "EXISTS3", vec![name(self.type_of(e), n), set, self.ex(&j["expr"])?]));
+                    let (x, t) = (self.ex(&list(e, "args")?[0])?, self.type_of(e));
+                    let set = match e["opcode"].as_str() {
+                        Some("oneOf") => x,
+                        Some("apalache::generate") => {
+                            op(Ty::Set(Rc::new(t.clone())), "SET_ENUM", vec![op(t.clone(), GEN, vec![x])])
+                        }
+                        _ => return unsupported(format!("nondet {n} without oneOf or apalache::generate")),
+                    };
+                    return Ok(op(Ty::Bool, "EXISTS3", vec![name(t, n), set, self.ex(&j["expr"])?]));
                 }
                 Ok(mk(self.type_of(j), K::Let(vec![self.def(d)?], self.ex(&j["expr"])?)))
             }

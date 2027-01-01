@@ -132,14 +132,54 @@ fn element(o: &str, ty: &Ty, args: &[Ex]) -> Option<Ty> {
     }
 }
 
-/// Is this a plain value? An action has to stay where it is.
+/// Is this a plain value? An action has to stay where it is, and `Gen` cannot be in an argument.
 fn is_value(e: &Ex) -> bool {
     match &e.k {
-        K::Op(o, a) => !matches!(*o, "PRIME" | "UNCHANGED" | "rapalache!Assert") && a.iter().all(is_value),
+        K::Op(o, a) => !matches!(*o, "PRIME" | "UNCHANGED" | "rapalache!Assert" | "Apalache!Gen") && a.iter().all(is_value),
         K::Let(_, v, b) => is_value(v) && is_value(b),
         K::Lambda(_, b) => is_value(b),
         _ => true,
     }
+}
+
+/// Does `Gen(2)` give each value of this type?
+fn fits(t: &Ty) -> bool {
+    match t {
+        Ty::Int | Ty::Bool | Ty::Str => true,
+        Ty::Set(t) => **t == Ty::Bool,
+        Ty::Seq(_) => false,
+        Ty::Fun(a, b) => **a == Ty::Bool && fits(b),
+        Ty::Tup(ts) => ts.iter().all(fits),
+        Ty::Rec(fs) | Ty::Var(fs) => fs.iter().all(|f| fits(&f.1)),
+    }
+}
+
+/// Writes every second `\E x \in S: A` of an action as `\E x \in { Gen(2) }: x \in S /\ A`, which has the same steps.
+fn with_gen(e: &Ex, n: &mut usize) -> Ex {
+    let K::Op(o, a) = &e.k else { return e.clone() };
+    let mut a = a.clone();
+    match *o {
+        "AND" | "OR" => a = a.iter().map(|x| with_gen(x, n)).collect(),
+        "IF_THEN_ELSE" => {
+            for x in &mut a[1..] {
+                *x = with_gen(x, n);
+            }
+        }
+        "EXISTS3" => {
+            a[2] = with_gen(&a[2], n);
+            if matches!(a[0].k, K::Name(_)) && fits(&a[0].ty) {
+                *n += 1;
+                if *n % 2 == 1 {
+                    let one = op(&a[1].ty, "SET_ENUM", vec![op(&a[0].ty, "Apalache!Gen", vec![int(2)])]);
+                    let set = std::mem::replace(&mut a[1], one);
+                    let inside = op(&Ty::Bool, "SET_IN", vec![a[0].clone(), set]);
+                    a[2] = op(&Ty::Bool, "AND", vec![inside, a[2].clone()]);
+                }
+            }
+        }
+        _ => {}
+    }
+    op(&e.ty, o, a)
 }
 
 #[derive(Default)]
@@ -212,7 +252,9 @@ fn decl(&mut self, n: &str, body: &Ex) -> J {
 pub fn module(s: &Spec, obs: Option<&Ex>) -> J {
     let mut j = Json::default();
     let mut ds: Vec<J> = s.vars.iter().map(|(n, t)| node(&show(t), "TlaVarDecl", json!({"name": n}))).collect();
-    for (n, e) in [("Init", &s.init), ("Next", &s.next), ("Inv", &s.inv)].into_iter().chain(obs.map(|e| ("Obs", e))) {
+    // Temporal properties need all steps at once.
+    let next = if s.prop.is_none() { with_gen(&s.next, &mut 0) } else { s.next.clone() };
+    for (n, e) in [("Init", &s.init), ("Next", &next), ("Inv", &s.inv)].into_iter().chain(obs.map(|e| ("Obs", e))) {
         ds.push(j.decl(n, e));
     }
     ds.extend(s.prop.iter().map(|e| j.decl("Prop", e)));
