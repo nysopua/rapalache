@@ -31,7 +31,14 @@ fn list<T>(xs: &[T], separator: &str, f: impl Fn(&T) -> String) -> String {
 }
 
 pub fn show(t: &Ty) -> String {
+    general(t, None)
+}
+
+/// The type, with the type variable `a` for each `u`.
+fn general(t: &Ty, u: Option<&Ty>) -> String {
+    let show = |t: &Ty| general(t, u);
     match t {
+        _ if Some(t) == u => "a".into(),
         Ty::Int => "Int".into(),
         Ty::Bool => "Bool".into(),
         Ty::Str => "Str".into(),
@@ -110,12 +117,47 @@ fn node(ty: &str, kind: &str, rest: J) -> J {
     j
 }
 
+/// The type of the elements, for an operator that does the same for elements of each type.
+fn element(o: &str, ty: &Ty, args: &[Ex]) -> Option<Ty> {
+    let t = match o {
+        "EQ" | "NE" | "IF_THEN_ELSE" | "SET_IN" | "SET_SUBSET_EQ" | "FiniteSets!Cardinality" | "Sequences!Len" => &args.last()?.ty,
+        "SET_ENUM" | "SET_UNION2" | "SET_INTERSECT" | "SET_MINUS" | "TUPLE" | "Sequences!Append" | "Sequences!Concat" => ty,
+        "Sequences!Head" | "Sequences!Tail" | "FUN_APP" | "DOMAIN" => &args[0].ty,
+        _ => return None,
+    };
+    match t {
+        Ty::Set(t) | Ty::Seq(t) | Ty::Fun(_, t) => Some((**t).clone()),
+        t if matches!(o, "EQ" | "NE" | "IF_THEN_ELSE") => Some(t.clone()),
+        _ => None,
+    }
+}
+
+/// Is this a plain value? An action has to stay where it is.
+fn is_value(e: &Ex) -> bool {
+    match &e.k {
+        K::Op(o, a) => !matches!(*o, "PRIME" | "UNCHANGED" | "rapalache!Assert") && a.iter().all(is_value),
+        K::Let(_, v, b) => is_value(v) && is_value(b),
+        K::Lambda(_, b) => is_value(b),
+        _ => true,
+    }
+}
+
+#[derive(Default)]
+struct Json {
+    lets: Vec<String>,
+    /// How many operators could have been replaced by a definition with a type variable?
+    values: usize,
+    /// These definitions. Some of them have such a definition inside.
+    general: Vec<J>,
+}
+
 /// Names of LET definitions are operators in the JSON, so they are applied: `x()`. All names in a spec are different.
-fn ex(e: &Ex, lets: &mut Vec<String>) -> J {
+impl Json {
+fn ex(&mut self, e: &Ex) -> J {
     let ty = show(&e.ty);
     let value = |kind: &str, v: J| node(&ty, "ValEx", json!({"value": {"kind": kind, "value": v}}));
     match &e.k {
-        K::Name(n) if lets.contains(n) => {
+        K::Name(n) if self.lets.contains(n) => {
             let f = node(&format!("(() => {ty})"), "NameEx", json!({"name": n}));
             node(&ty, "OperEx", json!({"oper": "OPER_APP", "args": [f]}))
         }
@@ -124,38 +166,58 @@ fn ex(e: &Ex, lets: &mut Vec<String>) -> J {
         K::Bool(b) => value("TlaBool", json!(b)),
         K::Str(s) => value("TlaStr", json!(s)),
         K::Op(o, a) => {
-            let args: Vec<J> = a.iter().map(|x| ex(x, lets)).collect();
-            node(&ty, "OperEx", json!({"oper": o, "args": args}))
+            let args: Vec<J> = a.iter().map(|x| self.ex(x)).collect();
+            let plain = json!({"oper": o, "args": args});
+            let Some(u) = element(o, &e.ty, a).filter(|_| is_value(e)) else { return node(&ty, "OperEx", plain) };
+            self.values += 1;
+            if self.values % 5 != 0 {
+                return node(&ty, "OperEx", plain);
+            }
+            // G(p1, p2) == p1 \\union p2, with the type (Set(a), Set(a)) => Set(a), and here G(x, y)
+            let g = format!("G_{}", self.general.len());
+            let (r, ts) = (general(&e.ty, Some(&u)), list(a, ", ", |x| general(&x.ty, Some(&u))));
+            let names: Vec<String> = (1..=a.len()).map(|i| format!("{g}_p{i}")).collect();
+            let params: Vec<J> = names.iter().map(|n| json!({"kind": "OperParam", "name": n, "arity": 0})).collect();
+            let inside = names.iter().zip(a).map(|(n, x)| node(&general(&x.ty, Some(&u)), "NameEx", json!({"name": n})));
+            let body = node(&r, "OperEx", json!({"oper": o, "args": inside.collect::<Vec<_>>()}));
+            let d = json!({"name": g, "isRecursive": false, "formalParams": params, "body": body});
+            self.general.push(node(&format!("(({ts}) => {r})"), "TlaOperDecl", d));
+            let f = node(&format!("(({}) => {ty})", list(a, ", ", |x| show(&x.ty))), "NameEx", json!({"name": g}));
+            let args = [vec![f], args].concat();
+            node(&ty, "OperEx", json!({"oper": "OPER_APP", "args": args}))
         }
         K::Let(x, v, b) => {
-            let d = decl(x, v, lets);
-            lets.push(x.clone());
-            node(&ty, "LetInEx", json!({"decls": [d], "body": ex(b, lets)}))
+            let d = self.decl(x, v);
+            self.lets.push(x.clone());
+            node(&ty, "LetInEx", json!({"decls": [d], "body": self.ex(b)}))
         }
         K::Lambda(ps, b) => {
             let f = format!("(({}) => {ty})", list(ps, ", ", |p| show(&p.1)));
             let n = format!("L_{}", ps[0].0);
             let params: Vec<J> = ps.iter().map(|p| json!({"kind": "OperParam", "name": p.0, "arity": 0})).collect();
-            let d = json!({"name": n, "isRecursive": false, "formalParams": params, "body": ex(b, lets)});
+            let d = json!({"name": n, "isRecursive": false, "formalParams": params, "body": self.ex(b)});
             let d = node(&f, "TlaOperDecl", d);
             node(&f, "LetInEx", json!({"decls": [d], "body": node(&f, "NameEx", json!({"name": n}))}))
         }
     }
 }
 
-fn decl(n: &str, body: &Ex, lets: &mut Vec<String>) -> J {
-    let j = json!({"name": n, "isRecursive": false, "formalParams": [], "body": ex(body, lets)});
+fn decl(&mut self, n: &str, body: &Ex) -> J {
+    let j = json!({"name": n, "isRecursive": false, "formalParams": [], "body": self.ex(body)});
     node(&format!("(() => {})", show(&body.ty)), "TlaOperDecl", j)
+}
 }
 
 /// `obs` is one more definition, for a search for an observation.
 pub fn module(s: &Spec, obs: Option<&Ex>) -> J {
+    let mut j = Json::default();
     let mut ds: Vec<J> = s.vars.iter().map(|(n, t)| node(&show(t), "TlaVarDecl", json!({"name": n}))).collect();
     for (n, e) in [("Init", &s.init), ("Next", &s.next), ("Inv", &s.inv)].into_iter().chain(obs.map(|e| ("Obs", e))) {
-        ds.push(decl(n, e, &mut vec![]));
+        ds.push(j.decl(n, e));
     }
-    ds.extend(s.prop.iter().map(|e| decl("Prop", e, &mut vec![])));
-    ds.extend(s.ind.iter().map(|e| decl("Ind", e, &mut vec![])));
+    ds.extend(s.prop.iter().map(|e| j.decl("Prop", e)));
+    ds.extend(s.ind.iter().map(|e| j.decl("Ind", e)));
+    ds.extend(j.general);
     json!({"name": "ApalacheIR", "version": "1.0", "description": "https://apalache-mc.org/docs/adr/005adr-json.html",
            "modules": [{"kind": "TlaModule", "name": "Fuzz", "declarations": ds}]})
 }

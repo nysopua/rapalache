@@ -6,7 +6,6 @@ use rapalache::ir::{self, input, unsupported, Def, Error, Res, Ty, K};
 use serde_json::{json, Value as J};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::rc::Rc;
 
 pub struct Linked {
     modules: HashMap<String, Vec<J>>,
@@ -219,7 +218,7 @@ impl Resolver<'_> {
         let zero = ir::mk(Ty::Int, K::Int("0".into()));
         let x = ir::op(Ty::Int, "PRIME", vec![ir::name(Ty::Int, "x")]);
         let body = ir::op(Ty::Bool, "EQ", vec![x, zero]);
-        m.defs.push(Rc::new(Def { name: "start".into(), params: vec![], body, recursive: false }));
+        m.defs.push(Def::value("start".into(), body));
         let opt = Options {
             init: "start".into(),
             next: "start".into(),

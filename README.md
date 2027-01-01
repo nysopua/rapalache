@@ -72,7 +72,7 @@ Z3 of your system, or the one in the directory `Z3_LIBRARY_PATH_OVERRIDE`.
 | Values | Booleans, integers, strings, uninterpreted types, tuples, records, finite sets, functions (maps), sequences (lists), variants (sum types), nested in any way |
 | Sets | all operators of TLA+ on finite sets, `SUBSET`, `UNION`, `Cardinality`, `a..b`; `Int` and `Nat` where a witness or a membership test is enough |
 | Functions, sequences | `[x \in S \|-> e]`, `[S -> T]`, `EXCEPT`, `DOMAIN`, `SetAsFun`, the operators of `Sequences`, folds, `MkSeq`, `Repeat` |
-| Logic | quantifiers over sets, `CHOOSE`, `IF`, `CASE`, `LET`, operators with parameters, higher-order operators |
+| Logic | quantifiers over sets, `CHOOSE`, `IF`, `CASE`, `LET`, operators with parameters, also with type variables, higher-order operators |
 | Actions | `x' = e`, `x' \in S`, `UNCHANGED`, disjunctions, quantifiers, `IF` and `CASE` over actions |
 | Checks | state invariants, action invariants, inductive invariants, temporal properties, deadlocks, observations, `--cinit`, `ASSUME` |
 
