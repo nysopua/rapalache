@@ -1,6 +1,7 @@
 //! Puts mistakes into a copy of the code, one at a time, and checks that the tests or the random specs notice each.
 //!
-//! Add a mutant here for each new kind of rule. `--only=WORD` tries only the mutants with this word in their name.
+//! Add a mutant here for each new kind of rule. `--only=WORD` tries only the mutants with this word in their name,
+//! and `--part=2/8` the second of 8 parts, for several machines.
 //! `--random` leaves out the tests. Then it shows which mistakes the random specs would find without a test for each.
 //! `--quint=path/to/quint` also uses the random specs in Quint.
 //! Other arguments are passed on to cargo, such as `--features gh-release`.
@@ -336,7 +337,7 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "a deadlock is certain even if the states are vague",
         file: "checker",
-        old: r#"Ok(Outcome::Deadlock(_)) | Err(_) => r.vague_states,"#,
+        old: r#"Ok(Outcome::Deadlock(_)) | Err(_) => self.vague_states.take(),"#,
         new: r#"Ok(Outcome::Deadlock(_)) | Err(_) => None,"#,
     },
     Mutant {
@@ -360,8 +361,8 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "vague states are forgotten",
         file: "checker",
-        old: r#"r.vague_states.or(r.vague_inv)"#,
-        new: r#"r.vague_inv"#,
+        old: r#"self.vague_states.take().or(self.vague_inv.take())"#,
+        new: r#"self.vague_inv.take()"#,
     },
     Mutant {
         name: "f[x] has another value for each way to write its type",
@@ -545,14 +546,14 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "an execution that ends before the others is forgotten",
         file: "checker",
-        old: "None if !ends && !r.way_back && result.is_ok() => {",
-        new: "None if false && !ends && !r.way_back && result.is_ok() => {",
+        old: "if !ends && !r.way_back {",
+        new: "if false {",
     },
     Mutant {
         name: "an execution that ends before the others is forgotten if a step has an assert",
         file: "checker",
-        old: "None if !ends && !r.way_back && result.is_ok() => {",
-        new: "None if !ends && !r.way_back && result.is_ok() && !next.iter().any(T::has_assert) => {",
+        old: "if !ends && !r.way_back {",
+        new: "if !ends && !r.way_back && !next.iter().any(T::has_assert) {",
     },
     Mutant {
         name: "a step is possible even if there is no next value to choose",
@@ -774,8 +775,8 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "only the first step has to keep the inductive invariant",
         file: "checker",
-        old: "init: name.to_string(), inductive: Some(name.to_string()), ..base",
-        new: "inductive: Some(name.to_string()), ..base",
+        old: "Options { init: name.to_string(), ..base }",
+        new: "base",
     },
     Mutant {
         name: "no step has to keep the inductive invariant",
@@ -1343,8 +1344,8 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "a history without the last state",
         file: "checker",
-        old: r#"self.path.iter().chain([next])"#,
-        new: r#"self.path.iter().chain((step == 0).then_some(next))"#,
+        old: r#"let states: Vec<&State> = self.path.iter().chain([next]).collect();"#,
+        new: r#"let states: Vec<&State> = self.path.iter().chain((step == 0).then_some(next)).collect();"#,
     },
     Mutant {
         name: "a history from the end to the start",
@@ -1369,6 +1370,195 @@ const MUTANTS: &[Mutant] = &[
         file: "prep",
         old: r#"has_prime(&body) || self.mentions_state(&body)"#,
         new: r#"has_prime(&body)"#,
+    },
+    Mutant {
+        name: "a configuration file with a v of [][Next]_v that is too small",
+        file: "config",
+        old: r#"!same.contains(*x)"#,
+        new: r#"false && !same.contains(*x)"#,
+    },
+    Mutant {
+        name: "the fairness in a configuration file is ignored",
+        file: "config",
+        old: r#"fair = true;"#,
+        new: r#"fair = false;"#,
+    },
+    Mutant {
+        name: "a definition of the configuration file is ignored",
+        file: "config",
+        old: r#"m.defs[i] = Rc::new(Def { body: e, recursive: false, ..(*m.defs[i]).clone() });"#,
+        new: r#"let _ = (e, i);"#,
+    },
+    Mutant {
+        name: "the constants of the configuration file are ignored",
+        file: "config",
+        old: r#"values.extend(definitions);"#,
+        new: r#"values = definitions;"#,
+    },
+    Mutant {
+        name: "a configuration file replaces CInit",
+        file: "config",
+        old: r#"values.insert(0, d.body.clone());"#,
+        new: r#""#,
+    },
+    Mutant {
+        name: "the deadlock of the configuration file is turned around",
+        file: "config",
+        old: r#"r.deadlock.replace(w == "TRUE")"#,
+        new: r#"r.deadlock.replace(w != "TRUE")"#,
+    },
+    Mutant {
+        name: "the invariants of the configuration file are ignored",
+        file: "main",
+        old: r#"opt.inv = c.inv;"#,
+        new: r#"let _ = c.inv;"#,
+    },
+    Mutant {
+        name: "the properties of the configuration file are ignored",
+        file: "main",
+        old: r#"opt.temporal = c.temporal;"#,
+        new: r#"let _ = c.temporal;"#,
+    },
+    Mutant {
+        name: "only the first invariant of the configuration file",
+        file: "config",
+        old: r#""INVARIANT" | "INVARIANTS" => r.inv.extend(p.names(&key)?),"#,
+        new: r#""INVARIANT" | "INVARIANTS" => r.inv.extend(p.names(&key)?.into_iter().take(1)),"#,
+    },
+    Mutant {
+        name: "several violations, then no error",
+        file: "checker",
+        old: r#"if !r.found.is_empty() {"#,
+        new: r#"if !r.found.is_empty() && !matches!(result, Ok(Outcome::NoError | Outcome::TooShort(_))) {"#,
+    },
+    Mutant {
+        name: "the same violation is found again",
+        file: "checker",
+        old: r#"Ok(and(seen.into_iter().map(|x| not(&and(x)))))"#,
+        new: r#"let _ = seen; Ok(and([]))"#,
+    },
+    Mutant {
+        name: "two violations differ only if all states differ",
+        file: "checker",
+        old: r#"Ok(and(seen.into_iter().map(|x| not(&and(x)))))"#,
+        new: r#"Ok(and(seen.into_iter().map(|x| not(&or(x)))))"#,
+    },
+    Mutant {
+        name: "several violations: a smaller set is the same",
+        file: "engine",
+        old: r#"and(known.into_iter().chain(there))"#,
+        new: r#"{ let _ = there; and(known) }"#,
+    },
+    Mutant {
+        name: "several violations: a larger set is the same",
+        file: "engine",
+        old: r#"and(known.into_iter().chain(there))"#,
+        new: r#"{ let _ = known; and(there) }"#,
+    },
+    Mutant {
+        name: "several violations: functions with the same domain are the same",
+        file: "engine",
+        old: r#"Ok(and([self.is(k, &v.0)?, self.is(x, &v.1)?]))"#,
+        new: r#"{ self.is(x, &v.1)?; self.is(k, &v.0) }"#,
+    },
+    Mutant {
+        name: "several violations: the start of a sequence is the same",
+        file: "engine",
+        old: r#"and([n.eq(Int::from_u64(vs.len() as u64))].into_iter().chain(all(xs, vs)?))"#,
+        new: r#"{ let _ = n; and(all(xs, vs)?) }"#,
+    },
+    Mutant {
+        name: "several violations: the tag of a variant does not matter",
+        file: "engine",
+        old: r#"Some(x) => and([i.eq(text(tag)?), self.is(x.1, v)?]),"#,
+        new: r#"Some(x) => self.is(x.1, v)?,"#,
+    },
+    Mutant {
+        name: "one violation too many",
+        file: "checker",
+        old: r#"self.found.len() + 1 < self.opt.max_error"#,
+        new: r#"self.found.len() < self.opt.max_error"#,
+    },
+    Mutant {
+        name: "several violations: the view can have any value",
+        file: "checker",
+        old: r#"or(cut.into_iter().chain([vague]))"#,
+        new: r#"{ let _ = (cut, vague); Bool::from_bool(false) }"#,
+    },
+    Mutant {
+        name: "simulate always takes the first transition",
+        file: "checker",
+        old: r#"r.shuffle(&mut ts);"#,
+        new: r#"let _ = r;"#,
+    },
+    Mutant {
+        name: "each run of a simulation is the same",
+        file: "checker",
+        old: r#"Random(seeds.next())"#,
+        new: r#"Random({ let _ = seeds.next(); s.seed })"#,
+    },
+    Mutant {
+        name: "simulate looks at all transitions",
+        file: "checker",
+        old: r#"            if one {
+                break;
+            }
+"#,
+        new: r#""#,
+    },
+    Mutant {
+        name: "a simulation that cannot be checked says no error",
+        file: "checker",
+        old: r#"(Err(Error::Unsupported(e)), _) => worst = unsupported(e),"#,
+        new: r#"(Err(Error::Unsupported(_)), _) => (),"#,
+    },
+    Mutant {
+        name: "simulate misses a deadlock after a transition that was left out",
+        file: "checker",
+        old: r#"if on.is_empty() && self.skipped {"#,
+        new: r#"if on.is_empty() && self.left_out {"#,
+    },
+    Mutant {
+        name: "a simulation in which Z3 gives up at once says no error",
+        file: "checker",
+        old: r#"nothing == s.runs && skipped > 0"#,
+        new: r#"nothing == s.runs && skipped > s.runs"#,
+    },
+    Mutant {
+        name: "a difference with an infinite set is a choice from all of it",
+        file: "engine",
+        old: r#"Ok(Some((x, and([g, if o == "SET_MINUS" { not(&m) } else { m }]))))"#,
+        new: r#"Ok(Some((x, if o == "SET_MINUS" { g } else { and([g, m]) })))"#,
+    },
+    Mutant {
+        name: "an intersection with an infinite set is a choice from the other one",
+        file: "engine",
+        old: r#"Ok(Some((x, and([g, if o == "SET_MINUS" { not(&m) } else { m }]))))"#,
+        new: r#"Ok(Some((x, if o == "SET_MINUS" { and([g, not(&m)]) } else { g })))"#,
+    },
+    Mutant {
+        name: "x \\in A \\ B only looks at A",
+        file: "engine",
+        old: r#"return Ok(and([m, if o == "SET_MINUS" { not(&n) } else { n }]));"#,
+        new: r#"return Ok(if o == "SET_MINUS" { m } else { and([m, n]) });"#,
+    },
+    Mutant {
+        name: "x \\in A \\intersect B only looks at B",
+        file: "engine",
+        old: r#"return Ok(and([m, if o == "SET_MINUS" { not(&n) } else { n }]));"#,
+        new: r#"return Ok(if o == "SET_MINUS" { and([m, not(&n)]) } else { n });"#,
+    },
+    Mutant {
+        name: "x \\in A \\ B forgets that B has no certain value",
+        file: "engine",
+        old: "let n = self.under(&m, |e| e.member_of(x, b, env))?;",
+        new: "let n = self.watch(|e| e.member_of(x, b, env))?.0;",
+    },
+    Mutant {
+        name: "a view takes values from before, without what is not specified about them",
+        file: "engine",
+        old: "let known = (std::mem::take(&mut self.constants), std::mem::take(&mut self.apps), std::mem::take(&mut self.as_fun));",
+        new: "let known = (self.constants.clone(), self.apps.clone(), self.as_fun.clone());",
     },
 ];
 
@@ -1440,13 +1630,31 @@ fn try_one(m: &Mutant, dir: &Path, c: &Checks) -> &'static str {
     r
 }
 
+/// `--part=2/8`: every 8th mutant from the second one. All parts together have each mutant once.
+fn part(args: &[String]) -> (usize, usize) {
+    let numbers = |a: &String| {
+        let (i, n) = a["--part=".len()..].split_once('/')?;
+        Some((i.parse().ok()?, n.parse().ok()?)).filter(|(i, n)| (1..=*n).contains(i))
+    };
+    match args {
+        [] => (1, 1),
+        [a] if let Some(x) = numbers(a) => x,
+        _ => {
+            eprintln!("--part needs the number of the part and how many there are, such as --part=2/8");
+            exit(2)
+        }
+    }
+}
+
 fn main() {
-    let (only, mut options): (Vec<String>, Vec<String>) = std::env::args().skip(1).partition(|a| a.starts_with("--only="));
+    let (only, options): (Vec<String>, Vec<String>) = std::env::args().skip(1).partition(|a| a.starts_with("--only="));
+    let (parts, mut options): (Vec<String>, Vec<String>) = options.into_iter().partition(|a| a.starts_with("--part="));
+    let (part, of) = part(&parts);
     let random = options.iter().any(|a| a == "--random");
     let quint = options.iter().find_map(|a| a.strip_prefix("--quint=")).map(String::from);
     options.retain(|a| a != "--random" && !a.starts_with("--quint="));
     let chosen: Vec<&Mutant> =
-        MUTANTS.iter().filter(|m| only.iter().all(|o| m.name.contains(&o["--only=".len()..]))).collect();
+        MUTANTS.iter().filter(|m| only.iter().all(|o| m.name.contains(&o["--only=".len()..]))).skip(part - 1).step_by(of).collect();
     if chosen.is_empty() {
         eprintln!("no mutant has this word in its name");
         exit(2);
@@ -1485,4 +1693,17 @@ fn main() {
     let missed = missed.into_inner();
     println!("{} mutants, {missed} not noticed", chosen.len());
     exit((missed > 0) as i32);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Trying all mutants takes long, so this says at once which ones a change of the code left behind.
+    #[test]
+    fn mutants_fit_the_code() {
+        let code = |file: &str| std::fs::read_to_string(format!("{}/../src/{file}.rs", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let outdated: Vec<&str> = MUTANTS.iter().filter(|m| !code(m.file).contains(m.old)).map(|m| m.name).collect();
+        assert!(outdated.is_empty(), "no such code: {outdated:?}");
+    }
 }

@@ -735,3 +735,121 @@
 # Apalache crashes here. By hand: N is 2 or 3, and x grows by N
 12 TracesConstant --cinit=CInit --length=3 --inv=Bad
 0 TracesConstant --cinit=CInit --length=3 --inv=Ok
+# Configuration files of TLC
+12 Settings --length=4 --config=configs/bad.cfg
+0 Settings --length=4 --config=configs/basic.cfg
+255 Settings --length=4 --config=configs/both.cfg
+0 Settings --length=4 --config=configs/cinit.cfg --cinit=CInit
+12 Settings --length=4 --config=configs/cinitfree.cfg --cinit=CInit
+255 Settings --length=4 --config=configs/empty.cfg
+12 Settings --length=4 --config=configs/fair.cfg
+12 Settings --length=4 --config=configs/init2.cfg
+255 Settings --length=4 --config=configs/junk.cfg
+255 Settings --length=4 --config=configs/missing2.cfg
+0 Settings --length=4 --config=configs/model.cfg --cinit=Any
+0 Settings --length=4 --config=configs/model2.cfg --cinit=Any
+0 Settings --length=4 --config=configs/nodead.cfg
+255 Settings --length=4 --config=configs/noinv.cfg
+0 Settings --length=4 --config=configs/none.cfg
+255 Settings --length=4 --config=configs/nospec.cfg
+255 Settings --length=4 --config=configs/onlyinit.cfg
+255 Settings --length=4 --config=configs/param2.cfg
+0 Settings --length=4 --config=configs/prop.cfg
+0 Settings --length=4 --config=configs/small.cfg
+0 Settings --length=4 --config=configs/smallval.cfg
+12 Settings --length=4 --config=configs/spec.cfg
+0 Settings --length=4 --config=configs/sym.cfg
+12 Settings --length=4 --config=configs/three.cfg --cinit=CInit
+255 Settings --length=4 --config=configs/true.cfg
+255 Settings --length=4 --config=configs/type.cfg
+255 Settings --length=4 --config=configs/type2.cfg
+12 Settings --length=4 --config=configs/none.cfg --inv=BelowSmall
+0 Settings --length=4 --config=configs/bad.cfg --inv=Below
+12 Settings --length=4 --config=configs/basic.cfg --init=Init2
+0 Settings --length=4 --config=configs/basic.cfg --next=Stay
+0 Settings --length=4 --config=configs/none.cfg --no-deadlock
+255 Settings --length=4 --config=configs/cinit.cfg --cinit=Init
+0 Settings --length=4 --config=configs/cinit.cfg
+12 Settings --length=4 --config=configs/prop.cfg --inv=BelowSmall
+255 Settings --length=4 --config=configs/nofile.cfg
+12 Settings --length=6 --config=configs/basic.cfg
+12 Settings --length=6 --config=configs/none.cfg
+0 Settings --length=6 --config=configs/nodead.cfg
+255 Settings --length=4 --config=configs/cinitfree.cfg
+12 Settings --length=4 --config=configs/two.cfg --cinit=Any
+12 Settings --length=6 --config=configs/comment.cfg
+12 Settings --length=4 --config=configs/comment2.cfg
+12 Settings --length=4 --config=configs/constant.cfg
+0 Settings --length=6 --config=configs/twodead.cfg
+# Several violations, and how many Apalache finds
+12 Views --cinit=CInit --length=2 --inv=Small --view=VInt --max-error=100 # 2 errors
+12 Views --cinit=CInit --length=2 --inv=Small --view=VBool --max-error=100 # 2 errors
+12 Views --cinit=CInit --length=2 --inv=Small --view=VOne --max-error=100 # 1 errors
+12 Views --cinit=CInit --length=2 --inv=Small --view=VStr --max-error=100 # 2 errors
+12 Views --cinit=CInit --length=2 --inv=Small --view=VTup --max-error=100 # 4 errors
+12 Views --cinit=CInit --length=2 --inv=Small --view=VRec --max-error=100 # 2 errors
+12 Views --cinit=CInit --length=2 --inv=Small --view=VSet --max-error=100 # 2 errors
+12 Views --cinit=CInit --length=2 --inv=Small --view=VSets --max-error=100 # 2 errors
+12 Views --cinit=CInit --length=2 --inv=Small --view=VFun --max-error=100 # 2 errors
+12 Views --cinit=CInit --length=2 --inv=Small --view=VPart --max-error=100 # 2 errors
+12 Views --cinit=CInit --length=2 --inv=Small --view=VSeq --max-error=100 # 4 errors
+12 Views --cinit=CInit --length=2 --inv=Small --view=VSeqs --max-error=100 # 2 errors
+12 Views --cinit=CInit --length=2 --inv=Small --view=VVar --max-error=100 # 4 errors
+12 Views --cinit=CInit --length=2 --inv=Small --view=VBig --max-error=100 # 2 errors
+12 Views --cinit=CInit --length=2 --inv=Small --view=VN --max-error=100 # 4 errors
+255 Views --cinit=CInit --length=2 --inv=Small --view=VNext --max-error=100
+255 Views --cinit=CInit --length=2 --inv=Small --view=VParameter --max-error=100
+12 Views --cinit=CInit --length=3 --inv=Small --view=VTup --max-error=100 # 8 errors
+12 Views --cinit=CInit --length=3 --inv=Small --view=VTup --max-error=7 # 7 errors
+0 Views --cinit=CInit --length=3 --inv=Never --view=VTup --max-error=7
+12 Views --cinit=CInit --length=3 --inv=StepUp --view=VTup --max-error=200 # 14 errors
+12 Views --cinit=CInit --length=2 --inv=Start --view=VTup --max-error=100 # 4 errors
+12 Views --cinit=CInit --length=3 --inv=Both --view=VInt --max-error=100 # 6 errors
+12 Views --cinit=CInit --length=3 --inv=Small2,Both --view=VInt --max-error=100 # 6 errors
+12 Views --cinit=CInit --length=3 --inv=Small,StepUp --view=VBool --max-error=100 # 3 errors
+12 Views --cinit=CInit --length=3 --inv=WithN --view=VInt --max-error=100 # 4 errors
+12 Views --cinit=CInit --length=3 --inv=WithN --view=VN --max-error=100 # 7 errors
+12 Views --cinit=CInit --length=4 --next=Up --inv=Small --view=VInt --max-error=100 # 1 errors
+12 Views --cinit=CInit --length=4 --next=Up --inv=Never --view=VInt --max-error=100
+0 Views --cinit=CInit --length=4 --next=Up --inv=Never --view=VInt --max-error=100 --no-deadlock
+12 Views --cinit=CInit --length=3 --inv=Small --view=VInt
+12 Views --cinit=CInit --length=3 --inv=Small --view=VInt --max-error=1
+12 Views --cinit=CInit --length=3 --inv=Small --max-error=1
+255 Views --cinit=CInit --length=3 --inv=Small --max-error=2
+255 Views --cinit=CInit --length=3 --inv=Small --view=Missing
+255 Views --cinit=CInit --length=3 --inv=Small --view=VParameter
+255 Views --cinit=CInit --length=3 --inv=Small --view=x --max-error=5
+# Differences and intersections with Int and Nat. Apalache stops here, so these results come from it for the same spec with
+# conditions in place of these sets, such as `y > 0` for `y \in Nat \ {0}`.
+0 Infinite --length=2 --inv=XOk
+12 Infinite --length=2 --inv=XBad
+0 Infinite --length=2 --inv=ROk
+12 Infinite --length=2 --inv=RBad
+0 Infinite --length=2 --inv=FOk
+12 Infinite --length=2 --inv=FBad
+12 Infinite --length=2 --inv=FBad2
+0 Infinite --length=2 --inv=SOk
+12 Infinite --length=2 --inv=SBad
+0 Infinite --length=2 --inv=InOk
+12 Infinite --length=2 --inv=InBad
+12 Infinite --length=2 --inv=InBad2
+12 Infinite --length=2 --inv=InBad3
+75 Infinite --length=2 --inv=ExOk
+75 Infinite --length=2 --inv=ExBad
+0 Infinite --length=2 --inv=AllOk
+12 Infinite --length=2 --inv=AllBad
+0 Infinite --length=2 --inv=SetOk
+12 Infinite --length=2 --inv=SetBad
+0 Infinite --length=2 --inv=SubOk
+12 Infinite --length=2 --inv=SubBad
+0 Infinite --length=2 --inv=PowOk
+12 Infinite --length=2 --inv=PowBad
+75 Infinite --length=2 --inv=ChooseOk
+75 Infinite --length=2 --inv=FilterBad
+12 Infinite --length=1 --init=Zero --next=Stay --inv=XOk
+12 Infinite --length=1 --init=Zero --inv=XBad --no-deadlock
+# These follow from TLA+.
+0 Infinite --length=2 --inv=VagueOk
+12 Infinite --length=2 --inv=VagueBad
+75 Infinite --length=2 --observation=VagueBad
+0 Infinite --length=2 --observation=VagueOk

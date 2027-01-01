@@ -28,7 +28,20 @@ pub struct Options {
     pub deadlock: bool,
     /// For each query to Z3, in seconds. 0 means no limit.
     pub timeout: u32,
+    /// Goes on after a violation of an invariant, until there are this many. Needs `view`.
+    pub max_error: usize,
+    /// Two counterexamples are different if this expression has another value in one of their states.
+    pub view: Option<String>,
+    /// Instead of all executions, only looks at those of some random sequences of transitions.
+    pub simulate: Option<Simulate>,
     pub quiet: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct Simulate {
+    /// How many sequences of transitions
+    pub runs: usize,
+    pub seed: u64,
 }
 
 pub enum Outcome {
@@ -40,6 +53,8 @@ pub enum Outcome {
     Inductive,
     /// The text says what is violated.
     Violation(Trace, String),
+    /// Only with `Options::max_error`: what is violated, and why the search ended before it was complete, if it did.
+    Violations(Vec<(Trace, String)>, Option<String>),
     Deadlock(Trace),
     /// The last state satisfies the definition with this place in `Options::observe`. If no execution of up to `length` steps
     /// has such a state, the outcome is `NoError` or `TooShort`.
@@ -132,7 +147,39 @@ struct Run<'a> {
     mistakes: Option<Mistakes>,
     /// During a question about loops: when the last state is the same as each of the earlier ones.
     loops: Vec<Bool>,
+    /// Only to find more than one violation. Each state has the value of this expression as `VIEW`.
+    view: Option<E>,
+    found: Vec<(Trace, String)>,
+    /// The value of `view` in each state of a violation
+    seen: Vec<Vec<Value>>,
+    /// Only for a simulation: for the choice of one transition in each step
+    random: Option<Random>,
+    /// Was a transition of this step left out, because Z3 gave up?
+    skipped: bool,
+    /// The same for any step
+    left_out: bool,
 }
+
+/// Random numbers that are the same for the same seed (splitmix64)
+struct Random(u64);
+
+impl Random {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e3779b97f4a7c15);
+        let mut z = self.0;
+        z = (z ^ z >> 30).wrapping_mul(0xbf58476d1ce4e5b9);
+        z = (z ^ z >> 27).wrapping_mul(0x94d049bb133111eb);
+        z ^ z >> 31
+    }
+
+    fn shuffle<T>(&mut self, xs: &mut [T]) {
+        for i in (1..xs.len()).rev() {
+            xs.swap(i, (self.next() % (i as u64 + 1)) as usize);
+        }
+    }
+}
+
+const VIEW: &str = "rapalache!View";
 
 /// An invariant, split into its conjuncts, with the variables that it reads.
 struct Inv {
@@ -167,7 +214,7 @@ pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
         }
         r => r?,
     };
-    if matches!(first, Outcome::Violation(..) | Outcome::Deadlock(_) | Outcome::Unknown(_)) {
+    if matches!(first, Outcome::Violation(..) | Outcome::Violations(..) | Outcome::Deadlock(_) | Outcome::Unknown(_)) {
         if !ways.borrow().others.is_empty() && !matches!(first, Outcome::Unknown(_)) {
             eprintln!("Maybe not every checker finds this. The spec has / or % with a negative number, which they round differently");
         }
@@ -187,6 +234,10 @@ pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
         let r = check_one(&spec, opt);
         match (r, &first) {
             (Ok(Outcome::Violation(t, what)), _) => return Ok(Outcome::Violation(t, format!("{what}. In {name}"))),
+            (Ok(Outcome::Violations(all, why)), _) => {
+                let all = all.into_iter().map(|(t, what)| (t, format!("{what}. In {name}"))).collect();
+                return Ok(Outcome::Violations(all, why));
+            }
             (Ok(Outcome::Observed(_, i)), Outcome::Observed(_, j)) if i == *j => (),
             (Ok(Outcome::NoError | Outcome::TooShort(_) | Outcome::Inductive), x) if !matches!(x, Outcome::Observed(..)) => (),
             (Ok(r @ (Outcome::Deadlock(_) | Outcome::Unknown(_))), _) => {
@@ -209,6 +260,17 @@ pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
 fn check_one(m: &Spec, opt: &Options) -> Res<Outcome> {
     if !opt.observe.is_empty() && !(opt.inv.is_empty() && opt.temporal.is_empty() && opt.inductive.is_none()) {
         return input("a search for an observation checks no invariants and no temporal properties");
+    }
+    if opt.max_error > 1 && (!opt.observe.is_empty() || opt.inductive.is_some() || opt.view.is_none()) {
+        return input("more than one error needs --view, and no --observation or --inductive-invariant");
+    }
+    if opt.simulate.is_some() {
+        if opt.max_error > 1 || !opt.observe.is_empty() || opt.inductive.is_some() {
+            return input("a simulation looks for one violation, and not for an observation or an inductive invariant");
+        }
+        if !opt.temporal.is_empty() {
+            return unsupported("a simulation with a temporal property");
+        }
     }
     match &opt.inductive {
         Some(i) => check_inductive(m, opt, i),
@@ -387,60 +449,97 @@ fn check_once(m: &Spec, opt: &Options, assumed: bool, strict: bool, ends: bool) 
         props.push(Property::new(n, &e, &names)?);
     }
 
-    let solver = Solver::new();
-    let mut p = Params::new();
-    if opt.timeout > 0 {
-        p.set_u32("timeout", opt.timeout.saturating_mul(1000));
-    }
-    p.set_u32("random_seed", 0);
-    solver.set_params(&p).map_err(|e| Error::Input(format!("Z3 refuses its parameters: {e:?}")))?;
-    let mut r = Run {
-        opt, assumed, e: Engine::default(), solver, path: vec![], vars: m.vars.clone(), consts: m.consts.clone(),
-        vague_states: None, vague_inv: None, no_loop: None, mistakes: None, way_back: true, ends, loops: vec![],
-    };
-    r.e.variants = m.variants();
-    r.e.strict = strict;
-    (r.e.asserted, r.e.eager) = (prep.asserted, prep.eager);
-    r.e.rounding = spec.ways.borrow().now;
-
-    let result = r.search(cinit, &assumes, &init, &next, &invs, &props);
-    spec.ways.borrow_mut().others.extend(&r.e.other_rounding);
-    // A violation is real (see `Engine::cut`), but without one, there can be others that need the values that are missing.
-    let vague = match &result {
-        Ok(Outcome::Violation(..) | Outcome::Observed(..) | Outcome::Unknown(_)) | Err(Error::Unsupported(_)) => None,
-        Ok(Outcome::Deadlock(_)) | Err(_) => r.vague_states,
-        Ok(Outcome::NoError | Outcome::TooShort(_) | Outcome::Inductive) => r.vague_states.or(r.vague_inv),
-    };
-    match vague {
-        Some(place) if r.e.folds => unsupported(format!(
-            "/ or % with a negative number that Apalache may compute before its search, where it rounds in another way: -7 / 2 is -3 then, and -4 \
-             otherwise. It is used in {place}. Write the result as a number, or add a condition that the numbers are not negative. \
-             In the same spec, it can also be another value that is not specified, such as Head(<<>>)"
-        )),
-        Some(place) => unsupported(format!(
-            "a set, a function or a sequence that TLA+ does not specify, if the result depends on it. \
-             It is f[x] for an x outside of the domain, Head(<<>>), a CHOOSE without a witness, or a..b with such a number. \
-             For Quint, it can also be a place that is not there, in set, setBy, replaceAt, slice, tail or range, or an assert that fails. \
-             It matters for {place}. A condition before it helps, such as x \\in DOMAIN f (in Quint: f.keys().contains(x)). \
-             To add a key to a map in Quint, use put"
-        )),
-        None => match r.no_loop {
-            Some(name) => unsupported(format!(
-                "a property that something happens at some time, if no execution of up to {} steps comes back to one of its states. \
-                 So {name} was not checked. A larger --length can help, or fewer values for the variables",
-                opt.length
-            )),
-            None if !ends && !r.way_back && result.is_ok() => {
-                // Only the longest executions were asked so far whether they leave a property open.
-                let opt = Options { inv: vec![], quiet: true, ..opt.clone() };
-                match check_once(spec, &opt, assumed, strict, true)? {
-                    (Outcome::Unknown(w), guessed) => Ok((Outcome::Unknown(w), guessed)),
-                    _ => result.map(|x| (x, r.e.guessed)),
-                }
+    let view = match &opt.view {
+        Some(v) => {
+            let e = prep.operator(v)?;
+            if has_prime(&e) || has_gen(&e) {
+                return input(format!("the view {v} has to be about one state, without Gen"));
             }
-            None => result.map(|x| (x, r.e.guessed)),
-        },
+            Some(e).filter(|_| opt.max_error > 1)
+        }
+        None => None,
+    };
+
+    let start = |view: Option<E>, random: Option<Random>| -> Res<Run> {
+        let solver = Solver::new();
+        let mut p = Params::new();
+        if opt.timeout > 0 {
+            p.set_u32("timeout", opt.timeout.saturating_mul(1000));
+        }
+        p.set_u32("random_seed", 0);
+        solver.set_params(&p).map_err(|e| Error::Input(format!("Z3 refuses its parameters: {e:?}")))?;
+        let mut r = Run {
+            opt, assumed, e: Engine::default(), solver, path: vec![], vars: m.vars.clone(), consts: m.consts.clone(),
+            vague_states: None, vague_inv: None, no_loop: None, mistakes: None, way_back: true, ends, loops: vec![],
+            view, found: vec![], seen: vec![], random, skipped: false, left_out: false,
+        };
+        r.e.variants = m.variants();
+        r.e.strict = strict;
+        (r.e.asserted, r.e.eager) = (prep.asserted.clone(), prep.eager.clone());
+        r.e.rounding = spec.ways.borrow().now;
+        Ok(r)
+    };
+    if let Some(s) = opt.simulate {
+        // A run that cannot be checked does not hide a violation in another one.
+        let (mut worst, mut skipped, mut nothing, mut longest) = (Ok(Outcome::NoError), 0, 0, 0);
+        let mut seeds = Random(s.seed);
+        for _ in 0..s.runs {
+            let mut r = start(None, Some(Random(seeds.next())))?;
+            let result = r.search(cinit.clone(), &assumes, &init, &next, &invs, &[]);
+            spec.ways.borrow_mut().others.extend(&r.e.other_rounding);
+            skipped += r.left_out as usize;
+            nothing += r.path.is_empty() as usize;
+            longest = longest.max(r.path.len());
+            match (r.judge(result), &worst) {
+                (Ok(Outcome::NoError | Outcome::TooShort(_)), _) => (),
+                (Ok(Outcome::Unknown(w)), Ok(_)) => worst = Ok(Outcome::Unknown(w)),
+                (Err(Error::Unsupported(e)), _) => worst = unsupported(e),
+                (Ok(Outcome::Unknown(_)), _) => (),
+                (r, _) => return Ok((r?, false)),
+            }
+        }
+        if skipped > 0 {
+            println!("In {skipped} of them, Z3 gave up for some transitions, which were left out");
+        }
+        let worst = match worst? {
+            Outcome::NoError if nothing == s.runs && skipped > 0 => Outcome::Unknown("it gave up for the first state, so nothing was checked".into()),
+            Outcome::NoError if longest <= opt.length => Outcome::TooShort(longest.saturating_sub(1)),
+            x => x,
+        };
+        return Ok((worst, false));
     }
+    let mut r = start(view, None)?;
+    let result = r.search(cinit, &assumes, &init, &next, &invs, &props);
+    if !r.found.is_empty() {
+        let why = match result {
+            Ok(Outcome::Violation(t, what)) => {
+                r.found.push((t, what));
+                None
+            }
+            Ok(Outcome::Unknown(w)) => Some(format!("Z3 gave up: {w}")),
+            Err(e) => Some(e.to_string()),
+            // A deadlock comes after the violations. As in Apalache, it is not reported then.
+            Ok(_) => None,
+        };
+        return Ok((Outcome::Violations(r.found, why), false));
+    }
+    spec.ways.borrow_mut().others.extend(&r.e.other_rounding);
+    let result = r.judge(result)?;
+    if let Some(name) = r.no_loop {
+        return unsupported(format!(
+            "a property that something happens at some time, if no execution of up to {} steps comes back to one of its states. \
+             So {name} was not checked. A larger --length can help, or fewer values for the variables",
+            opt.length
+        ));
+    }
+    if !ends && !r.way_back {
+        // Only the longest executions were asked so far whether they leave a property open.
+        let opt = Options { inv: vec![], quiet: true, ..opt.clone() };
+        if let (Outcome::Unknown(w), guessed) = check_once(spec, &opt, assumed, strict, true)? {
+            return Ok((Outcome::Unknown(w), guessed));
+        }
+    }
+    Ok((result, r.e.guessed))
 }
 
 fn split_and(e: &E, out: &mut Vec<E>) {
@@ -547,6 +646,10 @@ impl Run<'_> {
                 Err(o) => return Ok(o),
             };
             self.log(|| format!("Step {step}: {} of {} transition(s) enabled", on.len(), ts.len()));
+            if on.is_empty() && self.skipped {
+                // Maybe one of those that were left out is possible.
+                return Ok(Outcome::TooShort(step.saturating_sub(1)));
+            }
             if on.is_empty() {
                 let observe = !self.opt.observe.is_empty();
                 if step == 0 {
@@ -596,6 +699,31 @@ impl Run<'_> {
             }
         }
         Ok(Outcome::NoError)
+    }
+
+    /// The result of `search`, unless it depends on values that are missing.
+    fn judge(&mut self, result: Res<Outcome>) -> Res<Outcome> {
+        // A violation is real (see `Engine::cut`), but without one, there can be others that need the values that are missing.
+        let vague = match &result {
+            Ok(Outcome::Violation(..) | Outcome::Violations(..) | Outcome::Observed(..) | Outcome::Unknown(_)) | Err(Error::Unsupported(_)) => None,
+            Ok(Outcome::Deadlock(_)) | Err(_) => self.vague_states.take(),
+            Ok(Outcome::NoError | Outcome::TooShort(_) | Outcome::Inductive) => self.vague_states.take().or(self.vague_inv.take()),
+        };
+        match vague {
+            Some(place) if self.e.folds => unsupported(format!(
+                "/ or % with a negative number that Apalache may compute before its search, where it rounds in another way: -7 / 2 is -3 then, and -4 \
+                 otherwise. It is used in {place}. Write the result as a number, or add a condition that the numbers are not negative. \
+                 In the same spec, it can also be another value that is not specified, such as Head(<<>>)"
+            )),
+            Some(place) => unsupported(format!(
+                "a set, a function or a sequence that TLA+ does not specify, if the result depends on it. \
+                 It is f[x] for an x outside of the domain, Head(<<>>), a CHOOSE without a witness, or a..b with such a number. \
+                 For Quint, it can also be a place that is not there, in set, setBy, replaceAt, slice, tail or range, or an assert that fails. \
+                 It matters for {place}. A condition before it helps, such as x \\in DOMAIN f (in Quint: f.keys().contains(x)). \
+                 To add a key to a map in Quint, use put"
+            )),
+            None => result,
+        }
     }
 
     /// Is there an execution that ends here and leaves the property open? Others may go on.
@@ -823,7 +951,14 @@ impl Run<'_> {
     fn enabled(&mut self, ts: &[T], constants: bool, invs: &[Inv]) -> Res<Result<Vec<Enabled>, Outcome>> {
         let mut on = vec![];
         let step = self.path.len();
-        for (no, tr) in ts.iter().enumerate() {
+        let mut ts: Vec<_> = ts.iter().enumerate().collect();
+        // The constants can have all their values in each run.
+        let one = !constants && self.random.is_some();
+        self.skipped = false;
+        if let (Some(r), true) = (&mut self.random, one) {
+            r.shuffle(&mut ts);
+        }
+        for (no, tr) in ts {
             self.e.next = State::new();
             self.e.vague_next.clear();
             let cuts = self.e.cut.len();
@@ -872,21 +1007,64 @@ impl Run<'_> {
             if cond.as_bool() == Some(false) {
                 continue;
             }
-            let next = std::mem::take(&mut self.e.next);
+            let mut next = std::mem::take(&mut self.e.next);
+            if let (Some(view), false) = (self.view.clone(), constants) {
+                let old = std::mem::replace(&mut self.e.cur, next.clone());
+                let cuts = self.e.cut.len();
+                let value = self.e.watch_strictly(|e| e.eval(&view, &None));
+                let cut = self.e.cut.split_off(cuts);
+                self.e.cur = old;
+                let (value, vague) = value?;
+                // Otherwise the solver could choose another value for the same states, and find the same violation again.
+                match self.ask(&and([cond.clone(), or(cut.into_iter().chain([vague]))]), None) {
+                    Query::No => (),
+                    Query::Yes(_) => {
+                        return unsupported(
+                            "a --view with a value that TLA+ does not specify, such as f[x] for an x outside of the domain, Head(<<>>), a division by 0, \
+                             or a CHOOSE without a witness or with several of them. A condition before it helps, such as IF x \\in DOMAIN f THEN f[x] ELSE ...",
+                        );
+                    }
+                    Query::Unknown(w) => return Ok(Err(Outcome::Unknown(w))),
+                }
+                next.insert(VIEW.into(), value);
+            }
             let last = if constants { None } else { Some(&next) };
             match self.ask(&cond, last) {
                 Query::Yes(_) => (),
                 Query::No => continue,
+                Query::Unknown(_) if one => {
+                    (self.skipped, self.left_out) = (true, true);
+                    continue;
+                }
                 Query::Unknown(w) => return Ok(Err(Outcome::Unknown(w))),
             }
             for (i, inv) in invs.iter().enumerate() {
-                if let Err(o) = self.check_inv(step, no, i, inv, &cond, &next)? {
-                    return Ok(Err(o));
+                loop {
+                    let new = self.not_seen(&next)?;
+                    match self.check_inv(step, no, i, inv, &and([cond.clone(), new]), &next)? {
+                        Ok(()) => break,
+                        Err(Outcome::Violation(t, what)) if self.found.len() + 1 < self.opt.max_error => {
+                            self.seen.push(t.states.iter().map(|s| s[VIEW].clone()).collect());
+                            self.found.push((t, what));
+                        }
+                        Err(o) => return Ok(Err(o)),
+                    }
                 }
             }
             on.push(Enabled { cond, next });
+            if one {
+                break;
+            }
         }
         Ok(Ok(on))
+    }
+
+    /// Is the execution up to `next` different from those in `seen`, and does it not go on from one of them?
+    fn not_seen(&mut self, next: &State) -> Res<Bool> {
+        let views: Vec<Id> = if self.seen.is_empty() { vec![] } else { self.path.iter().chain([next]).map(|s| s[VIEW]).collect() };
+        let same = |x: &Vec<Value>| x.iter().zip(&views).map(|(v, id)| self.e.is(*id, v)).collect::<Res<Vec<_>>>();
+        let seen = self.seen.iter().map(same).collect::<Res<Vec<_>>>()?;
+        Ok(and(seen.into_iter().map(|x| not(&and(x)))))
     }
 
     fn check_inv(&mut self, step: usize, no: usize, i: usize, inv: &Inv, cond: &Bool, next: &State) -> Res<Result<(), Outcome>> {
