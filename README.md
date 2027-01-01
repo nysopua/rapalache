@@ -95,21 +95,27 @@ rapalache check --temporal=liveness --max-steps=10 spec.qnt
 ```
 
 A violation is an execution of up to so many steps that either breaks the property whatever comes after it, or comes back to an
-earlier state, so that the steps between them can repeat forever. Four things to know:
+earlier state, so that the steps between them can repeat forever. Five things to know:
 
 - Each step is one of `step` (or `Next`), as in Apalache. TLA+ and TLC also allow that nothing happens any more, and then
   hardly any `eventually` holds without fairness. An execution that cannot go on does not violate an `eventually` here either.
 - Fairness is not supported, neither here nor in Apalache. For Quint, `quint verify --backend tlc` supports it.
-- If no execution comes back to an earlier state, nothing can violate an `eventually`. The output says so, and the exit code is 0 as in Apalache.
-  A counter that only grows is a common reason.
+- An `eventually` needs such a way back to be violated: without one, it could still happen later. If no execution of up to `--length` steps
+  comes back to an earlier state, and the steps so far do not decide the property, the result is "unsupported". Apalache says "no error" there.
+  A larger `--length` can help. A counter that only grows is a common reason, and then there is no way back at all.
+  If at least one execution comes back, "no error" only says that none of those violates the property. That the others are still open is
+  part of any search up to some number of steps.
 - The last state has no step after it, but it can already break the property. `always(x < 3 and next(x) > x)` is wrong at x = 3,
   whatever the next state is. rapalache reports it, while Apalache needs a step. Where this may be so but is not certain, as for
   `always((if (x < 3) next(x) else 0) > x)`, the result is "unsupported". To find this out, it tries some next states, such as those that
   `step` gives. If one of them agrees with the property, all is fine. So it can refuse a property without need, but does not say "no error" for
   one that the last state and the one next state break.
-  An `eventually` is not part of this, even if its condition can never hold: `always(x < 3 or eventually(1 > 2))` needs a loop after x = 3
-  to be violated. Without one, the result is "no error", as in Apalache.
+  An `eventually` is not part of this. `always(x < 3 or eventually(1 > 2))` is a violation after x = 3, since `1 > 2` is the same in all states.
+  But if the condition reads a variable and contradicts itself, as `x > 2 and x < 1` does, rapalache does not see that it can never hold.
   Only the one next state counts here: that something goes wrong two steps later is found when the search gets there.
+- `next(x) == 1` by itself, outside of `always` and `eventually`, is about the first step. TLA+ and TLC refuse this, but Quint allows it.
+  Apalache 0.62.3 reads it wrongly, and also conditions that are joined to a temporal operator, as in `always(p implies (q and eventually(r)))`.
+  So the results can differ there. `tests/specs/Joined.qnt` has examples.
 
 A quantifier with a temporal operator inside needs a set that is the same in all states.
 

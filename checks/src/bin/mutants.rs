@@ -525,8 +525,26 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "no word about a missing loop",
         file: "checker",
-        old: "Query::No => return Ok(Outcome::NoLoop(name)),",
-        new: "Query::No => { let _ = name; }",
+        old: "Query::No => return Ok(self.find_open(&props)?.unwrap_or(Outcome::NoError)),",
+        new: "Query::No => (),",
+    },
+    Mutant {
+        name: "no word about a missing loop if all executions end",
+        file: "checker",
+        old: "return Ok(self.find_open(&props)?.unwrap_or(Outcome::TooShort(step.saturating_sub(1))));",
+        new: "return Ok(Outcome::TooShort(step.saturating_sub(1)));",
+    },
+    Mutant {
+        name: "an eventually is taken as decided without a loop",
+        file: "temporal",
+        old: "N::Always(n) => until_end(n.possible(last), yes, |a, b| and([a, b])),",
+        new: "N::Always(n) => until_end(n.possible(last), Bool::from_bool(false), |a, b| and([a, b])),",
+    },
+    Mutant {
+        name: "a condition without variables is not known to stay false",
+        file: "temporal",
+        old: "N::Always(n) if n.constant() => n.before(last, w),",
+        new: "N::Always(n) if n.constant() && false => n.before(last, w),",
     },
     Mutant {
         name: "quint does not hear of the temporal properties",

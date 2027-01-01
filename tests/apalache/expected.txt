@@ -106,7 +106,8 @@
 0 Bug2107 --temporal=P1
 0 Bug2107 --temporal=P2
 0 Bug2107 --temporal=P3
-0 NoLoopsNoProblems --temporal=Liveness
+# Apalache documents 0. But x only grows, so no execution comes back to an earlier state, and nothing was checked.
+75 NoLoopsNoProblems --temporal=Liveness
 # Apalache documents 0, since it only finds violations that repeat forever. But FalseLiveness == <>(x > 52) => [](y > 100), and
 # x starts with at most 50 and becomes larger than 52. So the first steps violate it, whatever comes after them.
 12 NoLoopsNoProblems --temporal=FalseLiveness

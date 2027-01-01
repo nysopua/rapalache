@@ -44,6 +44,8 @@ Some == \E i \in {0, 5}: []<>(x = i)
 Moving == \A i \in 0..x: []<>(x = i)
 Reaches == <>(x = 2)
 Below == [](x < 2)
+\* No state after x = 2 can repair this, since 2 > 5 reads no variable.
+Never5 == [](x < 2 \/ <>(2 > 5))
 Step == [][x' > x]_x
 \* No temporal operator: only about the first state and the first step
 First == x = 0

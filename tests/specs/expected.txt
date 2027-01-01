@@ -190,7 +190,15 @@
 12 Temporal --length=6 --temporal=FirstBad
 12 Temporal --length=6 --temporal=Step
 0 Temporal --length=4 --next=Up --temporal=Reaches
-0 Temporal --length=4 --next=Up --temporal=Stays
+# No execution goes back to an earlier state, so nothing says whether these hold. Apalache gives 0.
+75 Temporal --length=4 --next=Up --temporal=Stays
+75 Temporal --length=4 --next=Up --temporal=Again
+75 Temporal --length=4 --next=Stop --no-deadlock --temporal=Stays
+75 Temporal --length=1 --next=Up --temporal=Reaches
+# Each execution reaches x = 2 by itself.
+0 Temporal --length=4 --next=Stop --no-deadlock --temporal=Reaches
+12 Temporal --length=4 --next=Up --temporal=Never5
+0 Temporal --length=1 --next=Up --temporal=Never5
 0 Temporal --length=4 --next=Up --temporal=Step
 12 Temporal --length=4 --next=Lazy --temporal=Reaches
 12 Temporal --length=4 --next=Lazy --temporal=Below
@@ -323,6 +331,14 @@
 75 Steps --init=Late --next=Dead --no-deadlock --length=2 --temporal=K14
 75 Steps --init=Late --next=Dead --no-deadlock --length=2 --temporal=K15
 75 Steps --init=Late --next=Dead --no-deadlock --length=2 --temporal=K16
+# An execution goes 0, 1, 0, 1, ... Apalache 0.62.3 gives the opposite result for first, firstBad, joined, joinedBad and alone. It takes
+# the conditions that are joined to a temporal operator one step too late. TLC confirms alone. The others are seen from the execution.
+0 Joined --length=4 --temporal=first
+12 Joined --length=4 --temporal=firstBad
+0 Joined --length=4 --temporal=boxed
+0 Joined --length=4 --temporal=joined
+12 Joined --length=4 --temporal=joinedBad
+0 Joined --length=4 --temporal=alone
 # An impossible step changes nothing.
 0 Impossible --no-deadlock --length=6 --temporal=same
 0 Impossible --no-deadlock --length=6 --next=up --temporal=same

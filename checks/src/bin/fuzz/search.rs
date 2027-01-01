@@ -546,6 +546,28 @@ fn is_temporal(e: &Ex) -> bool {
     }
 }
 
+/// Does the formula say that something happens at some time? Or its negation, if not `holds`. What is the same in all states does
+/// not happen. `names` are those of the variables.
+fn says_eventually(e: &Ex, holds: bool, names: &[&str]) -> bool {
+    let go = |x: &Ex, flip: bool| says_eventually(x, holds != flip, names);
+    match &e.k {
+        _ if !is_temporal(e) => false,
+        K::Op("GLOBALLY", a) => !holds && depends(&a[0], names) || go(&a[0], false),
+        K::Op("EVENTUALLY", a) => holds && depends(&a[0], names) || go(&a[0], false),
+        K::Op("LEADS_TO", a) => holds && depends(&a[1], names) || go(&a[0], true) || go(&a[1], false),
+        K::Op("NOT", a) => go(&a[0], true),
+        K::Op("IMPLIES", a) => go(&a[0], true) || go(&a[1], false),
+        K::Op("AND" | "OR", a) => a.iter().any(|x| go(x, false)),
+        K::Op("EXISTS3" | "FORALL3", a) => go(&a[2], false),
+        K::Let(n, v, b) if depends(v, names) => says_eventually(b, holds, &[names, &[&**n]].concat()),
+        K::Let(_, _, b) => go(b, false),
+        // Only the result of these counts in one direction.
+        K::Op("IF_THEN_ELSE", a) => go(&a[0], false) || go(&a[0], true) || go(&a[1], false) || go(&a[2], false),
+        K::Op(_, a) => a.iter().any(|x| go(x, false) || go(x, true)),
+        _ => false,
+    }
+}
+
 impl<'a> Run<'a> {
     fn new(spec: &Spec, states: &'a [State], back: Option<usize>, then: Option<&'a State>) -> Self {
         Run { states, back, then, outside: spec.outside, left_out: Cell::new(None) }
@@ -574,6 +596,9 @@ impl<'a> Run<'a> {
             _ => panic!("an atom without a value: {e:?}"),
         };
         let at = |x: &Ex, i: usize| self.holds(x, bound, i);
+        if let ("GLOBALLY" | "EVENTUALLY", false) = (o, self.reads_state(e, bound)) {
+            return at(&a[0], i);
+        }
         let known = |r: Option<bool>| r.map(|b| !b);
         Ok(match o {
             "GLOBALLY" => all(self.from(i).map(|j| at(&a[0], j)), self.back.is_some(), &self.left_out)?,
@@ -618,6 +643,18 @@ impl<'a> Run<'a> {
             _ if is_temporal(e) => panic!("a temporal formula in {o}"),
             _ => None,
         })
+    }
+
+    /// Can the value differ between states?
+    fn reads_state(&self, e: &Ex, bound: &[Bound]) -> bool {
+        let mut names: Vec<&str> = self.states[0].keys().map(|n| &n[..]).collect();
+        for b in bound {
+            match b {
+                Bound::Def(n, d) if depends(d, &names) => names.push(n),
+                Bound::Def(n, _) | Bound::Value(n, _) => names.retain(|x| x != n),
+            }
+        }
+        depends(e, &names)
     }
 
     /// The states from i on, each of them at least once.
@@ -772,6 +809,18 @@ fn values_in(e: &Ex, vars: &[(String, Ty)], bound: &[Bound], outside: &[&str], l
     }
 }
 
+/// Does the value depend on the next state, or on one of these names? A definition only counts where it is used.
+fn depends(e: &Ex, names: &[&str]) -> bool {
+    match &e.k {
+        K::Name(n) => names.contains(&&**n),
+        K::Op("PRIME" | "UNCHANGED", _) => true,
+        K::Op(_, a) => a.iter().any(|x| depends(x, names)),
+        K::Let(n, v, b) if depends(v, names) => depends(b, &[names, &[&**n]].concat()),
+        K::Let(_, _, b) | K::Lambda(_, b) => depends(b, names),
+        _ => false,
+    }
+}
+
 fn uses_any(e: &Ex, names: &[&str]) -> bool {
     match &e.k {
         K::Name(n) => names.contains(&&**n),
@@ -827,6 +876,7 @@ fn search_paths(spec: &Spec, prop: &Ex, length: usize) -> Res<Answer> {
         return Ok(Answer::Empty);
     }
     let mut open = false;
+    let mut pending = false;
     for step in 0..=length {
         if paths.len() > MAX_PATHS {
             return Err(Stop::TooLarge);
@@ -838,6 +888,14 @@ fn search_paths(spec: &Spec, prop: &Ex, length: usize) -> Res<Answer> {
             open = open || undecided(spec, prop, p)?;
         }
         if step == length {
+            // An `eventually` that no execution decides, neither by its states nor by going back to one of them
+            let repeats = |p: &Vec<State>| p[..step].contains(&p[step]);
+            let names: Vec<&str> = spec.vars.iter().map(|v| &v.0[..]).collect();
+            if says_eventually(prop, true, &names) && !paths.iter().any(repeats) {
+                for p in &paths {
+                    pending = pending || Run::new(spec, p, None, None).holds(prop, &[], 0)? != Some(true);
+                }
+            }
             break;
         }
         let mut longer = vec![];
@@ -850,14 +908,14 @@ fn search_paths(spec: &Spec, prop: &Ex, length: usize) -> Res<Answer> {
             return Ok(Answer::Deadlock(step));
         }
     }
-    Ok(if open { Answer::Undecided } else { Answer::Ok })
+    Ok(if open || pending { Answer::Undecided } else { Answer::Ok })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Answer {
     Ok,
     /// No violation is certain, but a temporal property may be violated in a last state whatever comes next.
-    /// So "no error" would be wrong.
+    /// Or something has to happen at some time, and no execution repeats itself. So "no error" would be wrong.
     Undecided,
     /// `Init` allows no state.
     Empty,
