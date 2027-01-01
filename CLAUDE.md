@@ -9,11 +9,11 @@ An unofficial port of Apalache to Rust. The goal is symbolic checking of Quint s
 - Where TLA+ does not specify a value, use `Engine::anything` or `Engine::arbitrary`, never a fixed default. A default misses violations.
 - Keep LICENSE and NOTICE. Do not suggest that this is an official project of Apalache.
 - Commits use the author `nysopua <nysopua@gmail.com>`.
-- Large changes go through a pull request that the person merges. Others go to `main`. See "How we work".
+- Large changes go through a pull request. Others go to `main`. See "How we work".
 
 ## How we work
 
-The person decides two things: whether the intent is right, and whether the evidence is enough. All between is your work.
+The person decides two things: whether the intent is right, and what evidence is enough. All between is your work.
 
 A change is **large** if it needs more than one commit, or if it changes what counts as right (expected results, `checks`, or when the answer is `NoError`).
 
@@ -24,7 +24,9 @@ A change is **large** if it needs more than one commit, or if it changes what co
 2. **Work.** Tasks are goals, not steps. Decide the details with `design-principles`, and by running something (`empirical-research`). Go on until `verify` passes, and ask only about the scope or about what cannot be undone.
 3. **Evidence.** Run `verify` here, push, and wait for the CI on GitHub. It is a second opinion from another machine, so a run here does not replace it.
    - Large: push a branch and open a pull request. In a new session or a subagent that did not write the change, run `/code-review` on it.
-     Take only findings shown by running something (a spec, a test, a mutant), and list the others as not shown. Do not merge: the person does.
+     Take only findings shown by running something (a spec, a test, a mutant), and list the others as not shown.
+     Merge it without asking if the verdict on the version to merge is 合格 (`project-goals`). But ask the person first if it changes
+     what 合格 needs, or if an important miss stays. Where the three checks of the verdict do not apply, the person merges.
    - Other: once `verify` passes, push to `main`.
 4. **Report**, in the language of the person: what was asked, what changed, the evidence (with counts, and where the expected results come from),
    and what was not checked. Say the last one even if it is awkward.
