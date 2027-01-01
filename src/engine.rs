@@ -400,6 +400,17 @@ impl Engine {
         let vague = self.end_watch(before);
         Ok((r?, vague))
     }
+    /// `watch` with `strict`, so that it also notes numbers that TLA+ does not specify. It computes everything again, because what
+    /// is known from before does not say this.
+    pub fn watch_strictly<T>(&mut self, f: impl FnOnce(&mut Self) -> Res<T>) -> Res<(T, Bool)> {
+        let known = (std::mem::take(&mut self.constants), std::mem::take(&mut self.apps), std::mem::take(&mut self.as_fun));
+        let (strict, guessed) = (std::mem::replace(&mut self.strict, true), self.guessed);
+        let r = self.watch(f);
+        (self.strict, self.guessed) = (strict, guessed);
+        (self.constants, self.apps, self.as_fun) = known;
+        r
+    }
+
     /// For a change of `trust`, since what was vague about a constant depends on it.
     pub fn forget_constants(&mut self) {
         self.constants.clear();

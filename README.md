@@ -88,6 +88,7 @@ expressions, so that one `Gen` can have several values there. Write `\E x \in {G
 If such a value is a set, a function or a sequence, rapalache tries only a few elements in it. If it finds no violation that way,
 and the result can depend on the other elements, it refuses the spec instead of saying that there is no error. The same holds for `a..b` if a or b is
 such a value. A condition such as `x \in DOMAIN f` before `f[x]` avoids this.
+With `--max-error`, a state with such a value counts once for each value that it can have, and a view with one is refused.
 
 ### Mistakes that Quint sees when it runs a spec
 

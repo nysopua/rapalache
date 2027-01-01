@@ -1012,10 +1012,7 @@ impl Run<'_> {
             if let (Some(view), false) = (self.view.clone(), constants) {
                 let old = std::mem::replace(&mut self.e.cur, next.clone());
                 let cuts = self.e.cut.len();
-                // `strict` also notes numbers that are not specified.
-                let (strict, guessed) = (std::mem::replace(&mut self.e.strict, true), self.e.guessed);
-                let value = self.e.watch(|e| e.eval(&view, &None));
-                (self.e.strict, self.e.guessed) = (strict, guessed);
+                let value = self.e.watch_strictly(|e| e.eval(&view, &None));
                 let cut = self.e.cut.split_off(cuts);
                 self.e.cur = old;
                 let (value, vague) = value?;

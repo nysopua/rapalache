@@ -303,11 +303,17 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
     // A simulation can miss violations, but what it finds has to be real.
     if bad.is_none() && o.apalache.is_none() && spec.outside.is_none() && !inductive && spec.prop.is_none() && seed % 4 == 1 {
         let mut c = Command::new(&o.bin);
-        c.args(["simulate", "--quiet", "--timeout=20", "--inv=Inv", "--max-run=8", "--no-deadlock"]);
+        c.args(["simulate", "--quiet", "--timeout=20", "--inv=Inv", "--max-run=8"]).args((!spec.deadlock).then_some("--no-deadlock"));
         c.args([format!("--seed={}", seed % 1000), format!("--out-itf={}", itf.display())]).args(&args);
         let Some(q) = run(&mut c, Duration::from_secs(60)) else { return ("timeout".into(), None) };
         let text = String::from_utf8_lossy(&q.stdout);
         let found = match q.status.code() {
+            // A run can end although other executions go on, so only the other direction is certain: a deadlock ends all of them.
+            Some(12) if text.contains("(deadlock)") => {
+                result += " + deadlocks in a simulation";
+                None
+            }
+            Some(0) if matches!(want, Answer::Deadlock(_)) => Some("no run ends in the deadlock".into()),
             Some(12) => match search::replay(&spec, &trace(&spec, &itf).0, None, true, text.contains("an assert fails")) {
                 Ok(Some(wrong)) => Some(wrong),
                 _ => {

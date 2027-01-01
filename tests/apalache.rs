@@ -181,10 +181,13 @@ fn configuration_is_not_ignored() {
 #[test]
 fn view_has_one_value() {
     let spec = format!("{}/tests/specs/Views.json", env!("CARGO_MANIFEST_DIR"));
-    let options = ["check", "--cinit=CInit", "--length=2", "--inv=Small", "--view=VOutside", "--max-error=100"];
-    let r = Command::new(env!("CARGO_BIN_EXE_rapalache")).args(options).arg(spec).output().unwrap();
-    assert_eq!(r.status.code(), Some(75));
-    assert!(String::from_utf8_lossy(&r.stderr).contains("a --view with a value that TLA+ does not specify"));
+    for (init, inv, view) in [("Init", "Small", "VOutside"), ("InitD", "Nothing", "VD"), ("InitApp", "Nothing", "VApp")] {
+        let names = [format!("--init={init}"), format!("--inv={inv}"), format!("--view={view}")];
+        let options = ["check", "--cinit=CInit", "--length=2", "--max-error=100"];
+        let r = Command::new(env!("CARGO_BIN_EXE_rapalache")).args(options).args(names).arg(&spec).output().unwrap();
+        assert_eq!(r.status.code(), Some(75), "{view}");
+        assert!(String::from_utf8_lossy(&r.stderr).contains("a --view with a value that TLA+ does not specify"), "{view}");
+    }
 }
 
 /// With enough runs, a simulation finds the same as a search of everything, for small specs.

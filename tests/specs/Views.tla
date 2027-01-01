@@ -21,6 +21,7 @@ Next == \/ x < 3 /\ x' = x + 1 /\ s' = s \union {x} /\ UNCHANGED on
 Up == x < 2 /\ x' = x + 1 /\ UNCHANGED <<s, on>>
 
 Small == x < 1
+Nothing == FALSE
 Never == x < 10
 Start == on
 StepUp == x' <= x
@@ -51,6 +52,12 @@ VPow == SUBSET {x}
 VFunSet == [{x} -> {1, 2}]
 VInf == Int
 VOutside == [i \in 1..2 |-> i][x]
+\* A view that the condition on the states has computed before
+D == [i \in {0} |-> 5][1]
+InitD == Init /\ D /= 9
+InitApp == x = 0 /\ s = {} /\ on \in BOOLEAN /\ [i \in {5} |-> i][x] /= 9
+VD == D
+VApp == [i \in {5} |-> i][x]
 VBig == x * 100000000000000000000
 VN == x + N
 VNext == x'

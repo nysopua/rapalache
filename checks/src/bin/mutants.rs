@@ -1540,6 +1540,12 @@ const MUTANTS: &[Mutant] = &[
         old: "let n = self.under(&m, |e| e.member_of(x, b, env))?;",
         new: "let n = self.watch(|e| e.member_of(x, b, env))?.0;",
     },
+    Mutant {
+        name: "a view takes values from before, without what is not specified about them",
+        file: "engine",
+        old: "let known = (std::mem::take(&mut self.constants), std::mem::take(&mut self.apps), std::mem::take(&mut self.as_fun));",
+        new: "let known = (self.constants.clone(), self.apps.clone(), self.as_fun.clone());",
+    },
 ];
 
 const FAST: [&str; 5] = ["--release", "--config", "profile.release.debug=0", "--config", "profile.release.opt-level=1"];
