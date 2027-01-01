@@ -144,3 +144,5 @@
 12 View2 --inv=Inv --max-error=50 --view=View1 # 20 errors
 255 View2 --inv=Inv --max-error=10
 12 Test1305 --inv=Inv --view=View --max-error=10 # 10 errors
+0 MC_FoldExcept3 --inv=DriftInv --next=NextSlow
+0 MC_FoldExcept3 --inv=DriftInv --next=NextFast

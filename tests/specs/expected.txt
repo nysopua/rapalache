@@ -814,3 +814,37 @@
 255 Views --cinit=CInit --length=3 --inv=Small --view=Missing
 255 Views --cinit=CInit --length=3 --inv=Small --view=VParameter
 255 Views --cinit=CInit --length=3 --inv=Small --view=x --max-error=5
+# Differences and intersections with Int and Nat. Apalache stops here, so these results come from it for the same spec with
+# conditions in place of these sets, such as `y > 0` for `y \in Nat \ {0}`.
+0 Infinite --length=2 --inv=XOk
+12 Infinite --length=2 --inv=XBad
+0 Infinite --length=2 --inv=ROk
+12 Infinite --length=2 --inv=RBad
+0 Infinite --length=2 --inv=FOk
+12 Infinite --length=2 --inv=FBad
+12 Infinite --length=2 --inv=FBad2
+0 Infinite --length=2 --inv=SOk
+12 Infinite --length=2 --inv=SBad
+0 Infinite --length=2 --inv=InOk
+12 Infinite --length=2 --inv=InBad
+12 Infinite --length=2 --inv=InBad2
+12 Infinite --length=2 --inv=InBad3
+75 Infinite --length=2 --inv=ExOk
+75 Infinite --length=2 --inv=ExBad
+0 Infinite --length=2 --inv=AllOk
+12 Infinite --length=2 --inv=AllBad
+0 Infinite --length=2 --inv=SetOk
+12 Infinite --length=2 --inv=SetBad
+0 Infinite --length=2 --inv=SubOk
+12 Infinite --length=2 --inv=SubBad
+0 Infinite --length=2 --inv=PowOk
+12 Infinite --length=2 --inv=PowBad
+75 Infinite --length=2 --inv=ChooseOk
+75 Infinite --length=2 --inv=FilterBad
+12 Infinite --length=1 --init=Zero --next=Stay --inv=XOk
+12 Infinite --length=1 --init=Zero --inv=XBad --no-deadlock
+# These follow from TLA+.
+0 Infinite --length=2 --inv=VagueOk
+12 Infinite --length=2 --inv=VagueBad
+75 Infinite --length=2 --observation=VagueBad
+0 Infinite --length=2 --observation=VagueOk

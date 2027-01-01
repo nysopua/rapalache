@@ -758,6 +758,14 @@ impl Engine {
                 let (a, b) = (self.member_of(x, a, env)?, self.member_of(x, b, env)?);
                 return Ok(or([a, b]));
             }
+            Some((o @ ("SET_MINUS" | "SET_INTERSECT"), [a, b])) => {
+                let m = self.member_of(x, a, env)?;
+                if m.as_bool() == Some(false) {
+                    return Ok(m);
+                }
+                let n = self.under(&m, |e| e.member_of(x, b, env))?;
+                return Ok(and([m, if o == "SET_MINUS" { not(&n) } else { n }]));
+            }
             Some(("SET_FILTER", [v, s, p])) => {
                 let m = self.member_of(x, s, env)?;
                 if m.as_bool() == Some(false) {
@@ -1656,6 +1664,13 @@ impl Engine {
                 }
                 Ok(Some((self.record(xs), and(gs))))
             }
+            Some((o @ ("SET_MINUS" | "SET_INTERSECT"), [a, b])) if is_lazy(set) => {
+                // Both orders are right, but the elements of an infinite set have no limits.
+                let (a, b) = if o == "SET_INTERSECT" && is_endless(a) { (b, a) } else { (a, b) };
+                let Some((x, g)) = self.pick(a, env)? else { return Ok(None) };
+                let m = self.under(&g, |e| e.member_of(x, b, env))?;
+                Ok(Some((x, and([g, if o == "SET_MINUS" { not(&m) } else { m }]))))
+            }
             Some(("SET_FILTER", [v, s, p])) => {
                 let Some((x, g)) = self.pick(s, env)? else { return Ok(None) };
                 let p = self.under(&g, |e| e.holds(p, &bind(env, v.as_name().unwrap(), x), false, false))?;
@@ -2338,7 +2353,10 @@ impl Engine {
                 self.add_set(es)
             }
             ("SET_INTERSECT" | "SET_MINUS", [x, y]) => {
-                let (x, s) = (self.eval(x, env)?, self.eval(y, env)?);
+                let (mut x, mut s) = (self.eval(x, env)?, self.eval(y, env)?);
+                if o == "SET_INTERSECT" && matches!(self.cell(x), V::IntSet | V::NatSet | V::StrSet) {
+                    std::mem::swap(&mut x, &mut s);
+                }
                 let mut es = vec![];
                 for (c, g) in self.elems(x)? {
                     let m = self.member(c, s)?;
@@ -2888,7 +2906,24 @@ fn is_lazy(e: &E) -> bool {
         K::IntSet | K::NatSet => true,
         K::Let(_, b) => is_lazy(b),
         K::Op(o, a) if &**o == "SET_MAP" => a[1..].chunks(2).any(|p| is_lazy(&p[1])),
+        K::Op(o, a) if &**o == "SET_MINUS" => is_lazy(&a[0]),
+        K::Op(o, a) if &**o == "SET_INTERSECT" => a.iter().any(is_lazy),
         K::Op(o, _) => ops.contains(&&**o),
+        _ => false,
+    }
+}
+
+/// Can the set be infinite, even if all that it reads is finite?
+fn is_endless(e: &E) -> bool {
+    match &e.k {
+        K::IntSet | K::NatSet => true,
+        K::Op(o, a) => match &**o {
+            "SET_MINUS" => is_endless(&a[0]),
+            "SET_FILTER" => is_endless(&a[1]),
+            "SET_INTERSECT" => a.iter().all(is_endless),
+            "SET_UNION2" => a.iter().any(is_endless),
+            _ => false,
+        },
         _ => false,
     }
 }
@@ -2900,8 +2935,8 @@ fn is_specified(e: &E) -> bool {
             let ok = match &**o {
                 "FUN_APP" => matches!(a[0].ty, Ty::Tup(_) | Ty::Rec(_)),
                 "EQ" | "NE" | "AND" | "OR" | ANY | "NOT" | "LT" | "LE" | "GT" | "GE" | "PLUS" | "MINUS" | "SET_IN" | "SET_NOT_IN"
-                | "TUPLE" | "RECORD" | "SET_ENUM" | "SET_MAP" | "SET_FILTER" | "SET_TIMES" | "SET_UNION2" | "RECORD_SET"
-                | "FUN_SET" | "INT_RANGE" | "SET_POWERSET" | "Variants!Variant" | "constant" => true,
+                | "TUPLE" | "RECORD" | "SET_ENUM" | "SET_MAP" | "SET_FILTER" | "SET_TIMES" | "SET_UNION2" | "SET_MINUS" | "SET_INTERSECT"
+                | "RECORD_SET" | "FUN_SET" | "INT_RANGE" | "SET_POWERSET" | "Variants!Variant" | "constant" => true,
                 _ => false,
             };
             ok && a.iter().all(is_specified)

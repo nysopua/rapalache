@@ -154,7 +154,39 @@ fn fits(t: &Ty) -> bool {
     }
 }
 
+/// The same set of integers as a part of an infinite one, in one of three ways
+fn in_integers(s: Ex, way: usize) -> Ex {
+    let t = s.ty.clone();
+    let all = op(&t, "Int", vec![]);
+    match way % 3 {
+        0 => op(&t, "SET_INTERSECT", vec![all, s]),
+        1 => op(&t, "SET_INTERSECT", vec![s, all]),
+        _ => op(&t, "SET_MINUS", vec![all.clone(), op(&t, "SET_MINUS", vec![all, s])]),
+    }
+}
+
+/// Writes every third `x \in S` about integers with an infinite set.
+fn with_infinite(e: &Ex, n: &mut usize) -> Ex {
+    let k = match &e.k {
+        K::Op(o, a) => {
+            let mut a: Vec<Ex> = a.iter().map(|x| with_infinite(x, n)).collect();
+            if matches!(*o, "SET_IN" | "SET_NOT_IN") && a[1].ty == set(&Ty::Int) {
+                *n += 1;
+                if *n % 3 == 1 {
+                    a[1] = in_integers(a[1].clone(), *n / 3);
+                }
+            }
+            K::Op(o, a)
+        }
+        K::Let(x, v, b) => K::Let(x.clone(), Box::new(with_infinite(v, n)), Box::new(with_infinite(b, n))),
+        K::Lambda(ps, b) => K::Lambda(ps.clone(), Box::new(with_infinite(b, n))),
+        k => k.clone(),
+    };
+    Ex { ty: e.ty.clone(), k }
+}
+
 /// Writes every second `\E x \in S: A` of an action as `\E x \in { Gen(2) }: x \in S /\ A`, which has the same steps.
+/// Some of the others get an infinite set.
 fn with_gen(e: &Ex, n: &mut usize) -> Ex {
     let K::Op(o, a) = &e.k else { return e.clone() };
     let mut a = a.clone();
@@ -174,6 +206,8 @@ fn with_gen(e: &Ex, n: &mut usize) -> Ex {
                     let set = std::mem::replace(&mut a[1], one);
                     let inside = op(&Ty::Bool, "SET_IN", vec![a[0].clone(), set]);
                     a[2] = op(&Ty::Bool, "AND", vec![inside, a[2].clone()]);
+                } else if *n % 4 == 2 && a[0].ty == Ty::Int {
+                    a[1] = in_integers(a[1].clone(), *n / 4);
                 }
             }
         }
@@ -205,6 +239,7 @@ fn ex(&mut self, e: &Ex) -> J {
         K::Int(i) => value("TlaInt", json!(i)),
         K::Bool(b) => value("TlaBool", json!(b)),
         K::Str(s) => value("TlaStr", json!(s)),
+        K::Op("Int", _) => node(&ty, "ValEx", json!({"value": {"kind": "TlaIntSet"}})),
         K::Op(o, a) => {
             let args: Vec<J> = a.iter().map(|x| self.ex(x)).collect();
             let plain = json!({"oper": o, "args": args});
@@ -293,12 +328,17 @@ fn with_history(inv: &Ex, vars: &[(String, Ty)], history: History, j: &mut Json)
 pub fn module(s: &Spec, obs: Option<&Ex>, history: History) -> J {
     let mut j = Json::default();
     let mut ds: Vec<J> = s.vars.iter().map(|(n, t)| node(&show(t), "TlaVarDecl", json!({"name": n}))).collect();
-    // Temporal properties need all steps at once.
-    let next = if s.prop.is_none() { with_gen(&s.next, &mut 0) } else { s.next.clone() };
-    for (n, e) in [("Init", &s.init), ("Next", &next)].into_iter().chain(obs.map(|e| ("Obs", e))) {
+    // Temporal properties need all steps at once, and a number from an infinite set has no limits that an interval could use.
+    let n = &mut 0;
+    let (init, next) = match s.prop {
+        None => (with_infinite(&s.init, n), with_infinite(&with_gen(&s.next, &mut 0), n)),
+        Some(_) => (s.init.clone(), s.next.clone()),
+    };
+    let inv = with_infinite(&s.inv, n);
+    for (n, e) in [("Init", &init), ("Next", &next)].into_iter().chain(obs.map(|e| ("Obs", e))) {
         ds.push(j.decl(n, e));
     }
-    ds.push(if history == History::No { j.decl("Inv", &s.inv) } else { with_history(&s.inv, &s.vars, history, &mut j) });
+    ds.push(if history == History::No { j.decl("Inv", &inv) } else { with_history(&inv, &s.vars, history, &mut j) });
     ds.extend(s.prop.iter().map(|e| j.decl("Prop", e)));
     ds.extend(s.vars.iter().map(|(n, t)| j.decl(&format!("View_{n}"), &name(t, n))));
     ds.extend(s.ind.iter().map(|e| j.decl("Ind", e)));

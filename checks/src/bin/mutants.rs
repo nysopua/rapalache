@@ -1509,6 +1509,36 @@ const MUTANTS: &[Mutant] = &[
         old: r#"nothing == s.runs && skipped > 0"#,
         new: r#"nothing == s.runs && skipped > s.runs"#,
     },
+    Mutant {
+        name: "a difference with an infinite set is a choice from all of it",
+        file: "engine",
+        old: r#"Ok(Some((x, and([g, if o == "SET_MINUS" { not(&m) } else { m }]))))"#,
+        new: r#"Ok(Some((x, if o == "SET_MINUS" { g } else { and([g, m]) })))"#,
+    },
+    Mutant {
+        name: "an intersection with an infinite set is a choice from the other one",
+        file: "engine",
+        old: r#"Ok(Some((x, and([g, if o == "SET_MINUS" { not(&m) } else { m }]))))"#,
+        new: r#"Ok(Some((x, if o == "SET_MINUS" { and([g, not(&m)]) } else { g })))"#,
+    },
+    Mutant {
+        name: "x \\in A \\ B only looks at A",
+        file: "engine",
+        old: r#"return Ok(and([m, if o == "SET_MINUS" { not(&n) } else { n }]));"#,
+        new: r#"return Ok(if o == "SET_MINUS" { m } else { and([m, n]) });"#,
+    },
+    Mutant {
+        name: "x \\in A \\intersect B only looks at B",
+        file: "engine",
+        old: r#"return Ok(and([m, if o == "SET_MINUS" { not(&n) } else { n }]));"#,
+        new: r#"return Ok(if o == "SET_MINUS" { and([m, not(&n)]) } else { n });"#,
+    },
+    Mutant {
+        name: "x \\in A \\ B forgets that B has no certain value",
+        file: "engine",
+        old: "let n = self.under(&m, |e| e.member_of(x, b, env))?;",
+        new: "let n = self.watch(|e| e.member_of(x, b, env))?.0;",
+    },
 ];
 
 const FAST: [&str; 5] = ["--release", "--config", "profile.release.debug=0", "--config", "profile.release.opt-level=1"];
