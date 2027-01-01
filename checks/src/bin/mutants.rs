@@ -537,8 +537,32 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "an eventually is taken as decided without a loop",
         file: "temporal",
-        old: "N::Always(n) => until_end(n.possible(last), yes, |a, b| and([a, b])),",
-        new: "N::Always(n) => until_end(n.possible(last), Bool::from_bool(false), |a, b| and([a, b])),",
+        old: "N::Always(n) => until_end(n.pending(last, true), b(true), |a, b| and([a, b])),",
+        new: "N::Always(n) => until_end(n.pending(last, true), b(false), |a, b| and([a, b])),",
+    },
+    Mutant {
+        name: "only the first property counts without a loop",
+        file: "checker",
+        old: "for p in props.iter().filter(|p| p.needs_loop()) {",
+        new: "for p in props.iter().filter(|p| p.needs_loop()).take(1) {",
+    },
+    Mutant {
+        name: "the step after the last state counts as decided",
+        file: "temporal",
+        old: "if later { b(true) } else { p.get(Which::Maybe) }",
+        new: "p.get(Which::Maybe)",
+    },
+    Mutant {
+        name: "what the last state shows about the step after it does not count without a loop",
+        file: "temporal",
+        old: "if later { b(true) } else { p.get(Which::Maybe) }",
+        new: "{ let _ = p; b(later) }",
+    },
+    Mutant {
+        name: "an always inside of an eventually counts as shown",
+        file: "temporal",
+        old: "N::Eventually(n) if later && !n.constant() => vec![b(true); last + 1],",
+        new: "N::Eventually(n) if later && false => { let _ = n; vec![b(true); last + 1] }",
     },
     Mutant {
         name: "a condition without variables is not known to stay false",

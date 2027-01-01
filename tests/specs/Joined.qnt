@@ -11,4 +11,5 @@ module Joined {
   temporal joinedBad = always(x == 0 implies (next(x) == 0 and eventually(x == 1)))
   // It holds whatever the spec does.
   temporal alone = always((x == 0 and eventually(x == 0)) implies x == 0)
+  temporal started = eventually(x == 5) iff eventually(x == 0 or next(x) == 9)
 }

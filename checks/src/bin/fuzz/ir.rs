@@ -100,6 +100,8 @@ pub struct Spec {
     pub ind: Option<Ex>,
     /// If the spec can use values that TLA+ does not specify: a number that decides which ones the search takes.
     pub outside: Option<u64>,
+    /// Is it an error if no execution can go on?
+    pub deadlock: bool,
 }
 
 fn node(ty: &str, kind: &str, rest: J) -> J {

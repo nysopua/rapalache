@@ -575,7 +575,7 @@ impl Gen {
             let d = self.r.range(1, 3) as i32;
             self.property(&vars, &vars, d)
         });
-        Spec { vars, init: op(BOOL, "AND", init), next: op(BOOL, "OR", next), inv, prop, ind: None, outside: self.outside }
+        Spec { vars, init: op(BOOL, "AND", init), next: op(BOOL, "OR", next), inv, prop, ind: None, outside: self.outside, deadlock: true }
     }
 
     /// Like `spec`, with an inductive invariant. An arbitrary one is almost never kept by the steps, so most of

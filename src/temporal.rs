@@ -360,23 +360,34 @@ impl N {
         match self {
             N::Fixed(_) => true,
             N::Atom { constant, .. } => *constant,
-            N::And(ns) | N::Or(ns) => ns.iter().all(|n| n.constant()),
+            // One part can be enough, as for an element that is not in the set of a quantifier.
+            N::And(ns) | N::Or(ns) => {
+                let enough = Some(matches!(self, N::Or(_)));
+                ns.iter().all(|n| n.constant()) || ns.iter().any(|n| matches!(n, N::Fixed(b) if b.as_bool() == enough))
+            }
             N::Always(n) | N::Eventually(n) => n.constant(),
         }
     }
 
-    /// When this can hold in each of the states from 0 to `last`, if the right states come after `last`. It may say so
-    /// where no states do that, but never the other way round.
-    fn possible(&self, last: usize) -> Vec<Bool> {
-        let yes = Bool::from_bool(true);
+    /// When each of the states from 0 to `last` leaves this open. `later` says whether that counts which only what comes after `last`
+    /// can bring about:
+    /// - Outside of an `Always`, it does not. This is a part of an `[]P` that has not been violated so far, and up to some number of steps,
+    ///   we can never say more about `[]P`.
+    /// - Inside of one, it does. There, something has to happen for `<>P`, and nothing so far says that it will.
+    fn pending(&self, last: usize, later: bool) -> Vec<Bool> {
+        let b = Bool::from_bool;
         match self {
-            N::Atom { at, now, .. } => at.iter().map(|p| p.get(Which::Maybe)).chain(now.iter().map(|_| yes.clone())).collect(),
-            N::And(ns) => columns(ns.iter().map(|n| n.possible(last)).collect(), last + 1, and),
-            N::Or(ns) => columns(ns.iter().map(|n| n.possible(last)).collect(), last + 1, or),
-            N::Always(n) => until_end(n.possible(last), yes, |a, b| and([a, b])),
-            N::Eventually(n) if n.constant() => n.possible(last),
-            N::Eventually(_) => vec![yes; last + 1],
             N::Fixed(b) => vec![b.clone(); last + 1],
+            N::Atom { at, last: end, .. } => {
+                // The last state may already be enough for an atom about the step after it.
+                let end = end.iter().map(|p| if later { b(true) } else { p.get(Which::Maybe) });
+                at.iter().map(|p| p.get(Which::Maybe)).chain(end).collect()
+            }
+            N::And(ns) => columns(ns.iter().map(|n| n.pending(last, later)).collect(), last + 1, and),
+            N::Or(ns) => columns(ns.iter().map(|n| n.pending(last, later)).collect(), last + 1, or),
+            N::Always(n) => until_end(n.pending(last, true), b(true), |a, b| and([a, b])),
+            N::Eventually(n) if later && !n.constant() => vec![b(true); last + 1],
+            N::Eventually(n) => until_end(n.pending(last, later), b(false), |a, b| or([a, b])),
         }
     }
 
@@ -631,9 +642,9 @@ impl Search {
         self.needs_loop() || self.negation.has(false, &|n, inside| inside && matches!(n, N::Eventually(_)))
     }
 
-    /// Can what comes after `last` steps still violate the property? If not, it holds, and no loop is needed to see this.
+    /// Does something still have to happen after `last` steps, as for an `<>P` without P so far? Only a loop could show that it never does.
     pub fn open(&self, last: usize) -> Bool {
-        self.negation.possible(last).swap_remove(0)
+        self.negation.pending(last, false).swap_remove(0)
     }
 
     /// The property is violated in `last` steps, whatever comes after them.

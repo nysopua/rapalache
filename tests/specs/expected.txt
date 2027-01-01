@@ -199,6 +199,17 @@
 0 Temporal --length=4 --next=Stop --no-deadlock --temporal=Reaches
 12 Temporal --length=4 --next=Up --temporal=Never5
 0 Temporal --length=1 --next=Up --temporal=Never5
+# A part with [] is as good as by itself: not violated so far. So the result does not depend on how the properties are joined.
+0 Temporal --length=4 --next=Up --temporal=Both
+0 Temporal --length=4 --next=Up --temporal=Reaches,Step
+75 Temporal --length=4 --next=Up --temporal=Reaches,Stays
+75 Temporal --length=4 --next=Up --temporal=Stays,Reaches
+# x = 50 is not reached, so nothing has to follow. After x = 3, x = 0 is still missing.
+0 Temporal --length=4 --next=Up --temporal=After50
+0 Temporal --length=2 --next=Up --temporal=After3
+75 Temporal --length=4 --next=Up --temporal=After3
+75 Temporal --length=4 --next=Up --temporal=Falls
+0 Temporal --length=4 --init=NoStart --no-deadlock --temporal=Reaches
 0 Temporal --length=4 --next=Up --temporal=Step
 12 Temporal --length=4 --next=Lazy --temporal=Reaches
 12 Temporal --length=4 --next=Lazy --temporal=Below
@@ -339,6 +350,9 @@
 0 Joined --length=4 --temporal=joined
 12 Joined --length=4 --temporal=joinedBad
 0 Joined --length=4 --temporal=alone
+# x = 0 is enough for the right side. So x = 5 has to follow, which is not known before the loop.
+75 Joined --length=0 --temporal=started
+12 Joined --length=4 --temporal=started
 # An impossible step changes nothing.
 0 Impossible --no-deadlock --length=6 --temporal=same
 0 Impossible --no-deadlock --length=6 --next=up --temporal=same

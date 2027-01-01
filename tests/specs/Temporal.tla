@@ -46,6 +46,11 @@ Reaches == <>(x = 2)
 Below == [](x < 2)
 \* No state after x = 2 can repair this, since 2 > 5 reads no variable.
 Never5 == [](x < 2 \/ <>(2 > 5))
+Both == [](x >= 0) /\ <>(x = 2)
+After50 == x = 50 ~> x = 0
+After3 == x = 3 ~> x = 0
+Falls == <><<x' < x>>_x
+NoStart == x = 0 /\ on = FALSE /\ x = 1
 Step == [][x' > x]_x
 \* No temporal operator: only about the first state and the first step
 First == x = 0

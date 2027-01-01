@@ -131,6 +131,8 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
     if let Some(e) = &obs {
         spec.inv = ir::op(&ir::Ty::Bool, "NOT", vec![e.clone()]);
     }
+    // Without `--no-deadlock`, the last steps of an execution that ends are never the last ones of the search.
+    spec.deadlock = spec.prop.is_none() || o.apalache.is_some() || seed / 12 % 3 != 0;
     let search = |spec: &ir::Spec| match &spec.ind {
         Some(ind) => search::induction(spec, ind),
         None => search::search(spec, length),
@@ -148,6 +150,7 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
     let want = match want {
         // After a deadlock, there is nothing more to observe.
         Ok(Answer::Deadlock(_)) if obs.is_some() => Answer::Ok,
+        Ok(Answer::Empty) if !spec.deadlock => Answer::Ok,
         Ok(x) => x,
         Err(Stop::TooLarge) => return ("too large".into(), None),
         Err(Stop::Unspecified | Stop::Outside) => return ("unspecified".into(), None),
@@ -160,7 +163,7 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
     let mut c = Command::new(&o.bin);
     c.args(["check", "--quiet", "--timeout=20"]).arg(format!("--out-itf={}", itf.display())).args(&args);
     c.arg(if obs.is_some() { "--observation=Obs" } else { what });
-    c.args(inductive.then_some("--inductive-invariant=Ind"));
+    c.args(inductive.then_some("--inductive-invariant=Ind")).args((!spec.deadlock).then_some("--no-deadlock"));
     let Some(q) = run(&mut c, Duration::from_secs(60)) else { return ("timeout".into(), None) };
 
     let kind = match want {

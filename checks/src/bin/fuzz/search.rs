@@ -546,28 +546,6 @@ fn is_temporal(e: &Ex) -> bool {
     }
 }
 
-/// Does the formula say that something happens at some time? Or its negation, if not `holds`. What is the same in all states does
-/// not happen. `names` are those of the variables.
-fn says_eventually(e: &Ex, holds: bool, names: &[&str]) -> bool {
-    let go = |x: &Ex, flip: bool| says_eventually(x, holds != flip, names);
-    match &e.k {
-        _ if !is_temporal(e) => false,
-        K::Op("GLOBALLY", a) => !holds && depends(&a[0], names) || go(&a[0], false),
-        K::Op("EVENTUALLY", a) => holds && depends(&a[0], names) || go(&a[0], false),
-        K::Op("LEADS_TO", a) => holds && depends(&a[1], names) || go(&a[0], true) || go(&a[1], false),
-        K::Op("NOT", a) => go(&a[0], true),
-        K::Op("IMPLIES", a) => go(&a[0], true) || go(&a[1], false),
-        K::Op("AND" | "OR", a) => a.iter().any(|x| go(x, false)),
-        K::Op("EXISTS3" | "FORALL3", a) => go(&a[2], false),
-        K::Let(n, v, b) if depends(v, names) => says_eventually(b, holds, &[names, &[&**n]].concat()),
-        K::Let(_, _, b) => go(b, false),
-        // Only the result of these counts in one direction.
-        K::Op("IF_THEN_ELSE", a) => go(&a[0], false) || go(&a[0], true) || go(&a[1], false) || go(&a[2], false),
-        K::Op(_, a) => a.iter().any(|x| go(x, false) || go(x, true)),
-        _ => false,
-    }
-}
-
 impl<'a> Run<'a> {
     fn new(spec: &Spec, states: &'a [State], back: Option<usize>, then: Option<&'a State>) -> Self {
         Run { states, back, then, outside: spec.outside, left_out: Cell::new(None) }
@@ -645,6 +623,63 @@ impl<'a> Run<'a> {
         })
     }
 
+    /// Without a way back: do the states from i on give `e` this value, as far as they go? An "always" only has to hold in the states that
+    /// are there, and an "eventually" needs one of them. With `strict`, what the states do not show counts as missing, also for an "always".
+    /// This is so inside of an "eventually", since `<>[]P` needs more than a last state with P.
+    fn settled(&self, e: &Ex, bound: &[Bound], i: usize, want: bool, strict: bool) -> Res<bool> {
+        if !is_temporal(e) {
+            let known = self.holds(e, bound, i)?;
+            return Ok(known.map_or(!strict, |x| x == want));
+        }
+        let go = |x: &Ex, want: bool| self.settled(x, bound, i, want, strict);
+        let any = |mut xs: &mut dyn Iterator<Item = Res<bool>>| Iterator::try_fold(&mut xs, false, |r, x| x.map(|x| r || x));
+        let every = |mut xs: &mut dyn Iterator<Item = Res<bool>>| Iterator::try_fold(&mut xs, true, |r, x| x.map(|x| r && x));
+        let (o, a) = match &e.k {
+            K::Op(o, a) => (*o, a),
+            K::Let(x, v, b) => return self.settled(b, &[bound, &[Bound::Def(x.clone(), (**v).clone())]].concat(), i, want, strict),
+            _ => panic!("a temporal formula without an operator: {e:?}"),
+        };
+        match o {
+            "GLOBALLY" | "EVENTUALLY" => {
+                let rest = i..self.states.len();
+                if (o == "GLOBALLY") != want {
+                    any(&mut rest.map(|j| self.settled(&a[0], bound, j, want, true)))
+                } else if strict && self.reads_state(&a[0], bound) {
+                    Ok(false)
+                } else {
+                    every(&mut rest.map(|j| self.settled(&a[0], bound, j, want, strict)))
+                }
+            }
+            "LEADS_TO" => {
+                let later = op(&Ty::Bool, "EVENTUALLY", vec![a[1].clone()]);
+                go(&op(&Ty::Bool, "GLOBALLY", vec![op(&Ty::Bool, "IMPLIES", vec![a[0].clone(), later])]), want)
+            }
+            "NOT" => go(&a[0], !want),
+            "AND" | "OR" if (o == "AND") == want => every(&mut a.iter().map(|x| go(x, want))),
+            "AND" | "OR" => any(&mut a.iter().map(|x| go(x, want))),
+            "IMPLIES" if want => Ok(go(&a[0], false)? || go(&a[1], true)?),
+            "IMPLIES" => Ok(go(&a[0], true)? && go(&a[1], false)?),
+            "EQUIV" | "EQ" | "NE" => {
+                let same = (o != "NE") == want;
+                any(&mut [true, false].into_iter().map(|b| Ok(go(&a[0], b)? && go(&a[1], b == same)?)))
+            }
+            "IF_THEN_ELSE" => {
+                let (x, y) = (go(&a[1], want)?, go(&a[2], want)?);
+                Ok(go(&a[0], true)? && x || go(&a[0], false)? && y || x && y)
+            }
+            "CASE" => go(&op(&Ty::Bool, "OR", a.chunks(2).map(|p| op(&Ty::Bool, "AND", p.to_vec())).collect()), want),
+            "CASE_OTHER" if a.len() == 3 => go(&op(&Ty::Bool, "IF_THEN_ELSE", vec![a[1].clone(), a[2].clone(), a[0].clone()]), want),
+            "EXISTS3" | "FORALL3" => {
+                let set = atom(&a[1], bound, &Scope::State(&self.states[i], self.outside), None)?.set();
+                let mut each = set.into_iter().map(|x| {
+                    self.settled(&a[2], &[bound, &[Bound::Value(a[0].name().into(), x)]].concat(), i, want, strict)
+                });
+                if (o == "FORALL3") == want { every(&mut each) } else { any(&mut each) }
+            }
+            _ => panic!("a temporal formula in {o}"),
+        }
+    }
+
     /// Can the value differ between states?
     fn reads_state(&self, e: &Ex, bound: &[Bound]) -> bool {
         let mut names: Vec<&str> = self.states[0].keys().map(|n| &n[..]).collect();
@@ -654,7 +689,19 @@ impl<'a> Run<'a> {
                 Bound::Def(n, _) | Bound::Value(n, _) => names.retain(|x| x != n),
             }
         }
-        depends(e, &names)
+        self.reads(e, bound, &names)
+    }
+
+    fn reads(&self, e: &Ex, bound: &[Bound], names: &[&str]) -> bool {
+        match &e.k {
+            // For no elements, the body does not matter.
+            K::Op("EXISTS3" | "FORALL3", a) if is_temporal(e) && !depends(&a[1], names) => {
+                let set = atom(&a[1], bound, &Scope::State(&self.states[0], self.outside), None);
+                !set.is_ok_and(|s| s.set().is_empty()) && depends(&a[2], names)
+            }
+            K::Op(_, a) if is_temporal(e) => a.iter().any(|x| self.reads(x, bound, names)),
+            _ => depends(e, names),
+        }
     }
 
     /// The states from i on, each of them at least once.
@@ -868,6 +915,15 @@ fn some_values(t: &Ty) -> Vec<Val> {
 
 const MAX_PATHS: usize = 1500;
 
+/// Does something still have to happen in one of these executions, and none of them goes back to an earlier state?
+fn pending(spec: &Spec, prop: &Ex, paths: &[Vec<State>]) -> Res<bool> {
+    let repeats = |p: &Vec<State>| p[..p.len() - 1].contains(&p[p.len() - 1]);
+    if paths.iter().any(repeats) {
+        return Ok(false);
+    }
+    paths.iter().try_fold(false, |r, p| Ok(r || !Run::new(spec, p, None, None).settled(prop, &[], 0, true, false)?))
+}
+
 /// As `search`, for a temporal property. It depends on all of an execution, so this goes through the executions and not
 /// only through the states.
 fn search_paths(spec: &Spec, prop: &Ex, length: usize) -> Res<Answer> {
@@ -876,7 +932,6 @@ fn search_paths(spec: &Spec, prop: &Ex, length: usize) -> Res<Answer> {
         return Ok(Answer::Empty);
     }
     let mut open = false;
-    let mut pending = false;
     for step in 0..=length {
         if paths.len() > MAX_PATHS {
             return Err(Stop::TooLarge);
@@ -888,14 +943,7 @@ fn search_paths(spec: &Spec, prop: &Ex, length: usize) -> Res<Answer> {
             open = open || undecided(spec, prop, p)?;
         }
         if step == length {
-            // An `eventually` that no execution decides, neither by its states nor by going back to one of them
-            let repeats = |p: &Vec<State>| p[..step].contains(&p[step]);
-            let names: Vec<&str> = spec.vars.iter().map(|v| &v.0[..]).collect();
-            if says_eventually(prop, true, &names) && !paths.iter().any(repeats) {
-                for p in &paths {
-                    pending = pending || Run::new(spec, p, None, None).holds(prop, &[], 0)? != Some(true);
-                }
-            }
+            open = open || pending(spec, prop, &paths)?;
             break;
         }
         let mut longer = vec![];
@@ -903,12 +951,16 @@ fn search_paths(spec: &Spec, prop: &Ex, length: usize) -> Res<Answer> {
             let next: BTreeSet<State> = successors(spec, &p[step])?.into_iter().collect();
             longer.extend(next.into_iter().map(|s| [&p[..], &[s]].concat()));
         }
-        paths = longer;
-        if paths.is_empty() {
-            return Ok(Answer::Deadlock(step));
+        if longer.is_empty() {
+            if spec.deadlock {
+                return Ok(Answer::Deadlock(step));
+            }
+            open = open || pending(spec, prop, &paths)?;
+            break;
         }
+        paths = longer;
     }
-    Ok(if open || pending { Answer::Undecided } else { Answer::Ok })
+    Ok(if open { Answer::Undecided } else { Answer::Ok })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

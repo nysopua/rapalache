@@ -386,13 +386,17 @@ impl Run<'_> {
             self.log(|| format!("Step {step}: {} of {} transition(s) enabled", on.len(), ts.len()));
             if on.is_empty() {
                 let observe = !self.opt.observe.is_empty();
-                if step == 0 && (self.opt.deadlock || observe) {
-                    return input(format!("{} allows no state", self.opt.init));
+                if step == 0 {
+                    return if self.opt.deadlock || observe {
+                        input(format!("{} allows no state", self.opt.init))
+                    } else {
+                        Ok(Outcome::TooShort(0))
+                    };
                 }
                 // After a deadlock, there is nothing more to observe.
                 if !self.opt.deadlock || observe {
                     // With a loop, there would be longer executions.
-                    return Ok(self.find_open(&props)?.unwrap_or(Outcome::TooShort(step.saturating_sub(1))));
+                    return Ok(self.find_open(&props)?.unwrap_or(Outcome::TooShort(step - 1)));
                 }
                 return match self.ask(&Bool::from_bool(true), None) {
                     Query::Yes(t) => Ok(Outcome::Deadlock(*t)),
