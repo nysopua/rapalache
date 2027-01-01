@@ -228,13 +228,17 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
         }
         result = format!("{kind} for one meaning: {got}");
     } else if got == "unsupported" || got == "unknown" {
+        // All forms of a property that the random specs have are supported.
+        if got == "unsupported" && spec.prop.is_some() && want != Answer::Undecided {
+            bad = Some(format!("explicit search says {want:?}, rapalache refuses it: {}", tail(&q.stderr)));
+        }
         result = match want {
             Answer::Undecided => "undecided (temporal)".into(),
             // More caution than needed, but not wrong
             _ if spec.prop.is_some() => format!("{got} but {kind} (temporal)"),
             _ => got.into(),
         };
-    } else if got != kind && !(got == "violation" && spec.prop.is_some()) {
+    } else if got != kind {
         bad = Some(format!("explicit search says {want:?}, rapalache {got}: {}", tail(&q.stderr)));
     } else if let (Some(ind), true) = (&spec.ind, want != Answer::Ok && want != Answer::Empty) {
         match search::replay_induction(&spec, ind, &trace(&spec, &itf).0, want) {
@@ -242,7 +246,6 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
             Err(_) => result = "unspecified".into(),
         }
     } else if got == "violation" || got == "deadlock" {
-        // `search` does not see each violation of a temporal property that is certain, so `replay` judges those.
         let (t, back) = trace(&spec, &itf);
         // Apalache only finds violations of temporal properties that have a loop.
         before_loop = spec.prop.is_some() && got == "violation" && back.is_none();
@@ -254,10 +257,8 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
             Err(_) => result = "unspecified".into(),
         }
         if let (None, Answer::Violation(steps) | Answer::Deadlock(steps)) = (&bad, want) {
-            // `replay` can see that a violation is certain where `search` does not.
-            let shorter = spec.prop.is_some() && got == "violation";
             // The one that rapalache takes for an observation can be longer, if a shorter one needs a value that TLA+ does not specify.
-            if t.len() < steps + 1 && !shorter || t.len() > steps + 1 && obs.is_none() {
+            if t.len() < steps + 1 || t.len() > steps + 1 && obs.is_none() {
                 bad = Some(format!("the shortest error is after {steps} steps, the trace has {}", t.len() - 1));
             }
         }
@@ -271,11 +272,6 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
             c.args([&format!("--length={length}"), &args[1]]);
             c.output().unwrap_or_else(|e| panic!("{apalache}: {e}"))
         };
-        // Does what Apalache takes the property for have the result of Apalache?
-        let misread = |spec: &mut ir::Spec, code: Option<i32>| {
-            spec.prop = spec.prop.as_ref().map(search::as_apalache_reads);
-            spec.prop.is_some() && matches!((search(spec), code), (Ok(Answer::Ok), Some(0)) | (Ok(Answer::Violation(_)), Some(12)))
-        };
         let mut z = ask(length);
         if spec.prop.is_some() && got == "violation" && !before_loop && z.status.code() == Some(0) {
             // For operators inside of each other, Apalache can need the loop a second time.
@@ -286,8 +282,6 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
             result += ", refused by Apalache";
         } else if before_loop && z.status.code() == Some(0) {
             result += ", which Apalache misses without a loop";
-        } else if z.status.code() != code && misread(&mut spec, z.status.code()) {
-            result += ", which Apalache gets wrong for the first step";
         } else if z.status.code() != code {
             let text = String::from_utf8_lossy(&z.stdout);
             let errors: String = text.lines().filter(|l| l.contains(" E@")).collect::<Vec<_>>().join("\n");
