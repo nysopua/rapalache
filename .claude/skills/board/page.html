@@ -49,17 +49,17 @@ const TOP=62,DONE=3,LATE=5*60e3;
 let works=[],log=[],orders=[],acks=[],measures=[],features=[],all=false,sel=null,small=false,comments=null,can='off',busy=false,trouble='',loaded=false;
 // ログを順に読んで今の状態にする。「作る」の行が来たら、検査はすべて未了に戻る。
 function fold(w){
- let version=0,r={},merged=false;const back={},M={};
+ let version=0,r={},merged=false;let by='';const back={},M={};
  const L=log.filter(s=>s.work===w.id);
  for(const s of L){
-  if(s.k==='make'){const seen=CHECKS.filter(k=>r[k]),from=seen.filter(k=>r[k]==='fail').at(-1)||seen.at(-1);if(from)back[from]=(back[from]||0)+1;version++;r={}}
+  if(s.k==='make'){const seen=CHECKS.filter(k=>r[k]),from=seen.filter(k=>r[k]==='fail').at(-1)||seen.at(-1);if(from)back[from]=(back[from]||0)+1;version++;r={};by=''}
   else if(s.k==='miss'&&s.miss)M[s.miss]={r:s.r,what:s.what,version};
   else if(s.k==='merge')merged=true;
-  else if(CHECKS.includes(s.k)&&WORD[s.r])r[s.k]=s.r;
+  else if(CHECKS.includes(s.k)&&WORD[s.r]){r[s.k]=s.r;if(s.k==='third')by=s.by}
  }
- const miss=Object.values(M).filter(m=>m.r!=='gone'),bad=miss.filter(m=>m.r!=='ok'),all=CHECKS.every(k=>r[k]==='pass');
+ const miss=Object.values(M).filter(m=>m.r!=='gone'),bad=miss.filter(m=>m.r!=='ok'),waived=k=>k==='third'&&r[k]==='fail'&&by==='miss'&&miss.length>0&&!bad.length,all=CHECKS.every(k=>r[k]==='pass'||waived(k));
  // 知っている見逃しは、了承(ok)か解消(gone)の行が来るまで残る。直した版を確かめている間だけは、確認中にする。
- const verdict=CHECKS.some(k=>r[k]==='fail')||bad.some(m=>all||m.version===version)?'fail':!all?'open':miss.length?'except':'pass',running=CHECKS.filter(k=>r[k]==='run');
+ const verdict=CHECKS.some(k=>r[k]==='fail'&&!waived(k))||bad.some(m=>all||m.version===version)?'fail':!all?'open':miss.length?'except':'pass',running=CHECKS.filter(k=>r[k]==='run');
  const at=merged||w.state==='done'?['merge']:!version||verdict==='fail'?['make']:verdict==='pass'||verdict==='except'?['merge']:running.length?running:[CHECKS.find(k=>r[k]!=='pass')];
  return{L,version,r,merged,back,miss,verdict,at};
 }

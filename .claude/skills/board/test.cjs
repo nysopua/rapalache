@@ -1,7 +1,7 @@
 // 画面(page.html)を、偽のデータベースと偽のコメントで動かして確かめる。node test.cjs [--shot=フォルダ]。Playwrightが必要。
 const { chromium } = require('playwright'), assert = require('node:assert/strict'), path = require('node:path');
 const page = 'file://' + path.join(__dirname, 'page.html'), T = '2027-01-01T00:00:00Z';
-const logs = (work, list) => Object.fromEntries(list.map((s, i) => { const [k, r, miss] = s.split(':'); return [`${work}-${i}`, { work, n: i + 1, t: T, k, ...(r && { r }), ...(miss && { miss }), what: miss ? '見逃し' + miss : 'x' }]; }));
+const logs = (work, list) => Object.fromEntries(list.map((s, i) => { const [k, r, x] = s.split(':'), miss = k === 'miss' && x; return [`${work}-${i}`, { work, n: i + 1, t: T, k, ...(r && { r }), ...(miss ? { miss } : x && { by: x }), what: miss ? '見逃し' + miss : 'x' }]; }));
 const PASS = ['make', 'known:pass', 'random:pass', 'third:pass'];
 const one = (list, more) => ({ works: { a: { title: '作業A', state: 'moving', intent: 'i', ...more } }, log: logs('a', list), orders: {}, acks: {}, measures: {}, features: {} });
 
@@ -40,6 +40,11 @@ const one = (list, more) => ({ works: { a: { title: '作業A', state: 'moving', 
       assert.equal(await verdict(['make', 'miss:open:m', ...PASS, 'miss:gone:m']), '合格');
       assert.equal(await verdict([...PASS, 'miss:ok:m', 'miss:open:n']), '不合格');
       assert.equal(await verdict(['make', 'miss:ok:m', 'make', 'third:fail']), '不合格');
+      const REST = PASS.slice(0, 3);
+      assert.equal(await verdict([...REST, 'miss:open:m', 'third:fail:miss']), '不合格');
+      assert.equal(await verdict([...REST, 'third:fail:miss', 'miss:ok:m']), '例外つき合格');
+      assert.equal(await verdict([...REST, 'third:fail', 'miss:ok:m']), '不合格');
+      assert.equal(await verdict(['make', 'known:pass', 'third:fail:miss', 'miss:ok:m']), '確認中');
       const p = await open(one([...PASS, 'merge', 'miss:ok:m']));
       assert.equal(await p.locator('.v').innerText(), '例外つき合格');
       assert.equal(await p.locator('.miss').innerText(), '残る見逃し: 見逃しm(了承済み)');
