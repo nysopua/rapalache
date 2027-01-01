@@ -54,7 +54,7 @@ rapalache check --inv=Inv --length=10 spec.json
 only 0 means that a spec was checked and no error was found.
 
 As in Apalache, a deadlock means that no execution can go on after some number of steps. A state without a next one is not reported
-if another execution of the same length goes on.
+if another execution of the same length goes on. It is not reported either if it depends on a value that TLA+ does not specify, such as `m.get(2)` without a key 2.
 
 ## Build
 
@@ -97,7 +97,8 @@ With `--max-error`, a state with such a value counts once for each value that it
   as in `quint run`: in `all { x > 0, assert(x < 9) }`, the `assert` only matters for x > 0.
   In `any`, each part can be the first one. All parts of a value count, as in `(assert(x < 9) == true) or x < 100`.
   An `assert` inside of a fold, of `select`, or of an action that is an argument is refused.
-  In an invariant, the spec is refused if the result depends on such an `assert`.
+  In an invariant, the spec is refused if such an `assert` fails, also where the result does not depend on it.
+  In an inductive invariant, it is a condition like any other.
 - `set` and `setBy` for a key that the map does not have, `replaceAt` and `slice` for a place that the list does not have, `tail` of an empty list, and
   `range(5, 2)`: if the result can depend on one of them, rapalache refuses the spec. To add a key to a map, use `put`.
 
@@ -183,13 +184,14 @@ The original is the referee: expected results come from Apalache, never from rap
 - `tests/modules` has files with several modules, and what `quint` says about them. The results for each module come from Apalache 0.62.3,
   and where `quint compile` gives it a wrong spec, from `quint run` and [goint](https://github.com/ymmt2005/goint).
 - `checks/src/bin/fuzz` makes random specs, and compares the result with a simple explicit-state search, which knows nothing about SMT.
+  Some are in Quint (`quint.rs`), and some put Quint modules together in different ways (`modules.rs`).
   It also replays each counterexample, and checks that it is a shortest one. Some specs look for an observation. Some use values that TLA+ does not specify.
   There, the search takes one of the meanings that TLA+ allows, and rapalache must not miss an error in it. A third of the specs have a temporal property.
   One in five has an inductive invariant instead, for which the search tries every state that satisfies it. With `--apalache=path/to/apalache-mc`, it compares with Apalache as well.
 - `tests/specs` has specs for mistakes that the random ones did not notice when we put them into the code on purpose.
 - `checks/src/bin/mutants.rs` puts mistakes into a copy of the code, and checks that the tests or the random specs notice each of them.
 
-`scripts/verify.sh` runs the tests and 3000 random specs, and with `--mutants` also the mutants. A pull request also runs the mutants on GitHub, in 16 parts.
+`scripts/verify.sh` runs the tests, 3000 random specs, and 240 in Quint, and with `--mutants` also the mutants. A pull request also runs the mutants on GitHub, in 16 parts.
 
 `goals.json` says how we see that rapalache succeeds, such as how many official examples of Quint give an answer. `scripts/verify.sh --goals` measures it.
 

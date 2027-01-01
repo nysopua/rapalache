@@ -6,7 +6,7 @@ description: Check that rapalache still gives right answers. Use after every cha
 Run `scripts/verify.sh`. It builds, runs the tests, and compares random specs with an explicit-state search. It picks a new seed each time and prints it.
 
 - For a new rule of the encoding, or a change in `src/engine.rs`: first teach the random specs the new operators (both in
-  `checks/src/bin/fuzz/gen.rs` and in `search.rs`), and add a mutant to `checks/src/bin/mutants.rs`. Then run `scripts/verify.sh --mutants`, which takes some minutes.
+  `checks/src/bin/fuzz/gen.rs` and in `search.rs`, or in `quint.rs` for what only Quint has), and add a mutant to `checks/src/bin/mutants.rs`. Then run `scripts/verify.sh --mutants`, which takes some minutes.
 - Before a large change is shown to the person or merged, run `scripts/verify.sh --goals`. It measures `goals.json`, the mutants among them. GitHub tries the mutants for each pull request, in less time (`.github/workflows/mutants.yaml`). Then `scripts/verify.sh --goals --no-mutants` measures the rest here, in about 5 minutes, and the pull request needs both.
 - If the original Apalache is at hand, add `--apalache=path/to/apalache-mc`. It needs Java.
 

@@ -309,7 +309,7 @@ fn check_inductive(m: &Spec, opt: &Options, name: &str) -> Res<Outcome> {
             println!("{s}");
         }
     };
-    let base = Options { inductive: None, inv: vec![name.to_string()], ..opt.clone() };
+    let base = Options { inv: vec![name.to_string()], ..opt.clone() };
 
     log("Does the inductive invariant hold at the start?");
     // With `deadlock`, it is a mistake if there is no first state. Otherwise everything would hold.
@@ -328,8 +328,7 @@ fn check_inductive(m: &Spec, opt: &Options, name: &str) -> Res<Outcome> {
         )),
         e => e,
     };
-    // `inductive` only says here that `init` is the invariant.
-    let start = Options { init: name.to_string(), inductive: Some(name.to_string()), ..base };
+    let start = Options { init: name.to_string(), ..base };
     log("Does each step keep the inductive invariant?");
     match check_bounded(spec, &Options { length: 1, ..start.clone() }, true).map_err(from)? {
         Outcome::NoError | Outcome::TooShort(_) => (),
@@ -1071,12 +1070,15 @@ impl Run<'_> {
     fn check_inv(&mut self, step: usize, no: usize, i: usize, inv: &Inv, cond: &Bool, next: &State) -> Res<Result<(), Outcome>> {
         let old = self.e.cur.clone();
         let cuts = self.e.cut.len();
+        // In an inductive invariant, an `assert` is a condition like any other.
+        let condition = self.opt.inductive.as_ref() == Some(&inv.name);
+        let broken = |e: &mut Engine, env: &Env| if condition { e.holds(&inv.body, env, true, true) } else { e.judge(&inv.body, env, true) };
         let bad = if inv.action {
             if step == 0 {
                 return Ok(Ok(()));
             }
             self.e.next = next.clone();
-            self.e.watch(|e| e.holds(&inv.body, &None, true, true))
+            self.e.watch(|e| broken(e, &None))
         } else {
             // A step that leaves all variables of the invariant alone cannot break it.
             if step > 0 && inv.trace.is_none() && inv.vars.iter().all(|v| old.get(v) == next.get(v)) {
@@ -1088,7 +1090,7 @@ impl Run<'_> {
                 let states: Vec<&State> = self.path.iter().chain([next]).collect();
                 bind(&None, p, self.e.history(&states, fields))
             });
-            self.e.watch(|e| e.holds(&inv.body, &env, true, true))
+            self.e.watch(|e| broken(e, &env))
         };
         self.e.cur = old;
         self.e.next = State::new();

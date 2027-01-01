@@ -2561,6 +2561,15 @@ impl Engine {
         }
     }
 
+    /// `holds` for a property. An `assert` in it that fails makes the spec a mistake, also where the result does not depend on it.
+    pub fn judge(&mut self, e: &E, env: &Env, neg: bool) -> Res<Bool> {
+        let b = self.holds(e, env, neg, true)?;
+        // `holds` has noted already what else is not specified.
+        let (f, _) = self.watch(|this| this.fails(e, env))?;
+        self.note(f);
+        Ok(b)
+    }
+
     /// When does an `assert` in `e` fail, if the parts of `e` are evaluated in their order, as `quint run` does it?
     pub fn fails(&mut self, e: &E, env: &Env) -> Res<Bool> {
         if !self.may_assert(e) {

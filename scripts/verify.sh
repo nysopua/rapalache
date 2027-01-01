@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Checks everything that can show a wrong answer of rapalache. Takes about a minute after the first build.
+# Checks everything that can show a wrong answer of rapalache. Takes about two minutes after the first build.
 #   scripts/verify.sh [--count=N] [--seed=N] [--mutants] [--goals [--no-mutants]] [--apalache=path/to/apalache-mc]
-#   --goals measures the goals in goals.json, the mutants among them. It gets Quint and Apalache, so it needs npm, git and Java.
+# It gets Quint for the random specs in Quint, so it needs npm.
+#   --goals measures the goals in goals.json, the mutants among them. It also gets Apalache and the examples of Quint, so it needs git and Java.
 #   With --no-mutants, it leaves them to GitHub, which tries them for each pull request in less time.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -44,11 +45,15 @@ cargo build --release ${features[@]+"${features[@]}"}
 cargo test --release ${features[@]+"${features[@]}"}
 cargo build --release -p checks
 cargo test --release -p checks --bin goals --bin mutants
+read -r version commit apa_version apa_commit < <(target/release/goals --pins)
+tools=$PWD/target/quint-$version quint=$PWD/target/quint-$version/node_modules/.bin/quint
+[ -e "$quint" ] || npm install --silent --no-fund --no-audit --prefix "$tools" "@informalsystems/quint@$version"
+echo "== $(((count + 249) / 250)) files of random specs in Quint, and $(((count + 99) / 100)) ways to put modules together, from seed $seed"
+target/release/fuzz --count=$(((count + 249) / 250)) --seed="$seed" --quint="$quint"
+target/release/fuzz --count=$(((count + 99) / 100)) --seed="$seed" --modules="$quint"
 if [ -n "$goals" ]; then
-  read -r version commit apa_version apa_commit < <(target/release/goals --pins)
-  tools=$PWD/target/quint-$version examples=$PWD/target/examples-$commit
+  examples=$PWD/target/examples-$commit
   apa=$PWD/target/apalache-$apa_version apa_source=$PWD/target/apalache-source-$apa_commit
-  [ -e "$tools/node_modules/.bin/quint" ] || npm install --silent --no-fund --no-audit --prefix "$tools" "@informalsystems/quint@$version"
   # A download that stopped halfway would give fewer examples or tests.
   get() { # directory, repository, commit
     if [ "$(git -C "$1" rev-parse HEAD 2>&1)" != "$3" ] || [ -n "$(git -C "$1" status --porcelain)" ]; then
@@ -66,9 +71,9 @@ if [ -n "$goals" ]; then
     mv "$tmp/apalache" "$apa"
     rmdir "$tmp"
   fi
-  PATH=$tools/node_modules/.bin:$PATH target/release/goals --count="$count" --seed="$seed" --examples="$examples/examples" \
+  PATH=${quint%/*}:$PATH target/release/goals --count="$count" --seed="$seed" --examples="$examples/examples" \
     --apalache="$apa" --apalache-source="$apa_source" ${without[@]+"${without[@]}"} \
-    ${features[@]+-- "${features[@]}"}
+    -- --quint="$quint" ${features[@]+"${features[@]}"}
   mutants=
 else
   echo "== $count random specs from seed $seed"
@@ -80,6 +85,6 @@ if [ -n "$apalache" ]; then
 fi
 if [ -n "$mutants" ]; then
   echo "== mistakes on purpose"
-  target/release/mutants ${features[@]+"${features[@]}"}
+  target/release/mutants --quint="$quint" ${features[@]+"${features[@]}"}
 fi
 echo "== all checks passed"

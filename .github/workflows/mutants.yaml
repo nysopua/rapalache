@@ -19,4 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cargo build --release -p checks
-      - run: cargo run --release -p checks --bin mutants -- --part=${{ matrix.part }}/16 --features gh-release
+      - run: |
+          read -r version _ < <(cargo run --release -p checks --bin goals -- --pins)
+          npm install --silent --no-fund --no-audit --prefix target/quint "@informalsystems/quint@$version"
+          cargo run --release -p checks --bin mutants -- --part=${{ matrix.part }}/16 --quint="$PWD/target/quint/node_modules/.bin/quint" --features gh-release

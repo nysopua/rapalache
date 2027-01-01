@@ -2,6 +2,8 @@
 //!
 //! Add a mutant here for each new kind of rule. `--only=WORD` tries only the mutants with this word in their name,
 //! and `--part=2/8` the second of 8 parts, for several machines.
+//! `--random` leaves out the tests. Then it shows which mistakes the random specs would find without a test for each.
+//! `--quint=path/to/quint` also uses the random specs in Quint.
 //! Other arguments are passed on to cargo, such as `--features gh-release`.
 
 use std::path::{Path, PathBuf};
@@ -773,8 +775,8 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "only the first step has to keep the inductive invariant",
         file: "checker",
-        old: "init: name.to_string(), inductive: Some(name.to_string()), ..base",
-        new: "inductive: Some(name.to_string()), ..base",
+        old: "Options { init: name.to_string(), ..base }",
+        new: "base",
     },
     Mutant {
         name: "no step has to keep the inductive invariant",
@@ -849,6 +851,18 @@ const MUTANTS: &[Mutant] = &[
         file: "engine",
         old: "if !self.trust {\n                    self.note(not(&b));",
         new: "if false {\n                    self.note(not(&b));",
+    },
+    Mutant {
+        name: "Quint: an assert that an invariant does not depend on",
+        file: "engine",
+        old: "        self.note(f);\n",
+        new: "        let _ = f;\n",
+    },
+    Mutant {
+        name: "Quint: an assert that a temporal property does not depend on",
+        file: "temporal",
+        old: "e.judge(body, env, neg)",
+        new: "e.holds(body, env, neg, true)",
     },
     Mutant {
         name: "Quint: an assert is only a condition",
@@ -1620,31 +1634,52 @@ fn succeeds(c: &mut Command) -> bool {
     c.output().unwrap_or_else(|e| panic!("{c:?}: {e}")).status.success()
 }
 
+struct Checks {
+    fuzz: PathBuf,
+    /// Options of cargo
+    options: Vec<String>,
+    random: bool,
+    quint: Option<String>,
+    /// For the output of Quint, which is the same for each mutant
+    files: PathBuf,
+}
+
 /// What the tests and the random specs say about the code in `dir`.
-fn checks_say(dir: &Path, fuzz: &Path, options: &[String]) -> &'static str {
+fn checks_say(dir: &Path, c: &Checks) -> &'static str {
     let cargo = |what: &str| {
-        succeeds(Command::new("cargo").arg(what).args(FAST).args(options).current_dir(dir).env_remove("CARGO_TARGET_DIR"))
+        succeeds(Command::new("cargo").arg(what).args(FAST).args(&c.options).current_dir(dir).env_remove("CARGO_TARGET_DIR"))
+    };
+    let fuzz = |count: u32, more: &[String]| {
+        succeeds(Command::new(&c.fuzz).args(["--seed=50000", "--jobs=2", &format!("--count={count}")]).args(more).current_dir(dir))
+    };
+    let in_quint = || {
+        let Some(quint) = &c.quint else { return true };
+        let files = format!("--files={}", c.files.display());
+        // The output of Quint for the first ones is there already after the first mutant.
+        fuzz(100, &[format!("--quint={quint}"), files.clone()]) && fuzz(120, &[format!("--modules={quint}"), files])
     };
     if !cargo("build") {
         "OUTDATED, does not compile"
-    } else if !cargo("test") {
+    } else if !c.random && !cargo("test") {
         "noticed by the tests"
-    } else if !succeeds(Command::new(fuzz).args(["--count=1500", "--seed=50000", "--jobs=2"]).current_dir(dir)) {
+    } else if !fuzz(1500, &[]) {
         "noticed by random specs"
+    } else if !in_quint() {
+        "noticed by random Quint"
     } else {
         "MISSED"
     }
 }
 
 /// Tries a mutant in `dir`, which has a copy of the code.
-fn try_one(m: &Mutant, dir: &Path, fuzz: &Path, options: &[String]) -> &'static str {
+fn try_one(m: &Mutant, dir: &Path, c: &Checks) -> &'static str {
     let file = dir.join(format!("src/{}.rs", m.file));
     let code = std::fs::read_to_string(&file).unwrap();
     if !code.contains(m.old) {
         return "OUTDATED, no such code";
     }
     std::fs::write(&file, code.replacen(m.old, m.new, 1)).unwrap();
-    let r = checks_say(dir, fuzz, options);
+    let r = checks_say(dir, c);
     std::fs::write(&file, code).unwrap();
     r
 }
@@ -1667,8 +1702,11 @@ fn part(args: &[String]) -> (usize, usize) {
 
 fn main() {
     let (only, options): (Vec<String>, Vec<String>) = std::env::args().skip(1).partition(|a| a.starts_with("--only="));
-    let (parts, options): (Vec<String>, Vec<String>) = options.into_iter().partition(|a| a.starts_with("--part="));
+    let (parts, mut options): (Vec<String>, Vec<String>) = options.into_iter().partition(|a| a.starts_with("--part="));
     let (part, of) = part(&parts);
+    let random = options.iter().any(|a| a == "--random");
+    let quint = options.iter().find_map(|a| a.strip_prefix("--quint=")).map(String::from);
+    options.retain(|a| a != "--random" && !a.starts_with("--quint="));
     let chosen: Vec<&Mutant> =
         MUTANTS.iter().filter(|m| only.iter().all(|o| m.name.contains(&o["--only=".len()..]))).skip(part - 1).step_by(of).collect();
     if chosen.is_empty() {
@@ -1679,23 +1717,24 @@ fn main() {
     let fuzz = std::env::current_exe().unwrap().with_file_name("fuzz");
     assert!(fuzz.is_file(), "build all of the package first: cargo build --release -p checks");
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let checks = Checks { fuzz, options, random, quint, files: root.join("target/quint-random") };
     let tmp = std::env::temp_dir().join(format!("rapalache-mutants-{}", std::process::id()));
     let jobs = (std::thread::available_parallelism().map_or(2, |n| n.get()) / 2).clamp(1, chosen.len());
     let (next, missed) = (AtomicUsize::new(0), AtomicUsize::new(0));
     std::thread::scope(|s| {
         for job in 0..jobs {
             let dir = tmp.join(job.to_string());
-            let (root, chosen, fuzz, options, next, missed) = (&root, &chosen, &fuzz, &options, &next, &missed);
+            let (root, chosen, checks, next, missed) = (&root, &chosen, &checks, &next, &missed);
             s.spawn(move || {
                 std::fs::create_dir_all(&dir).unwrap();
                 for x in ["Cargo.toml", "Cargo.lock", "src", "tests", "checks"] {
                     copy(&root.join(x), &dir.join(x));
                 }
                 // Otherwise a check that fails for another reason would look like a mistake that it notices.
-                let clean = checks_say(&dir, fuzz, options);
+                let clean = checks_say(&dir, checks);
                 assert!(clean == "MISSED", "the code without a mistake: {clean}");
                 while let Some(m) = chosen.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let r = try_one(m, &dir, fuzz, options);
+                    let r = try_one(m, &dir, checks);
                     println!("{r:28}{}", m.name);
                     if !r.starts_with("noticed") {
                         missed.fetch_add(1, Ordering::Relaxed);

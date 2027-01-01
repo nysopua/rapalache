@@ -2,9 +2,14 @@
 //!
 //! 1. The explicit-state search in `search.rs`, which knows nothing about SMT. It also replays each counterexample.
 //! 2. With --apalache=path/to/apalache-mc: the original Apalache.
+//!
+//! With --quint=path/to/quint, the specs are in Quint (`quint.rs`), and --count is the number of files with 20 specs each.
+//! With --modules=path/to/quint, they are ways to put Quint modules together (`modules.rs`).
 
 mod gen;
 mod ir;
+mod modules;
+mod quint;
 mod search;
 
 use search::{Answer, State, Stop, Val};
@@ -17,11 +22,15 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const USAGE: &str = "Usage: fuzz [--bin=target/release/rapalache] [--count=500] [--seed=1] [--length=3] [--jobs=N]
-            [--keep=DIR for the specs with a difference] [--apalache=path/to/apalache-mc]";
+            [--keep=DIR for the specs with a difference] [--apalache=path/to/apalache-mc]
+            [--quint=path/to/quint | --modules=path/to/quint] [--files=DIR to keep the output of quint for the next run]";
 
 struct Options {
     bin: String,
     apalache: Option<String>,
+    quint: Option<String>,
+    modules: Option<String>,
+    files: Option<PathBuf>,
     count: u64,
     seed: u64,
     length: usize,
@@ -38,6 +47,9 @@ fn options() -> Options {
     let mut o = Options {
         bin: "target/release/rapalache".into(),
         apalache: None,
+        quint: None,
+        modules: None,
+        files: None,
         count: 500,
         seed: 1,
         length: 3,
@@ -50,6 +62,9 @@ fn options() -> Options {
         match k {
             "--bin" => o.bin = v.into(),
             "--apalache" => o.apalache = Some(v.into()),
+            "--quint" => o.quint = Some(v.into()),
+            "--modules" => o.modules = Some(v.into()),
+            "--files" => o.files = Some(v.into()),
             "--count" => o.count = n(),
             "--seed" => o.seed = n(),
             "--length" => o.length = n() as usize,
@@ -87,8 +102,8 @@ fn value(j: &J) -> Val {
         J::Object(o) => {
             if let Some(m) = o.get("#map") {
                 Val::Fun(m.as_array().unwrap().iter().map(|p| (value(&p[0]), value(&p[1]))).collect())
-            } else if let Some(tag) = o.get("tag") {
-                Val::Var(tag.as_str().unwrap().into(), Box::new(value(&o["value"])))
+            } else if let (Some(tag), Some(v)) = (o.get("tag"), o.get("value")) {
+                Val::Var(tag.as_str().unwrap().into(), Box::new(value(v)))
             } else if let Some(i) = o.get("#bigint") {
                 Val::Int(i.as_str().unwrap().parse().unwrap())
             } else if let Some(s) = o.get("#set") {
@@ -375,6 +390,11 @@ fn main() {
     }
     let dir = std::env::temp_dir().join(format!("rapalache-fuzz-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
+    // Without --files, only those with a difference stay.
+    let files = o.files.clone().unwrap_or("target/quint-random".into());
+    if o.quint.is_some() || o.modules.is_some() {
+        std::fs::create_dir_all(&files).unwrap();
+    }
     let next = AtomicU64::new(o.seed);
     let counts = Mutex::new((BTreeMap::<String, usize>::new(), 0));
     // A panic in one of the threads also ends the program with an error.
@@ -385,13 +405,23 @@ fn main() {
                 if seed >= o.seed + o.count {
                     break;
                 }
-                let (kind, bad) = check(&o, seed, &dir);
+                let (kinds, bad) = if let Some(quint) = &o.quint {
+                    quint::check(quint, &o.bin, &files, seed, o.files.is_some())
+                } else {
+                    let (kind, bad) = match &o.modules {
+                        Some(quint) => modules::check(quint, &o.bin, &files, seed),
+                        None => check(&o, seed, &dir),
+                    };
+                    (vec![kind], bad.into_iter().collect())
+                };
                 let mut c = counts.lock().unwrap();
-                // The first part is the answer, once for each spec. The others are further comparisons.
-                for k in kind.split(" + ") {
-                    *c.0.entry(k.into()).or_default() += 1;
+                for kind in kinds {
+                    // The first part is the answer, once for each spec. The others are further comparisons.
+                    for k in kind.split(" + ") {
+                        *c.0.entry(k.into()).or_default() += 1;
+                    }
                 }
-                if let Some(bad) = bad {
+                for bad in bad {
                     c.1 += 1;
                     println!("seed {seed}: {bad}");
                 }
@@ -400,7 +430,21 @@ fn main() {
     });
     let _ = std::fs::remove_dir_all(dir);
     let (kinds, differences) = counts.into_inner().unwrap();
+    // If nearly all are refused, no difference says nothing.
+    let useless = |k: &str| !k.starts_with("refused, as it has to be") && ["refused", "a mistake to Quint", "too large", "timeout", "unknown"].iter().any(|u| k.starts_with(u));
+    let all: usize = kinds.values().sum();
+    let refused: usize = kinds.iter().filter(|k| useless(k.0)).map(|k| k.1).sum();
+    let few = (o.quint.is_some() || o.modules.is_some()) && refused * 4 > all * 3;
+    // Without a reason that the search knows, some caution is fine. More of it would hide lost answers.
+    let careful: usize = kinds.iter().filter(|k| k.0.starts_with("refused for no reason")).map(|k| k.1).sum();
+    let careful = if careful * 50 > all + 100 { careful } else { 0 };
     let kinds: Vec<String> = kinds.iter().map(|(k, n)| format!("{n} {k}")).collect();
     println!("{}; {differences} differences", kinds.join(", "));
-    exit((differences > 0) as i32);
+    if few {
+        println!("more than three quarters of them say nothing about rapalache");
+    }
+    if careful > 0 {
+        println!("{careful} are refused for no reason");
+    }
+    exit((differences > 0 || few || careful > 0) as i32);
 }
