@@ -482,6 +482,13 @@ impl Gen {
         if self.asserts && self.r.chance(0.15) {
             let i = self.r.range(0, c.len() as i64) as usize;
             c.insert(i, self.assert(&env));
+            // Also where a next value, or the set of the \E, comes from
+            if let Some(K::Op("EQ" | "SET_IN", a)) = c.last_mut().map(|e| &mut e.k).filter(|_| self.r.chance(0.3)) {
+                a[1] = self.value_with_assert(&a[1], &env);
+            }
+            if let Some((_, s)) = wrap.as_mut().filter(|_| self.r.chance(0.3)) {
+                *s = self.value_with_assert(s, vars);
+            }
         }
         let b = op(BOOL, "AND", c);
         match wrap {
@@ -490,8 +497,37 @@ impl Gen {
         }
     }
 
-    /// A condition with an `assert`
+    /// The same type as `e`, and often the same value
+    fn value_with_assert(&mut self, e: &Ex, env: &Env) -> Ex {
+        let (c, other) = (self.assert(env), self.ex(&e.ty, env, 1));
+        op(&e.ty, "IF_THEN_ELSE", vec![c, e.clone(), other])
+    }
+
+    /// A condition with an `assert`, sometimes inside of a value, where other parts can decide the result
     fn assert(&mut self, env: &Env) -> Ex {
+        if self.r.chance(0.6) {
+            return self.plain_assert(env);
+        }
+        let (u, x) = (self.ty(1), self.fresh());
+        let v = match self.r.range(0, 3) {
+            0 => {
+                let b = self.plain_assert(env);
+                op(BOOL, "EQ", vec![b, self.ex(BOOL, env, 1)])
+            }
+            o => {
+                let body = self.plain_assert(&with(env, &[(&x, &u)]));
+                let (x, s) = (name(&u, &x), self.ex(&set(&u), env, 1));
+                let s = if o == 1 { op(&set(&u), "SET_FILTER", vec![x, s, body]) } else { op(&set(BOOL), "SET_MAP", vec![body, x, s]) };
+                let Ty::Set(t) = s.ty.clone() else { unreachable!() };
+                if self.r.chance(0.5) { op(BOOL, "SET_IN", vec![self.ex(&t, env, 1), s]) } else { op(BOOL, "EQ", vec![s, self.ex(&set(&t), env, 1)]) }
+            }
+        };
+        let (o, mut a) = (self.r.pick(&["OR", "OR", "AND", "IMPLIES"]), vec![self.ex(BOOL, env, 1)]);
+        a.insert(self.r.range(0, 1) as usize, v);
+        op(BOOL, o, a)
+    }
+
+    fn plain_assert(&mut self, env: &Env) -> Ex {
         let assert = |g: &mut Self, env: &Env| {
             let p = op(BOOL, "OR", g.all(&[BOOL, BOOL], env, 2));
             op(BOOL, "rapalache!Assert", vec![p])

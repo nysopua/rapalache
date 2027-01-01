@@ -219,11 +219,12 @@ fn an_inductive_invariant_of_an_instance() {
     assert_eq!(code, 0, "{out}{err}");
 }
 
-/// `quint run` and goint give a violation for each of these modules, and rapalache would not give one for the first three.
+/// `quint run` and goint give a violation for each of these modules, and rapalache would not give one for the first five.
 #[test]
 fn two_variables_that_quint_compile_mixes_up() {
-    for (m, instance) in [("near", "proto"), ("deep", "proto"), ("far", "uses")] {
-        let (code, out, err) = run(&format!("mixed --inv=apart --main={m}"));
+    for (m, instance) in [("near", "proto"), ("deep", "proto"), ("far", "uses"), ("single", "proto"), ("passed", "proto")] {
+        let file = if m == "passed" { m } else { "mixed" };
+        let (code, out, err) = run(&format!("{file} --inv=apart --main={m}"));
         assert_eq!(code, 75, "{out}{err}");
         assert!(err.contains(&format!("as in `import {instance}(...) as p`")), "{err}");
     }

@@ -440,7 +440,7 @@ pub fn eval(e: &Ex, env: &Scope, next: Option<&State>) -> Res<Val> {
     })
 }
 
-/// Does an `assert` fail, if the parts of a condition are evaluated in their order? For a quantifier, each element can be the first.
+/// Does an `assert` fail, if the parts of an expression are evaluated in their order? For a quantifier, each element can be the first.
 fn fails(e: &Ex, env: &Scope, next: Option<&State>) -> Res<bool> {
     let fails_in = |e: &Ex| fails(e, env, next);
     let holds = |e: &Ex| eval(e, env, next).map(Val::bool);
@@ -460,9 +460,14 @@ fn fails(e: &Ex, env: &Scope, next: Option<&State>) -> Res<bool> {
             Ok(false)
         }
         "IF_THEN_ELSE" => Ok(fails_in(&a[0])? || fails_in(&a[if holds(&a[0])? { 1 } else { 2 }])?),
-        "EXISTS3" | "FORALL3" if has_assert(&a[2]) => {
-            for x in eval(&a[1], env, next)?.set() {
-                if fails(&a[2], &Scope::Bind(a[0].name(), &x, env), next)? {
+        "EXISTS3" | "FORALL3" | "SET_FILTER" | "SET_MAP" | "FUN_CTOR" => {
+            let (x, s, body) = if *o == "SET_MAP" || *o == "FUN_CTOR" { (&a[1], &a[2], &a[0]) } else { (&a[0], &a[1], &a[2]) };
+            assert!(a.len() == 3);
+            if fails_in(s)? || !has_assert(body) {
+                return fails_in(s);
+            }
+            for v in eval(s, env, next)?.set() {
+                if fails(body, &Scope::Bind(x.name(), &v, env), next)? {
                     return Ok(true);
                 }
             }
@@ -503,8 +508,10 @@ fn assigns(e: &Ex, init: bool) -> bool {
 /// All ways to extend the partial state `next` so that e holds. e must have the form that `Gen::spec` makes.
 fn extend(e: &Ex, env: &Scope, next: State, init: bool) -> Res<Vec<State>> {
     let test = |e: &Ex, next: &State| eval(e, env, Some(next)).map(Val::bool);
+    let checked = |e: &Ex, next: &State| if has_assert(e) && fails(e, env, Some(next))? { Err(Stop::Assert) } else { Ok(()) };
     if let Some(n) = assigned(e, init) {
         let K::Op(o, a) = &e.k else { unreachable!() };
+        checked(&a[1], &next)?;
         let v = eval(&a[1], env, Some(&next))?;
         let vs = if *o == "SET_IN" { v.set() } else { BTreeSet::from([v]) };
         return Ok(match next.get(n) {
@@ -532,6 +539,7 @@ fn extend(e: &Ex, env: &Scope, next: State, init: bool) -> Res<Vec<State>> {
             "IF_THEN_ELSE" => extend(&a[if test(&a[0], &next)? { 1 } else { 2 }], env, next, init),
             "EXISTS3" => {
                 let mut r = vec![];
+                checked(&a[1], &next)?;
                 for x in eval(&a[1], env, Some(&next))?.set() {
                     r.extend(extend(&a[2], &Scope::Bind(a[0].name(), &x, env), next.clone(), init)?);
                 }
@@ -539,8 +547,7 @@ fn extend(e: &Ex, env: &Scope, next: State, init: bool) -> Res<Vec<State>> {
             }
             _ => panic!("an assignment in {o}"),
         },
-        _ if has_assert(e) && fails(e, env, Some(&next))? => Err(Stop::Assert),
-        _ => Ok(if test(e, &next)? { vec![next] } else { vec![] }),
+        _ => checked(e, &next).and_then(|()| Ok(if test(e, &next)? { vec![next] } else { vec![] })),
     }
 }
 

@@ -387,9 +387,41 @@
 0 Places --no-deadlock --next=assertSome --length=1 --inv=sure
 0 Places --no-deadlock --next=assertAny --length=2 --inv=sure
 12 Places --no-deadlock --next=assertAny --length=3 --inv=sure
-75 Places --no-deadlock --next=assertDeep --length=1 --inv=sure
-75 Places --no-deadlock --next=assertMatch --length=1 --inv=sure
+12 Places --no-deadlock --next=assertDeep --length=1 --inv=sure
+12 Places --no-deadlock --next=assertMatch --length=1 --inv=sure
 75 Places --no-deadlock --next=assertTail --length=1 --inv=sure
+0 Places --no-deadlock --next=assertDecided --length=2 --inv=sure
+12 Places --no-deadlock --next=assertDecided --length=3 --inv=sure
+0 Places --no-deadlock --next=assertFilter --length=2 --inv=sure
+12 Places --no-deadlock --next=assertFilter --length=3 --inv=sure
+0 Places --no-deadlock --next=assertKept --length=2 --inv=sure
+12 Places --no-deadlock --next=assertKept --length=3 --inv=sure
+0 Places --no-deadlock --next=assertMap --length=2 --inv=sure
+12 Places --no-deadlock --next=assertMap --length=3 --inv=sure
+0 Places --no-deadlock --next=assertGet --length=2 --inv=sure
+12 Places --no-deadlock --next=assertGet --length=3 --inv=sure
+0 Places --no-deadlock --next=assertElement --length=2 --inv=sure
+12 Places --no-deadlock --next=assertElement --length=3 --inv=sure
+0 Places --no-deadlock --next=assertIff --length=2 --inv=sure
+12 Places --no-deadlock --next=assertIff --length=3 --inv=sure
+0 Places --no-deadlock --next=assertIf --length=2 --inv=sure
+12 Places --no-deadlock --next=assertIf --length=3 --inv=sure
+0 Places --no-deadlock --next=assertAssigned --length=2 --inv=sure
+12 Places --no-deadlock --next=assertAssigned --length=3 --inv=sure
+0 Places --no-deadlock --next=assertChosen --length=2 --inv=sure
+12 Places --no-deadlock --next=assertChosen --length=3 --inv=sure
+0 Places --no-deadlock --next=assertFoldStart --length=2 --inv=sure
+12 Places --no-deadlock --next=assertFoldStart --length=3 --inv=sure
+0 Places --no-deadlock --next=assertNoGuard --length=2 --inv=sure
+12 Places --no-deadlock --next=assertNoGuard --length=3 --inv=sure
+12 Places --no-deadlock --next=assertBad --length=1 --inv=sure
+12 Places --no-deadlock --next=assertContains --length=1 --inv=sure
+12 Places --no-deadlock --next=assertDrawn --length=2 --inv=sure
+0 Places --no-deadlock --next=assertElse --length=3 --inv=sure
+0 Places --no-deadlock --next=assertRest --length=3 --inv=sure
+0 Places --no-deadlock --next=assertLast --length=3 --inv=sure
+75 Places --no-deadlock --next=assertUnused --length=3 --inv=sure
+75 Places --no-deadlock --next=assertFold --length=3 --inv=sure
 0 Places --no-deadlock --next=assertNamed --length=2 --inv=sure
 12 Places --no-deadlock --next=assertNamed --length=3 --inv=sure
 75 Places --no-deadlock --next=assertCut --length=1 --inv=positive
@@ -410,6 +442,7 @@
 75 Places --next=assertBefore --length=3 --observation=reached
 # From x = 2, the `assert` fails, although no step leaves the inductive invariant.
 12 Places --next=assertOne --inductive-invariant=typed --inv=small
-75 Places --no-deadlock --next=stepBad --inductive-invariant=usesBad --inv=small
+12 Places --no-deadlock --next=stepBad --inductive-invariant=usesBad --inv=small
+75 Places --no-deadlock --next=count --inductive-invariant=needsBad --inv=small
 0 Places --no-deadlock --next=count --inductive-invariant=asserted --inv=small
 0 Places --no-deadlock --next=assertGuarded --inductive-invariant=typed --inv=small

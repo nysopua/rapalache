@@ -50,11 +50,34 @@ module Places {
   action assertTwice = { val fine = assert(x < 2) any { all { fine, grow }, all { fine, x > 5, same } } }
   action count = all { x' = if (x < 1) x + 1 else 0, m' = m, l' = l }
   action stepBad = all { bad.size() == 1, count }
+  // Another part decides the result, but `quint run` has evaluated the `assert` before. So it stops for x = 2.
+  action assertDecided = all { (assert(x < 2) == true) or x < 100, grow }
+  action assertFilter = all { 1.to(2).filter(i => assert(i < 4 - x)).size() == 7 or x < 100, grow }
+  action assertKept = { val k = 1.to(2).filter(i => assert(i < 4 - x)) all { k.size() == 7 or x < 100, grow } }
+  action assertMap = all { 1.to(2).map(i => assert(i < 4 - x)).size() == 7 or x < 100, grow }
+  action assertGet = all { 1.to(2).mapBy(i => assert(i < 4 - x)).get(1) or x < 100, grow }
+  action assertElement = all { 1.to(2).filter(i => assert(i < 4 - x)).contains(1), grow }
+  action assertIff = all { (assert(x < 2) iff true) or x < 100, grow }
+  action assertIf = all { (if (x < 2) true else assert(x < 2)) or x < 100, grow }
+  action assertElse = all { (if (x < 2) assert(x < 2) else true) and x < 100, grow }
+  action assertAssigned = all { x' = if (assert(x < 2) or x < 100) x + 1 else 0, m' = m, l' = l }
+  action assertChosen = { nondet i = 1.to(2).filter(j => assert(x < 2) or x < 100).oneOf() all { i > 0, grow } }
+  action assertDrawn = { nondet i = 1.to(2).oneOf() all { x' = if (assert(x < i) or x < 100) x + 1 else 0, m' = m, l' = l } }
+  // `quint run` evaluates an argument before the definition, which does not need it here.
+  pure def second(a, b) = b
+  action assertUnused = all { second(assert(x < 2), true), grow }
+  action assertFold = all { 1.to(2).fold(true, (ok, i) => ok and assert(i < 4 - x)) or x < 100, grow }
+  action assertFoldStart = all { 1.to(2).fold(assert(x < 2), (ok, i) => true) or x < 100, grow }
+  action assertBad = all { bad.size() == 7 or x < 100, same }
+  action assertContains = all { bad.contains(1), same }
+  action assertRest = any { same, all { match o { | Some(v) => true | None => assert(x > 5) }, x < 0, same } }
+  action assertLast = all { (match o { | Some(v) => assert(x < 2) | None => true }) or x < 100, grow }
+  action assertNoGuard = all { (match o { | Some(v) => true | None => assert(x < 2) }) or x < 100, grow }
   action assertNever = { nondet i = 1.to(3).oneOf() all { x < 2, i > 3, assert(i == 3), grow } }
   action assertStart = all { assert(1 > 2), init }
 
   // `quint compile` leaves out what nothing uses.
-  action each = any { same, setThere, setMissing, setByMissing, putMissing, setUnused, replaceThere, replaceOutside, sliceAll, sliceNone, sliceOutside, sliceReversed, tailThere, tailEmpty, rangeThere, rangeReversed, grow, assertAfter, assertGuarded, assertOr, assertBefore, assertOne, assertEach, assertMembers, assertSome, assertAny, assertDeep, assertMatch, assertTail, assertNamed, assertCut, assertSize, assertTwice, count, stepBad, assertNever, assertStart, all { sure, small, assertInside, assertNot, reached, positive, usesBad, typed, asserted, same } }
+  action each = any { same, setThere, setMissing, setByMissing, putMissing, setUnused, replaceThere, replaceOutside, sliceAll, sliceNone, sliceOutside, sliceReversed, tailThere, tailEmpty, rangeThere, rangeReversed, grow, assertAfter, assertGuarded, assertOr, assertBefore, assertOne, assertEach, assertMembers, assertSome, assertAny, assertDeep, assertMatch, assertTail, assertNamed, assertCut, assertSize, assertTwice, count, stepBad, assertDecided, assertFilter, assertKept, assertMap, assertGet, assertElement, assertIff, assertIf, assertElse, assertAssigned, assertChosen, assertDrawn, assertUnused, assertFold, assertFoldStart, assertBad, assertContains, assertRest, assertLast, assertNoGuard, assertNever, assertStart, all { sure, small, assertInside, assertNot, reached, positive, usesBad, needsBad, typed, asserted, same } }
 
   val sure = true
   val small = x < 3
@@ -64,6 +87,7 @@ module Places {
   val reached = x == 9
   // A constant with an `assert` that fails: a condition in the invariant, but not in the step
   pure val bad = Set(1, 2).filter(i => assert(i < 2))
+  val needsBad = typed and (x == 0 or bad.size() == 1)
   val usesBad = typed and (x >= 0 or bad.size() == 7)
   val positive = x >= 0
   // In an inductive invariant, an `assert` is a condition like any other.

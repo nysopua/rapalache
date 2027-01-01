@@ -98,3 +98,13 @@ module lone {
   action step = all { c::keep, stay }
   val apart = c::x == value
 }
+
+module single {
+  import counter.reset
+  import counter.keep
+  import counter.x
+  import proto(N = 5).*
+  action init = all { reset, begin }
+  action step = all { keep, stay }
+  val apart = x == value
+}

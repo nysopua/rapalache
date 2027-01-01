@@ -846,8 +846,8 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "Quint: any in the order of its parts",
         file: "engine",
-        old: "(ANY, _) => Ok(or(",
-        new: "(ANY, _) if false => Ok(or(",
+        old: "return self.fails(b, &bind_defs(env, ds)),\n            K::Op(o, a) => (&**o, &a[..]),",
+        new: "return self.fails(b, &bind_defs(env, ds)),\n            K::Op(o, a) => (if &**o == ANY { \"OR\" } else { &**o }, &a[..]),",
     },
     Mutant {
         name: "Quint: an assert in a value before a condition that is false",
@@ -878,6 +878,113 @@ const MUTANTS: &[Mutant] = &[
         file: "checker",
         old: "self.e.forget_constants();",
         new: "",
+    },
+    Mutant {
+        name: "Quint: an assert in a next value",
+        file: "checker",
+        old: r#"self.mistake(x, env)?;
+                let (c, vague) = self.part(|e| e.eval(x"#,
+        new: r#"let (c, vague) = self.part(|e| e.eval(x"#,
+    },
+    Mutant {
+        name: "Quint: an assert in the set of a next value",
+        file: "checker",
+        old: r#"self.mistake(s, env)?;
+                let (c, vague) = self.part(|e| e.pick(s, env))?;
+                let Some((c, g)) = c else { return Ok(Bool::from_bool(false)) };
+                self.e.next"#,
+        new: r#"let (c, vague) = self.part(|e| e.pick(s, env))?;
+                let Some((c, g)) = c else { return Ok(Bool::from_bool(false)) };
+                self.e.next"#,
+    },
+    Mutant {
+        name: "Quint: an assert in the set of a nondet",
+        file: "checker",
+        old: r#"self.mistake(s, env)?;
+                let (c, vague) = self.part(|e| e.pick(s, env))?;
+                let Some((c, g)) = c else { return Ok(Bool::from_bool(false)) };
+                if"#,
+        new: r#"let (c, vague) = self.part(|e| e.pick(s, env))?;
+                let Some((c, g)) = c else { return Ok(Bool::from_bool(false)) };
+                if"#,
+    },
+    Mutant {
+        name: "Quint: an assert in a part of a value",
+        file: "engine",
+        old: r#"_ => Ok(or(a.iter().map(|x| self.fails(x, env)).collect::<Res<Vec<_>>>()?)),
+        }
+    }
+
+    /// `fails`"#,
+        new: r#"_ => Ok(t(false)),
+        }
+    }
+
+    /// `fails`"#,
+    },
+    Mutant {
+        name: "Quint: an assert in a definition of an action",
+        file: "engine",
+        old: r#"Some((d, env)) => return self.fails(&d, &env),"#,
+        new: r#"Some(_) => return Ok(t(false)),"#,
+    },
+    Mutant {
+        name: "Quint: an assert in a constant",
+        file: "engine",
+        old: r#"("constant", [x]) => self.fails(x, &None),"#,
+        new: r#"("constant", [_]) => Ok(t(false)),"#,
+    },
+    Mutant {
+        name: "Quint: an assert in the body of a set",
+        file: "engine",
+        old: r#"("SET_MAP" | "FUN_CTOR", [p, sets @ ..]) => self"#,
+        new: r#"("SET_MAP" | "FUN_CTOR", [p, sets @ ..]) if false => self"#,
+    },
+    Mutant {
+        name: "Quint: an assert in a part of if",
+        file: "engine",
+        old: r#"Ok(or([f, and([g.clone(), x]), and([not(&g), y])]))"#,
+        new: r#"{ let _ = (g, x, y); Ok(f) }"#,
+    },
+    Mutant {
+        name: "Quint: an assert in both parts of if",
+        file: "engine",
+        old: r#"Ok(or([f, and([g.clone(), x]), and([not(&g), y])]))"#,
+        new: r#"{ let _ = g; Ok(or([f, x, y])) }"#,
+    },
+    Mutant {
+        name: "Quint: an assert for another case of match",
+        file: "engine",
+        old: r#"all.push(and([before.clone(), g.clone(), f]));"#,
+        new: r#"all.push(and([before.clone(), f]));"#,
+    },
+    Mutant {
+        name: "Quint: an assert in an argument",
+        file: "prep",
+        old: r#"if self.may_assert(&a) {
+                    // `quint"#,
+        new: r#"if false {
+                    // `quint"#,
+    },
+    Mutant {
+        name: "Quint: an assert inside of a fold",
+        file: "engine",
+        old: r#"if self.may_assert(body) {
+                    return unsupported("an assert ins"#,
+        new: r#"if false {
+                    return unsupported("an assert ins"#,
+    },
+    Mutant {
+        name: "Quint: a variable that a module passes on with export",
+        file: "linked",
+        old: r#"self.variables(str_of(d, "protoName"), "export")"#,
+        new: r#"self.variables(str_of(d, "protoName"), "none")"#,
+    },
+    Mutant {
+        name: "Quint: a variable that is imported by its name",
+        file: "linked",
+        old: r#"all.into_iter().filter(|x| x.0 == one).collect(),"#,
+        new: r#"{ let _ = one; Variables::new() }"#,
     },
 ];
 

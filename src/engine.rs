@@ -9,7 +9,7 @@
 //! constrain the solver by accident.
 
 use crate::ir::*;
-use crate::prep::{has_assert, ANY, ASSERT, FOLD_RIGHT, RANGE, REPLACE, SLICE, TAIL};
+use crate::prep::{has_assert, mentions, ANY, ASSERT, FOLD_RIGHT, RANGE, REPLACE, SLICE, TAIL};
 use crate::trans::ONE_ARM;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
@@ -152,6 +152,8 @@ pub struct Engine {
     /// Makes each value vague that TLA+ does not specify, also a number. What holds and is not vague then holds for all meanings
     /// of the spec, while otherwise a violation is one for some meaning.
     pub strict: bool,
+    /// The definitions with an `assert`, see `Prep::asserted`
+    pub asserted: HashSet<Rc<str>>,
     /// Takes an `assert` for the condition in it.
     pub trust: bool,
     /// Whether there was such a value that can matter.
@@ -2240,13 +2242,19 @@ impl Engine {
         }
     }
 
-    /// When does an `assert` in `e` fail, if the parts of `e` are evaluated in their order, as `quint run` does it? This only
-    /// looks where Boolean operators lead to the `assert` (`prep` leaves no names there). For one inside of another value,
-    /// `holds` has a note.
+    /// When does an `assert` in `e` fail, if the parts of `e` are evaluated in their order, as `quint run` does it?
     pub fn fails(&mut self, e: &E, env: &Env) -> Res<Bool> {
+        if !self.may_assert(e) {
+            return Ok(t(false));
+        }
         let (o, a) = match &e.k {
             K::Let(ds, b) => return self.fails(b, &bind_defs(env, ds)),
             K::Op(o, a) => (&**o, &a[..]),
+            // A definition is evaluated where it is used.
+            K::Name(n) => match definition(env, n) {
+                Some((d, env)) => return self.fails(&d, &env),
+                None => return Ok(t(false)),
+            },
             _ => return Ok(t(false)),
         };
         match (o, a) {
@@ -2255,10 +2263,7 @@ impl Engine {
                 let bad = self.holds(x, env, true, false)?;
                 Ok(or([inner, bad]))
             }
-            ("NOT", [x]) => self.fails(x, env),
-            // Each of them can be the first one.
-            (ANY, _) => Ok(or(a.iter().map(|x| self.fails(x, env)).collect::<Res<Vec<_>>>()?)),
-            ("AND" | "OR" | "IMPLIES", _) if a.iter().any(|x| has_assert(x)) => {
+            ("AND" | "OR" | "IMPLIES", _) => {
                 let (mut all, mut before) = (vec![], t(true));
                 for (i, x) in a.iter().enumerate() {
                     let f = self.fails(x, env)?;
@@ -2269,22 +2274,57 @@ impl Engine {
                 }
                 Ok(or(all))
             }
-            ("IF_THEN_ELSE", [c, x, y]) if has_assert(e) => {
+            ("IF_THEN_ELSE", [c, x, y]) => {
                 let (f, g) = (self.fails(c, env)?, self.holds(c, env, false, false)?);
                 let (x, y) = (self.fails(x, env)?, self.fails(y, env)?);
                 Ok(or([f, and([g.clone(), x]), and([not(&g), y])]))
             }
-            ("EXISTS3" | "FORALL3", [x, s, p]) if has_assert(p) => {
-                let s = self.eval(s, env)?;
-                let mut all = vec![];
-                for (c, g) in self.elems(s)? {
-                    let f = self.fails(p, &bind(env, x.as_name().unwrap(), c))?;
-                    all.push(and([g, f]));
+            // From `match`. The guards only compare tags.
+            ("CASE" | "CASE_OTHER", _) => {
+                let (arms, other) = if o == "CASE" { (a, None) } else { (&a[1..], Some(&a[0])) };
+                let (mut all, mut before) = (vec![], t(true));
+                for p in arms.chunks(2) {
+                    let (g, f) = (self.holds(&p[0], env, false, false)?, self.fails(&p[1], env)?);
+                    all.push(and([before.clone(), g.clone(), f]));
+                    before = and([before, not(&g)]);
+                }
+                if let Some(x) = other {
+                    all.push(and([before, self.fails(x, env)?]));
                 }
                 Ok(or(all))
             }
-            _ => Ok(t(false)),
+            ("constant", [x]) => self.fails(x, &None),
+            ("EXISTS3" | "FORALL3" | "SET_FILTER", [x, s, p]) => self.fails_for(&[x, s], p, env),
+            ("SET_MAP" | "FUN_CTOR", [p, sets @ ..]) => self.fails_for(&sets.iter().collect::<Vec<_>>(), p, env),
+            ("Apalache!ApaFoldSet" | "Apalache!ApaFoldSeqLeft" | FOLD_RIGHT | "Apalache!Repeat", [_, _, body, rest @ ..])
+            | ("Apalache!MkSeq" | "Sequences!SelectSeq", [_, body, rest @ ..]) => {
+                if self.may_assert(body) {
+                    return unsupported("an assert inside of a fold, or of select for a list");
+                }
+                Ok(or(rest.iter().map(|x| self.fails(x, env)).collect::<Res<Vec<_>>>()?))
+            }
+            ("CHOOSE3", _) => unsupported("an assert inside of CHOOSE"),
+            // All arguments are evaluated. For `any`, each of them can be the first one.
+            _ => Ok(or(a.iter().map(|x| self.fails(x, env)).collect::<Res<Vec<_>>>()?)),
         }
+    }
+
+    /// `fails` for a body that is evaluated for each element. `sets` has the name and the set for each of them.
+    fn fails_for(&mut self, sets: &[&E], body: &E, env: &Env) -> Res<Bool> {
+        let [x, s, rest @ ..] = sets else { return self.fails(body, env) };
+        let mut all = vec![self.fails(s, env)?];
+        if self.may_assert(body) || rest.iter().any(|x| self.may_assert(x)) {
+            let s = self.eval(s, env)?;
+            for (c, g) in self.elems(s)? {
+                let f = self.fails_for(rest, body, &bind(env, x.as_name().unwrap(), c))?;
+                all.push(and([g, f]));
+            }
+        }
+        Ok(or(all))
+    }
+
+    fn may_assert(&self, e: &E) -> bool {
+        has_assert(e) || mentions(e, &self.asserted)
     }
 
     /// `[f EXCEPT ![path] = v]`

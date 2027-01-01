@@ -40,6 +40,8 @@ pub struct Prep<'a> {
     defs: HashMap<Rc<str>, Rc<Def>>,
     /// Names whose value can differ between two states: variables, and LET definitions that mention one.
     stateful: HashSet<Rc<str>>,
+    /// The names from `share` whose value has an `assert`
+    pub asserted: HashSet<Rc<str>>,
     fresh: usize,
     depth: usize,
     /// The definitions without parameters whose value is the same in all states.
@@ -128,6 +130,7 @@ impl<'a> Prep<'a> {
             module,
             defs: module.defs.iter().map(|d| (d.name.clone(), d.clone())).collect(),
             stateful: module.vars.iter().cloned().collect(),
+            asserted: HashSet::new(),
             fresh: 0,
             depth: 0,
             constant: HashMap::new(),
@@ -183,6 +186,10 @@ impl<'a> Prep<'a> {
         self.fresh += 1;
         let base = base.split('$').next().unwrap_or(base);
         format!("{base}${}", self.fresh).into()
+    }
+
+    fn may_assert(&self, e: &Ex) -> bool {
+        has_assert(e) || mentions(e, &self.asserted)
     }
 
     fn mentions_state(&self, e: &Ex) -> bool {
@@ -281,6 +288,10 @@ impl<'a> Prep<'a> {
                 self.as_operator(a, env)?
             } else {
                 let a = self.go(a, env)?;
+                if self.may_assert(&a) {
+                    // `quint run` evaluates it before the call, also if the operator does not use it or uses it late.
+                    return unsupported(format!("an assert in an argument of {}. Write it outside of the argument", d.name));
+                }
                 // A large argument is computed once. A Boolean one stays in place, since it can be an action.
                 let atom = !matches!(a.k, K::Op(..) | K::Let(..));
                 if atom || a.ty == Ty::Bool || has_prime(&a) {
@@ -300,6 +311,9 @@ impl<'a> Prep<'a> {
     fn share(&mut self, n: Rc<str>, value: E, defs: &mut Vec<Rc<Def>>) -> E {
         if self.mentions_state(&value) {
             self.stateful.insert(n.clone());
+        }
+        if self.may_assert(&value) {
+            self.asserted.insert(n.clone());
         }
         let r = name(value.ty.clone(), &n);
         defs.push(Rc::new(Def { name: n, params: vec![], body: value, recursive: false }));

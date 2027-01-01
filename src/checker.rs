@@ -310,6 +310,7 @@ fn check_once(m: &Module, opt: &Options, assumed: bool, strict: bool) -> Res<(Ou
     };
     r.e.variants = m.variants();
     r.e.strict = strict;
+    r.e.asserted = prep.asserted;
 
     let result = r.search(cinit, &assumes, &init, &next, &invs, &props);
     // A violation is real (see `Engine::cut`), but without one, there can be others that need the values that are missing.
@@ -810,25 +811,33 @@ impl Run<'_> {
         Ok((r, vague))
     }
 
+    /// Remembers when an `assert` in a part of a transition fails.
+    fn mistake(&mut self, x: &E, env: &Env) -> Res<()> {
+        if self.mistakes.is_some() {
+            let (f, _) = self.e.watch(|e| e.fails(x, env))?;
+            // Without the elements that are missing, this may not be real.
+            let whole = and(self.e.cut.iter().map(not));
+            self.mistakes.as_mut().unwrap().failed.push(and([f, whole]));
+        }
+        Ok(())
+    }
+
     /// Executes a transition: sets the next values, and returns the condition under which it is possible.
     fn exec(&mut self, tr: &T, env: &Env) -> Res<Bool> {
         match tr {
             T::Cond(e) => {
-                if self.mistakes.is_some() {
-                    let (f, _) = self.e.watch(|x| x.fails(e, env))?;
-                    // Without the elements that are missing, this may not be real.
-                    let whole = and(self.e.cut.iter().map(not));
-                    self.mistakes.as_mut().unwrap().failed.push(and([f, whole]));
-                }
+                self.mistake(e, env)?;
                 Ok(self.part(|x| x.holds(e, env, false, true))?.0)
             }
             T::Assign(v, x) => {
+                self.mistake(x, env)?;
                 let (c, vague) = self.part(|e| e.eval(x, env))?;
                 self.e.next.insert(v.clone(), c);
                 self.e.vague_next.insert(v.clone(), vague);
                 Ok(Bool::from_bool(true))
             }
             T::AssignIn(v, s) => {
+                self.mistake(s, env)?;
                 let (c, vague) = self.part(|e| e.pick(s, env))?;
                 let Some((c, g)) = c else { return Ok(Bool::from_bool(false)) };
                 self.e.next.insert(v.clone(), c);
@@ -854,6 +863,7 @@ impl Run<'_> {
                 Ok(and(r))
             }
             T::Exists(x, s, body) => {
+                self.mistake(s, env)?;
                 let (c, vague) = self.part(|e| e.pick(s, env))?;
                 let Some((c, g)) = c else { return Ok(Bool::from_bool(false)) };
                 if g.as_bool() == Some(false) {
