@@ -964,6 +964,18 @@ const MUTANTS: &[Mutant] = &[
         new: "self.defs.get(action).is_none() || self.check(&d[\"expr\"][\"expr\"], &names).is_ok()",
     },
     Mutant {
+        name: "Quint: two divisions of constants that Apalache rounds in two ways",
+        file: "engine",
+        old: "self.constant_divisions.len() > 1",
+        new: "false",
+    },
+    Mutant {
+        name: "Quint: another observation for each way to round",
+        file: "checker",
+        old: "if i == *j => (),",
+        new: "if i == *j || true => (),",
+    },
+    Mutant {
         name: "Quint: a local action of another definition",
         file: "quint",
         old: "Some(None) => return false,",

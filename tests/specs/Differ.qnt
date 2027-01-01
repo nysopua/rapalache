@@ -66,6 +66,12 @@ module Differ {
   def apply(f) = f(2)
   action given = all { apply(n => { nondet i = 1.to(9).oneOf() i < n }), same }
 
+  // In one spec, Apalache rounds -7 / 2 to -3, and debt.get(1) / 2 to -4.
+  pure val debt = Map(1 -> -7)
+  val twoWays = debt.get(1) / 2 == -7 / 2
+  val twoTimes = { val a = -7 a / 2 < 0 } and { val a = -7 a / 2 < 0 }
+  val down = -9 / 4 == -3
+  val up0 = -9 / 4 == -2
   action start3 = all { init, -9 / 4 == -2 }
   action start4 = all { init, -9 / 4 == -3 }
   // Apalache has no step here, and the others have one.

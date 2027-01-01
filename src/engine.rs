@@ -53,8 +53,9 @@ enum Slot {
     /// With the condition under which it is vague
     Cell(Id, Bool),
     /// A LET definition, which is translated when it is first used.
-    /// With the result goes the condition under which it is vague (see `Engine::vague`). The last one is for `Engine::fails`.
-    Lazy(E, Env, OnceCell<(Id, Bool)>, OnceCell<Bool>),
+    /// With the result goes the condition under which it is vague (see `Engine::vague`). The others are for `Engine::fails` and
+    /// `is_constant`.
+    Lazy(E, Env, OnceCell<(Id, Bool)>, OnceCell<Bool>, OnceCell<bool>),
 }
 pub struct Bind {
     name: Rc<str>,
@@ -73,7 +74,7 @@ pub fn bind_vague(env: &Env, name: &Rc<str>, id: Id, vague: Bool) -> Env {
 pub fn bind_defs(env: &Env, defs: &[Rc<Def>]) -> Env {
     let mut env = env.clone();
     for d in defs {
-        let slot = Slot::Lazy(d.body.clone(), env.clone(), OnceCell::new(), OnceCell::new());
+        let slot = Slot::Lazy(d.body.clone(), env.clone(), OnceCell::new(), OnceCell::new(), OnceCell::new());
         env = Some(Rc::new(Bind { name: d.name.clone(), slot, next: env }));
     }
     env
@@ -102,11 +103,22 @@ fn definition(env: &Env, name: &str) -> Option<(E, Env)> {
 /// Is the value known without the variables, and without the element that a quantifier is about?
 fn is_constant(e: &E, env: &Env) -> bool {
     match &e.k {
-        K::Name(n) => definition(env, n).is_some_and(|(e, env)| is_constant(&e, &env)),
+        K::Name(n) => match slot(env, n) {
+            Some(Slot::Lazy(e, env, .., known)) => *known.get_or_init(|| is_constant(e, env)),
+            _ => false,
+        },
         K::Op(_, a) => a.iter().all(|x| is_constant(x, env)),
         K::Let(ds, b) => is_constant(b, &bind_defs(env, ds)),
         _ => true,
     }
+}
+
+/// A text for expressions that is the same after the preprocessor made a copy of them with other names.
+fn without_numbers(e: &[E]) -> String {
+    let s = format!("{e:?}");
+    let mut parts = s.split('$');
+    let first = parts.next().unwrap_or("").to_string();
+    parts.fold(first, |r, x| r + x.trim_start_matches(|c: char| c.is_ascii_digit()))
 }
 
 /// How `/` and `%` of Quint round if a number is negative. Its checkers do not agree on it.
@@ -188,6 +200,8 @@ pub struct Engine {
     pub rounding: Rounding,
     /// The other ways to round that can change a value in this spec
     pub other_rounding: HashSet<Rounding>,
+    /// The divisions of two constants that Apalache can round in another way than the rest, see `Engine::divide`
+    pub constant_divisions: HashSet<String>,
     /// Takes an `assert` for the condition in it.
     pub trust: bool,
     /// Whether there was such a value that can matter.
@@ -1552,8 +1566,8 @@ impl Engine {
         Ok(if big { r.simplify() } else { r })
     }
 
-    /// `/` or `%` of Quint. `constant` says that a and b read no variable.
-    fn divide(&mut self, quotient: bool, a: &Int, b: &Int, constant: impl Fn() -> bool) -> Res<Int> {
+    /// `/` or `%` of Quint. `constant` says that a and b read no variable, and gives a text for them.
+    fn divide(&mut self, quotient: bool, a: &Int, b: &Int, constant: impl Fn() -> Option<String>) -> Res<Int> {
         let rest = self.arith("MOD", a, b)?;
         let r = if quotient { self.arith("DIV", a, b)? } else { rest.clone() };
         let mut negative = |x: &Int| match self.limits(x) {
@@ -1568,8 +1582,13 @@ impl Engine {
         let inexact = not(&eq_int(&rest, &Int::from_i64(0)));
         let possible = |x: &Bool| x.as_bool() != Some(false);
         let differ = and([inexact.clone(), a_neg.clone()]);
-        let constant = possible(&differ) && literal(a).is_some() && literal(b).is_some() && constant();
-        if constant {
+        let constant = (possible(&differ) && literal(a).is_some() && literal(b).is_some()).then(constant).flatten();
+        if let Some(text) = &constant {
+            self.constant_divisions.insert(format!("{a} {b} {text}"));
+            if self.rounding == Rounding::Rest && self.constant_divisions.len() > 1 {
+                // Apalache can round one of them to 0 and the other one down.
+                self.note(differ.clone());
+            }
             self.other_rounding.extend([Rounding::Down, Rounding::Rest]);
         } else if possible(&differ) {
             self.other_rounding.insert(Rounding::ToZero);
@@ -1578,7 +1597,7 @@ impl Engine {
             self.other_rounding.insert(Rounding::Down);
         }
         let other = match self.rounding {
-            Rounding::Apalache if constant => differ,
+            Rounding::Apalache if constant.is_some() => differ,
             Rounding::ToZero => differ,
             Rounding::Down => and([inexact, b_neg.clone()]),
             Rounding::Apalache | Rounding::Rest => return Ok(r),
@@ -1766,7 +1785,7 @@ impl Engine {
                         self.note(v.clone());
                         Ok(*id)
                     }
-                    Slot::Lazy(x, env, cache, _) => {
+                    Slot::Lazy(x, env, cache, ..) => {
                         if cache.get().is_none() {
                             let r = self.watch(|e| e.eval(x, env))?;
                             let _ = cache.set(r);
@@ -1840,7 +1859,7 @@ impl Engine {
             (QUOTIENT | REMAINDER, [x, y]) => {
                 let a = [x.clone(), y.clone()];
                 let (x, y) = (self.integer(x, env)?, self.integer(y, env)?);
-                let r = self.divide(o == QUOTIENT, &x, &y, || a.iter().all(|x| is_constant(x, env)))?;
+                let r = self.divide(o == QUOTIENT, &x, &y, || a.iter().all(|x| is_constant(x, env)).then(|| without_numbers(&a)))?;
                 self.add(V::I(r))
             }
             ("UNARY_MINUS", [x]) => {
@@ -2336,7 +2355,7 @@ impl Engine {
             K::Op(o, a) => (&**o, &a[..]),
             // A definition is evaluated where it is used.
             K::Name(n) => match slot(env, n) {
-                Some(Slot::Lazy(d, env, _, known)) => {
+                Some(Slot::Lazy(d, env, _, known, _)) => {
                     if known.get().is_none() {
                         let _ = known.set(self.fails(d, env)?);
                     }

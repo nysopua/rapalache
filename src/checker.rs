@@ -96,10 +96,18 @@ impl Mistakes {
     }
 }
 
+#[derive(Default)]
+struct Ways {
+    now: Rounding,
+    others: HashSet<Rounding>,
+    /// See `Engine::constant_divisions`
+    constant: HashSet<String>,
+}
+
 /// A module, how its `/` and `%` round, and which other ways could give another result
 struct Spec<'a> {
     module: &'a Module,
-    ways: &'a RefCell<(Rounding, HashSet<Rounding>)>,
+    ways: &'a RefCell<Ways>,
 }
 
 struct Run<'a> {
@@ -147,15 +155,16 @@ enum Query {
 
 /// Checks the spec for each way to round that can change a value in it. Then "no error" holds for all of them.
 pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
-    let mut others = HashSet::new();
-    let first = match check_rounding(m, opt, Rounding::Apalache, &mut others) {
-        Err(Error::Input(e)) if !others.is_empty() => {
+    let ways = RefCell::default();
+    let spec = Spec { module: m, ways: &ways };
+    let first = match check_one(&spec, opt) {
+        Err(Error::Input(e)) if !ways.borrow().others.is_empty() => {
             return input(format!("{e}\nMaybe this is about / or % with a negative number, which not all checkers round as Apalache does"));
         }
         r => r?,
     };
     if matches!(first, Outcome::Violation(..) | Outcome::Deadlock(_) | Outcome::Unknown(_)) {
-        if !others.is_empty() && !matches!(first, Outcome::Unknown(_)) {
+        if !ways.borrow().others.is_empty() && !matches!(first, Outcome::Unknown(_)) {
             eprintln!("Maybe this is only for Apalache. It has / or % with a negative number, which quint run and TLC round differently");
         }
         return Ok(first);
@@ -166,15 +175,16 @@ pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
         (Rounding::Rest, "Apalache, x / 2 is -4 for x = -7"),
     ];
     // Each of them can also reach divisions that the earlier ones did not.
-    while let Some(i) = left.iter().position(|x| others.contains(&x.0)) {
+    while let Some(i) = left.iter().position(|x| ways.borrow().others.contains(&x.0)) {
         let (way, name) = left.remove(i);
         if !opt.quiet {
             println!("Once more, because of / or % with a negative number. In {name}");
         }
-        let r = check_rounding(m, opt, way, &mut others);
+        ways.borrow_mut().now = way;
+        let r = check_one(&spec, opt);
         match (r, &first) {
             (Ok(Outcome::Violation(t, what)), _) => return Ok(Outcome::Violation(t, format!("{what}. In {name}"))),
-            (Ok(Outcome::Observed(..)), Outcome::Observed(..)) => (),
+            (Ok(Outcome::Observed(_, i)), Outcome::Observed(_, j)) if i == *j => (),
             (Ok(Outcome::NoError | Outcome::TooShort(_) | Outcome::Inductive), x) if !matches!(x, Outcome::Observed(..)) => (),
             (Ok(r @ (Outcome::Deadlock(_) | Outcome::Unknown(_))), _) => {
                 eprintln!("This is about / or % with a negative number. In {name}");
@@ -182,7 +192,7 @@ pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
             }
             (Ok(_), _) => {
                 return unsupported(format!(
-                    "an observation that is only reached for some ways to round. In {name}, and others round differently. \
+                    "an observation that is only reached for some ways to round, or another one for each of them. In {name}, and others round differently. \
                      A condition that both numbers of / or % are positive helps"
                 ));
             }
@@ -191,14 +201,6 @@ pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
         }
     }
     Ok(first)
-}
-
-fn check_rounding(m: &Module, opt: &Options, way: Rounding, others: &mut HashSet<Rounding>) -> Res<Outcome> {
-    let ways = RefCell::new((way, std::mem::take(others)));
-    let m = &Spec { module: m, ways: &ways };
-    let r = check_one(m, opt);
-    *others = ways.take().1;
-    r
 }
 
 fn check_one(m: &Spec, opt: &Options) -> Res<Outcome> {
@@ -377,10 +379,15 @@ fn check_once(m: &Spec, opt: &Options, assumed: bool, strict: bool) -> Res<(Outc
     r.e.variants = m.variants();
     r.e.strict = strict;
     (r.e.asserted, r.e.eager) = (prep.asserted, prep.eager);
-    r.e.rounding = spec.ways.borrow().0;
+    r.e.rounding = spec.ways.borrow().now;
+    r.e.constant_divisions = spec.ways.borrow().constant.clone();
 
     let result = r.search(cinit, &assumes, &init, &next, &invs, &props);
-    spec.ways.borrow_mut().1.extend(&r.e.other_rounding);
+    {
+        let mut ways = spec.ways.borrow_mut();
+        ways.others.extend(&r.e.other_rounding);
+        ways.constant = std::mem::take(&mut r.e.constant_divisions);
+    }
     // A violation is real (see `Engine::cut`), but without one, there can be others that need the values that are missing.
     let vague = match &result {
         Ok(Outcome::Violation(..) | Outcome::Observed(..) | Outcome::Unknown(_)) | Err(Error::Unsupported(_)) => None,

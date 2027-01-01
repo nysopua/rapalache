@@ -544,8 +544,9 @@ impl<'a> Choices<'a> {
                 _ => return false,
             },
         };
+        let Some(name) = params(&d["expr"]).nth(param) else { return false };
         let mut names = without(sees, params(&d["expr"]));
-        names.steps.extend(params(&d["expr"]).nth(param));
+        names.steps.insert(name);
         self.check(&d["expr"]["expr"], &names).is_ok()
     }
 

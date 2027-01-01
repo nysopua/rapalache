@@ -493,10 +493,13 @@
 75 Differ --no-deadlock --next=same --length=1 --inv=picked
 75 Differ --no-deadlock --next=same --length=1 --inv=notPicked
 75 Differ --no-deadlock --next=same --length=1 --inv=pickedBelow
+75 Differ --next=same --length=1 --inv=twoWays
+0 Differ --next=same --length=1 --inv=twoTimes
 75 Differ --next=same --length=1 --observation=halfUp
 75 Differ --next=same --length=1 --observation=restUp
 0 Differ --next=same --length=1 --observation=either
 1 Differ --next=same --length=1 --observation=reachedByNone
+75 Differ --next=same --length=1 --observation=down --observation=up0
 12 Differ --next=only3 --length=1 --inv=some
 # No state at the start for TLC, and for the others
 255 Differ --init=start3 --next=same --length=1 --inv=some
