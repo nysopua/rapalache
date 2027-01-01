@@ -1127,6 +1127,25 @@ impl Gen {
         Q::All(VARS.iter().map(|(x, _)| Q::Assign(x, bx(new(x)))).collect())
     }
 
+    /// An invariant about a place that is sometimes not there
+    fn placed(&mut self) -> Q {
+        let x = Q::Name(self.r.pick(&["x", "x", "y"]).into());
+        let (l, m, n) = (|| Q::Name("l".into()), || Q::Name("m".into()), Q::Int(self.r.range(0, 3)));
+        let list = match self.r.range(0, 3) {
+            0 => op("range", vec![x, n]),
+            1 => op("slice", vec![l(), Q::Int(self.r.range(0, 1)), x]),
+            2 => op("replaceAt", vec![l(), x, n]),
+            _ => op("tail", vec![op("slice", vec![l(), Q::Int(0), x])]),
+        };
+        let new = op("set", vec![m(), Q::Name("x".into()), Q::Int(1)]);
+        let (a, n) = match self.r.range(0, 4) {
+            0 => (op("size", vec![op("keys", vec![new])]), 2),
+            1 => (op("get", vec![m(), Q::Name("x".into())]), 2),
+            _ => (op("length", vec![list]), self.r.range(1, 4)),
+        };
+        op(self.r.pick(&["ilt", "ilte"]), vec![a, Q::Int(n)])
+    }
+
     /// An invariant with an `assert` that fails in few states, or in all of them
     fn asserting(&mut self) -> Q {
         if self.r.chance(0.6) {
@@ -1257,8 +1276,8 @@ impl Gen {
             // A simple step, so that nothing else hides what is wrong with a small invariant
             let small = goal != Goal::Steps && g.r.chance(0.3);
             if small {
-                g.now = Flags { division: g.r.chance(0.6), ..Flags::default() };
-                g.now.asserts = !g.now.division;
+                let kind = g.r.pick(&[0, 0, 0, 0, 1, 1, 1, 2, 2]);
+                g.now = Flags { division: kind == 0, asserts: kind == 1, places: kind == 2, ..Flags::default() };
             }
             let step = if small { g.same() } else { g.action(&vec![], 4) };
             g.add("action", &format!("step{i}"), step);
@@ -1292,7 +1311,8 @@ impl Gen {
             } else {
                 let mut inv = match small {
                     true if g.now.division => g.rounded(&vec![], 2, if goal == Goal::Observe { 7 } else { 0 }),
-                    true => g.asserting(),
+                    true if g.now.asserts => g.asserting(),
+                    true => g.placed(),
                     false => g.condition(&vec![], 3),
                 };
                 if goal == Goal::Observe && g.r.chance(if small { 0.2 } else { 0.7 }) {
