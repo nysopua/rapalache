@@ -186,3 +186,34 @@ fn view_has_one_value() {
     assert_eq!(r.status.code(), Some(75));
     assert!(String::from_utf8_lossy(&r.stderr).contains("a --view with a value that TLA+ does not specify"));
 }
+
+/// With enough runs, a simulation finds the same as a search of everything, for small specs.
+#[test]
+fn simulation() {
+    let run = |spec: &str, options: &str| {
+        let spec = format!("{}/tests/specs/{spec}.json", env!("CARGO_MANIFEST_DIR"));
+        let r = Command::new(env!("CARGO_BIN_EXE_rapalache")).arg("simulate").args(options.split(' ')).arg(spec).output().unwrap();
+        (r.status.code().unwrap(), String::from_utf8_lossy(&r.stdout).into_owned() + &String::from_utf8_lossy(&r.stderr))
+    };
+    let views = |options: &str| run("Views", &format!("--cinit=CInit --seed=5 --length=3 {options}"));
+    for (options, code) in [
+        ("--inv=Small", 12), ("--inv=Never", 0), ("--inv=StepUp", 12), ("--inv=Start", 12), ("--inv=Back", 12), ("--inv=WithN", 12),
+        // Only one sequence of transitions reaches it.
+        ("--inv=Small2,Never", 12), ("--inv=Never --next=Up", 12), ("--inv=Never --next=Up --no-deadlock", 0),
+        ("--inv=Never --temporal=Later", 75), ("--inv=Small --view=VInt --max-error=2", 255), ("--inv=Missing", 255), ("--max-run=0", 255),
+    ] {
+        let (got, text) = views(options);
+        assert_eq!(got, code, "{options}: {text}");
+        assert!(code != 0 || text.contains("Others were not checked"), "{text}");
+    }
+    // No run can be checked, or Z3 gives up for some transitions.
+    assert_eq!(run("Outside", "--no-deadlock --length=2 --max-run=3 --inv=LenBad").0, 75);
+    assert_eq!(run("Hard", "--timeout=1 --max-run=2 --length=1 --inv=Inv").0, 124);
+    for seed in 1..4 {
+        assert_eq!(run("Late", &format!("--timeout=1 --max-run=2 --length=8 --seed={seed}")).0, 12);
+    }
+    // The seed decides, and a single run does not see everything.
+    let codes = || (0..20).map(|i| run("Views", &format!("--cinit=CInit --inv=Small --length=2 --max-run=1 --seed={i}")).0).collect::<Vec<_>>();
+    let first = codes();
+    assert!(first.contains(&0) && first.contains(&12) && first == codes(), "{first:?}");
+}

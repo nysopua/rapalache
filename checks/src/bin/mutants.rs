@@ -1470,6 +1470,45 @@ const MUTANTS: &[Mutant] = &[
         old: r#"or(cut.into_iter().chain([vague]))"#,
         new: r#"{ let _ = (cut, vague); Bool::from_bool(false) }"#,
     },
+    Mutant {
+        name: "simulate always takes the first transition",
+        file: "checker",
+        old: r#"r.shuffle(&mut ts);"#,
+        new: r#"let _ = r;"#,
+    },
+    Mutant {
+        name: "each run of a simulation is the same",
+        file: "checker",
+        old: r#"Random(seeds.next())"#,
+        new: r#"Random({ let _ = seeds.next(); s.seed })"#,
+    },
+    Mutant {
+        name: "simulate looks at all transitions",
+        file: "checker",
+        old: r#"            if one {
+                break;
+            }
+"#,
+        new: r#""#,
+    },
+    Mutant {
+        name: "a simulation that cannot be checked says no error",
+        file: "checker",
+        old: r#"(Err(Error::Unsupported(e)), _) => worst = unsupported(e),"#,
+        new: r#"(Err(Error::Unsupported(_)), _) => (),"#,
+    },
+    Mutant {
+        name: "simulate misses a deadlock after a transition that was left out",
+        file: "checker",
+        old: r#"if on.is_empty() && self.skipped {"#,
+        new: r#"if on.is_empty() && self.left_out {"#,
+    },
+    Mutant {
+        name: "a simulation in which Z3 gives up at once says no error",
+        file: "checker",
+        old: r#"nothing == s.runs && skipped > 0"#,
+        new: r#"nothing == s.runs && skipped > s.runs"#,
+    },
 ];
 
 const FAST: [&str; 5] = ["--release", "--config", "profile.release.debug=0", "--config", "profile.release.opt-level=1"];

@@ -298,6 +298,27 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
             }
         }
     }
+    // A simulation can miss violations, but what it finds has to be real.
+    if bad.is_none() && o.apalache.is_none() && spec.outside.is_none() && !inductive && spec.prop.is_none() && seed % 4 == 1 {
+        let mut c = Command::new(&o.bin);
+        c.args(["simulate", "--quiet", "--timeout=20", "--inv=Inv", "--max-run=8", "--no-deadlock"]);
+        c.args([format!("--seed={}", seed % 1000), format!("--out-itf={}", itf.display())]).args(&args);
+        let Some(q) = run(&mut c, Duration::from_secs(60)) else { return ("timeout".into(), None) };
+        let text = String::from_utf8_lossy(&q.stdout);
+        let found = match q.status.code() {
+            Some(12) => match search::replay(&spec, &trace(&spec, &itf).0, None, true, text.contains("an assert fails")) {
+                Ok(Some(wrong)) => Some(wrong),
+                _ => {
+                    result += ", also in a simulation";
+                    None
+                }
+            },
+            Some(0 | 75) => None,
+            _ if kind == "empty" => None,
+            _ => Some(tail(&q.stderr)),
+        };
+        bad = found.map(|x| format!("simulate: {x}"));
+    }
     if let (Some(apalache), None, "ok" | "violation" | "deadlock") = (&o.apalache, &bad, got) {
         let out = dir.join(format!("{seed}.out"));
         let ask = |length: usize| {

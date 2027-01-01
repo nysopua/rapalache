@@ -232,6 +232,7 @@ impl Resolver<'_> {
             timeout: opt.timeout,
             max_error: 1,
             view: None,
+            simulate: None,
             quiet: true,
         };
         match check(&m, &opt) {
