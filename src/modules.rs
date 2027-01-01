@@ -110,7 +110,7 @@ fn observations(m: &mut Module, count: usize) -> Result<Vec<String>, Error> {
     }
     let names: Vec<String> = (0..count).map(|i| format!("q::observation{i}")).collect();
     for (n, body) in names.iter().zip(parts) {
-        m.defs.push(Rc::new(Def { name: n.as_str().into(), params: vec![], body, recursive: false }));
+        m.defs.push(Def::value(n.as_str().into(), body));
     }
     Ok(names)
 }

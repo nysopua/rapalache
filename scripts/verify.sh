@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks everything that can show a wrong answer of rapalache. Takes about a minute after the first build.
 #   scripts/verify.sh [--count=N] [--seed=N] [--mutants] [--goals] [--apalache=path/to/apalache-mc]
-#   --goals measures the goals in goals.json, the mutants among them. It gets Quint and its examples, so it needs npm and git.
+#   --goals measures the goals in goals.json, the mutants among them. It gets Quint and Apalache, so it needs npm, git and Java.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 count=3000 seed=$RANDOM mutants= goals= apalache=
@@ -43,17 +43,29 @@ cargo test --release ${features[@]+"${features[@]}"}
 cargo build --release -p checks
 cargo test --release -p checks --bin goals
 if [ -n "$goals" ]; then
-  read -r version commit < <(target/release/goals --pins)
+  read -r version commit apa_version apa_commit < <(target/release/goals --pins)
   tools=$PWD/target/quint-$version examples=$PWD/target/examples-$commit
+  apa=$PWD/target/apalache-$apa_version apa_source=$PWD/target/apalache-source-$apa_commit
   [ -e "$tools/node_modules/.bin/quint" ] || npm install --silent --no-fund --no-audit --prefix "$tools" "@informalsystems/quint@$version"
-  # A download that stopped halfway would give fewer examples.
-  if [ "$(git -C "$examples" rev-parse HEAD 2>&1)" != "$commit" ] || [ -n "$(git -C "$examples" status --porcelain)" ]; then
-    rm -rf "$examples"
-    git init -q "$examples"
-    git -C "$examples" fetch -q --depth 1 https://github.com/informalsystems/quint.git "$commit"
-    git -C "$examples" checkout -q FETCH_HEAD
+  # A download that stopped halfway would give fewer examples or tests.
+  get() { # directory, repository, commit
+    if [ "$(git -C "$1" rev-parse HEAD 2>&1)" != "$3" ] || [ -n "$(git -C "$1" status --porcelain)" ]; then
+      rm -rf "$1"
+      git init -q "$1"
+      git -C "$1" fetch -q --depth 1 "https://github.com/$2.git" "$3"
+      git -C "$1" checkout -q FETCH_HEAD
+    fi
+  }
+  get "$examples" informalsystems/quint "$commit"
+  get "$apa_source" apalache-mc/apalache "$apa_commit"
+  if [ ! -e "$apa" ]; then
+    tmp=$(mktemp -d -p target)
+    curl -fsSL "https://github.com/apalache-mc/apalache/releases/download/v$apa_version/apalache.tgz" | tar xz -C "$tmp"
+    mv "$tmp/apalache" "$apa"
+    rmdir "$tmp"
   fi
   PATH=$tools/node_modules/.bin:$PATH target/release/goals --count="$count" --seed="$seed" --examples="$examples/examples" \
+    --apalache="$apa" --apalache-source="$apa_source" \
     ${features[@]+-- "${features[@]}"}
   mutants=
 else
