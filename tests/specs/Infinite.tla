@@ -1,0 +1,54 @@
+---- MODULE Infinite ----
+(* Differences and intersections with an infinite set *)
+EXTENDS Integers
+VARIABLES
+    \* @type: Int;
+    x,
+    \* @type: { a: Int, b: Str };
+    r,
+    \* @type: Str -> Int;
+    f,
+    \* @type: Set(Int);
+    s
+Positive == Nat \ {0}
+Negative == Int \ Nat
+Few == Nat \intersect (-2)..3
+Rest == s \intersect Nat
+Other(t) == Nat \ t
+Init == x \in Positive /\ r \in [a: Negative, b: {"u"}] /\ f \in [{"u", "v"} -> Few] /\ s = {-1, 0, 1}
+Next == \/ \E d \in Positive: x' = x + d /\ UNCHANGED <<r, f, s>>
+        \/ \E d \in Negative \ {-1}: r' = [r EXCEPT !.a = d] /\ UNCHANGED <<x, f, s>>
+        \/ \E d \in Other(s) \intersect Few: f' = [f EXCEPT !["u"] = d] /\ UNCHANGED <<x, r, s>>
+        \/ x' \in Int \ (Int \ {1, 2}) /\ s' = s \ Nat /\ UNCHANGED <<r, f>>
+Zero == x = 0 /\ r = [a |-> 0, b |-> "u"] /\ f = [i \in {"u"} |-> 0] /\ s = {}
+Stay == UNCHANGED <<x, r, f, s>>
+
+XOk == x > 0
+XBad == x > 1
+ROk == r.a < 0
+RBad == r.a /= -1
+FOk == f["u"] \in 0..3 /\ f["v"] >= 0
+FBad == f["u"] < 3
+FBad2 == f["v"] > 0
+SOk == s \intersect Nat \subseteq {0, 1}
+SBad == Rest /= {}
+InOk == x \in Positive /\ r.a \in Negative /\ r.a \notin Nat \ {5}
+InBad == x \in Positive \ {7}
+InBad2 == x \notin Nat \intersect {3, 4}
+InBad3 == r.a \in Int \ {-4}
+ExOk == \E y \in Positive: y = x
+ExBad == \E y \in Positive: y + 1 = x
+AllOk == \A y \in Positive: y + x > 1
+AllBad == \A y \in Positive: y + x > 2
+SetOk == [a |-> x, b |-> r.a] \in [a: Positive, b: Negative]
+SetBad == [a |-> x, b |-> r.a] \in [a: Positive, b: Negative \ {-2}]
+SubOk == {x} \subseteq Positive
+SubBad == {x, r.a} \subseteq Int \ {1}
+PowOk == {x} \in SUBSET Positive
+PowBad == {x, 3} \in SUBSET (Positive \ {3})
+ChooseOk == (CHOOSE y \in Positive: y = x) = x
+FilterBad == {y \in Positive: y < 3} = {1, 2}
+\* f["w"] can be any value, but nothing that is negative is in Nat.
+VagueOk == r.a \notin Nat \ {f["w"]}
+VagueBad == x \in Nat \ {f["w"]}
+====

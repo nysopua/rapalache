@@ -10,16 +10,19 @@ fn compare(dir: &str, at_least: usize) {
     let list = std::fs::read_to_string(format!("{dir}/expected.txt")).unwrap();
     let (mut n, mut bad) = (0, vec![]);
     for line in list.lines().filter(|l| !l.starts_with('#')) {
+        let (line, errors) = line.split_once(" # ").map_or((line, None), |(l, n)| (l, n.strip_suffix(" errors")));
         let mut w = line.split(' ');
         let (want, spec) = (w.next().unwrap().parse::<i32>().unwrap(), w.next().unwrap());
         let r = Command::new(env!("CARGO_BIN_EXE_rapalache"))
             .args(["check", "--quiet", "--timeout=60"])
             .args(w)
             .arg(format!("{dir}/{spec}.json"))
+            .current_dir(&dir) // for --config
             .output()
             .unwrap();
         n += 1;
-        if r.status.code() != Some(want) {
+        let count = errors.map(|n| format!("Found {n} error(s)"));
+        if r.status.code() != Some(want) || count.is_some_and(|c| !String::from_utf8_lossy(&r.stdout).contains(&c)) {
             bad.push(format!("{line}: {:?} {}", r.status.code(), String::from_utf8_lossy(&r.stderr)));
         }
     }
@@ -29,7 +32,7 @@ fn compare(dir: &str, at_least: usize) {
 
 #[test]
 fn same_results_as_apalache() {
-    compare("apalache", 93);
+    compare("apalache", 140);
 }
 
 /// The examples of Quint, compiled by `quint`.
@@ -56,7 +59,7 @@ fn always_is_an_invariant() {
     for dir in ["apalache", "specs"] {
         let list = std::fs::read_to_string(format!("{tests}/{dir}/expected.txt")).unwrap();
         // 255 is for a temporal property as an invariant. Inside of [], it is fine. An inductive invariant starts from other states.
-        for line in list.lines().filter(|l| !l.starts_with('#') && !l.starts_with("255") && !l.contains("--inductive")) {
+        for line in list.lines().filter(|l| !l.starts_with('#') && !l.starts_with("255") && !l.contains("--inductive") && !l.contains("--config") && !l.contains("--view")) {
             let words: Vec<&str> = line.split(' ').collect();
             let Some(inv) = words.iter().find_map(|w| w.strip_prefix("--inv=")).filter(|i| !i.contains(',')) else { continue };
             let mut j: J = serde_json::from_str(&std::fs::read_to_string(format!("{tests}/{dir}/{}.json", words[1])).unwrap()).unwrap();
@@ -133,4 +136,87 @@ fn unsupported_is_not_ok() {
     assert_eq!(run("--inv=Inv"), Some(75));
     assert_eq!(run("--inv=Missing"), Some(255));
     std::fs::remove_file(&f).unwrap();
+}
+
+/// What a configuration file of TLC says, and Apalache ignores or reads in another way.
+#[test]
+fn configuration_is_not_ignored() {
+    let tests = format!("{}/tests/specs", env!("CARGO_MANIFEST_DIR"));
+    let constants = std::fs::read_to_string(format!("{tests}/configs/none.cfg")).unwrap().replace("INIT Init NEXT Next", "");
+    let file = std::env::temp_dir().join(format!("rapalache-{}.cfg", std::process::id()));
+    let run = |config: &str, option: &str, want: i32, message: &str| {
+        std::fs::write(&file, format!("{constants} {config}")).unwrap();
+        let mut c = Command::new(env!("CARGO_BIN_EXE_rapalache"));
+        c.args(["check", "--length=4", "--no-deadlock", option]).arg(format!("--config={}", file.display()));
+        let r = c.arg(format!("{tests}/Settings.json")).output().unwrap();
+        let e = String::from_utf8_lossy(&r.stderr).into_owned();
+        assert!(r.status.code() == Some(want) && e.contains(message), "{config} {option}: {:?} {e}", r.status.code());
+    };
+    let names = "INIT Init NEXT Next";
+    run(&format!("{names} CONSTRAINT BelowSmall"), "--inv=Below", 75, "CONSTRAINT");
+    run(&format!("{names} ACTION_CONSTRAINTS BelowSmall"), "--inv=Below", 75, "ACTION_CONSTRAINT");
+    run(&format!("{names} POSTCONDITION Below"), "--inv=Below", 75, "POSTCONDITION");
+    run(&format!("{names} CONSTANT N = 1"), "--inv=Below", 255, "N two values");
+    run(&format!("{names} CONSTANT Foo = 1"), "--inv=Below", 255, "Foo in the configuration");
+    run(&format!("{names} CONSTANT Inc <- Small"), "--inv=Below", 75, "parameters");
+    run(&format!("{names} CONSTANT Limit <- Self"), "--inv=Below", 75, "too deeply");
+    run(&format!("{names} INIT Init2"), "--inv=Below", 255, "INIT twice");
+    run(&format!("{names} SPECIFICATION Spec"), "--inv=Below", 255, "or SPECIFICATION");
+    run("SPECIFICATION Fair", "--temporal=Reach", 75, "fairness");
+    run("SPECIFICATION Fair", "--inv=Below", 0, "");
+    run("SPECIFICATION WithParameter", "--inv=Below", 255, "has parameters");
+    run("SPECIFICATION Long", "--inv=Below", 75, "another form");
+    // [][Next]_x allows every change of `done`.
+    run("SPECIFICATION Other", "--inv=Below", 75, "with the variable done");
+    run("SPECIFICATION Spec CONSTANT vars <- vars", "--inv=Below", 75, "with the variable");
+    run("SPECIFICATION Spec", "--init=Init2", 255, "cannot replace");
+    run("INIT Init INVARIANT Below NEXT Next", "--inv=Below", 0, "");
+    run(&format!("{names} INVARIANT NoneDone"), "--inductive-invariant=Ind", 12, "");
+    run(&format!("{names} PROPERTY AlwaysBelow"), "--inductive-invariant=Ind", 255, "temporal property");
+    run(&format!("{names} CHECK_DEADLOCK TRUE CHECK_DEADLOCK FALSE"), "--inv=Below", 255, "CHECK_DEADLOCK");
+    std::fs::remove_file(&file).unwrap();
+}
+
+/// A value that TLA+ does not specify could be another one each time, and then the same violation would count again.
+#[test]
+fn view_has_one_value() {
+    let spec = format!("{}/tests/specs/Views.json", env!("CARGO_MANIFEST_DIR"));
+    for (init, inv, view) in [("Init", "Small", "VOutside"), ("InitD", "Nothing", "VD"), ("InitApp", "Nothing", "VApp")] {
+        let names = [format!("--init={init}"), format!("--inv={inv}"), format!("--view={view}")];
+        let options = ["check", "--cinit=CInit", "--length=2", "--max-error=100"];
+        let r = Command::new(env!("CARGO_BIN_EXE_rapalache")).args(options).args(names).arg(&spec).output().unwrap();
+        assert_eq!(r.status.code(), Some(75), "{view}");
+        assert!(String::from_utf8_lossy(&r.stderr).contains("a --view with a value that TLA+ does not specify"), "{view}");
+    }
+}
+
+/// With enough runs, a simulation finds the same as a search of everything, for small specs.
+#[test]
+fn simulation() {
+    let run = |spec: &str, options: &str| {
+        let spec = format!("{}/tests/specs/{spec}.json", env!("CARGO_MANIFEST_DIR"));
+        let r = Command::new(env!("CARGO_BIN_EXE_rapalache")).arg("simulate").args(options.split(' ')).arg(spec).output().unwrap();
+        (r.status.code().unwrap(), String::from_utf8_lossy(&r.stdout).into_owned() + &String::from_utf8_lossy(&r.stderr))
+    };
+    let views = |options: &str| run("Views", &format!("--cinit=CInit --seed=5 --length=3 {options}"));
+    for (options, code) in [
+        ("--inv=Small", 12), ("--inv=Never", 0), ("--inv=StepUp", 12), ("--inv=Start", 12), ("--inv=Back", 12), ("--inv=WithN", 12),
+        // Only one sequence of transitions reaches it.
+        ("--inv=Small2,Never", 12), ("--inv=Never --next=Up", 12), ("--inv=Never --next=Up --no-deadlock", 0),
+        ("--inv=Never --temporal=Later", 75), ("--inv=Small --view=VInt --max-error=2", 255), ("--inv=Missing", 255), ("--max-run=0", 255),
+    ] {
+        let (got, text) = views(options);
+        assert_eq!(got, code, "{options}: {text}");
+        assert!(code != 0 || text.contains("Others were not checked"), "{text}");
+    }
+    // No run can be checked, or Z3 gives up for some transitions.
+    assert_eq!(run("Outside", "--no-deadlock --length=2 --max-run=3 --inv=LenBad").0, 75);
+    assert_eq!(run("Hard", "--timeout=1 --max-run=2 --length=1 --inv=Inv").0, 124);
+    for seed in 1..4 {
+        assert_eq!(run("Late", &format!("--timeout=1 --max-run=2 --length=8 --seed={seed}")).0, 12);
+    }
+    // The seed decides, and a single run does not see everything.
+    let codes = || (0..20).map(|i| run("Views", &format!("--cinit=CInit --inv=Small --length=2 --max-run=1 --seed={i}")).0).collect::<Vec<_>>();
+    let first = codes();
+    assert!(first.contains(&0) && first.contains(&12) && first == codes(), "{first:?}");
 }

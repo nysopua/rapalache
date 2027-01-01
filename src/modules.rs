@@ -374,7 +374,7 @@ fn check_modules(s: &Spec, opt: &Options, linked: &Typechecked) -> Result<Report
         match try_module(s, &m, false, &opt, linked) {
             Tried::Skipped(x) => r.skipped.push(x),
             Tried::Checked(c) => {
-                let stop = matches!(c.result, Ok(Outcome::Violation(..) | Outcome::Deadlock(_) | Outcome::Observed(..)));
+                let stop = matches!(c.result, Ok(Outcome::Violation(..) | Outcome::Violations(..) | Outcome::Deadlock(_) | Outcome::Observed(..)));
                 r.checked.push(c);
                 if stop {
                     break;

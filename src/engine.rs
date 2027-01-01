@@ -8,6 +8,7 @@
 //! term, and Z3 shares equal terms. The only new constants are those for choices, so that a translation cannot
 //! constrain the solver by accident.
 
+use crate::checker::Value;
 use crate::ir::*;
 use crate::prep::{has_assert, mentions, ANY, ASSERT, FOLD_RIGHT, GEN, QUOTIENT, RANGE, REMAINDER, REPLACE, SLICE, TAIL};
 use crate::trans::ONE_ARM;
@@ -399,6 +400,17 @@ impl Engine {
         let vague = self.end_watch(before);
         Ok((r?, vague))
     }
+    /// `watch` with `strict`, so that it also notes numbers that TLA+ does not specify. It computes everything again, because what
+    /// is known from before does not say this.
+    pub fn watch_strictly<T>(&mut self, f: impl FnOnce(&mut Self) -> Res<T>) -> Res<(T, Bool)> {
+        let known = (std::mem::take(&mut self.constants), std::mem::take(&mut self.apps), std::mem::take(&mut self.as_fun));
+        let (strict, guessed) = (std::mem::replace(&mut self.strict, true), self.guessed);
+        let r = self.watch(f);
+        (self.strict, self.guessed) = (strict, guessed);
+        (self.constants, self.apps, self.as_fun) = known;
+        r
+    }
+
     /// For a change of `trust`, since what was vague about a constant depends on it.
     pub fn forget_constants(&mut self) {
         self.constants.clear();
@@ -493,6 +505,47 @@ impl Engine {
     }
 
     // -------------------------------------------- equality and membership
+
+    /// Does the cell have this value?
+    pub fn is(&self, id: Id, v: &Value) -> Res<Bool> {
+        let all = |xs: &[Id], vs: &[Value]| xs.iter().zip(vs).map(|(x, v)| self.is(*x, v)).collect::<Res<Vec<_>>>();
+        let number = |n: &str| n.parse::<Int>().or_else(|_| unsupported("a view with a number that Z3 does not give"));
+        let text = |s: &str| match self.strings.iter().position(|x| x == s) {
+            Some(i) => Ok(Int::from_i64(i as i64)),
+            None => number(s.strip_prefix("unknown_").unwrap_or("-1")),
+        };
+        // For each element on one side, there is one on the other.
+        let same = |es: Vec<(Bool, Vec<Bool>)>, n: usize| {
+            let known = es.iter().map(|(g, is)| or([not(g), or(is.iter().cloned())])).collect::<Vec<_>>();
+            let there = (0..n).map(|i| or(es.iter().map(|(g, is)| and([g.clone(), is[i].clone()])))).collect::<Vec<_>>();
+            and(known.into_iter().chain(there))
+        };
+        Ok(match (self.cell(id), v) {
+            (V::B(b), Value::Bool(v)) => if *v { b.clone() } else { not(b) },
+            (V::I(i), Value::Int(v)) => i.eq(number(v)?),
+            (V::S(i), Value::Str(v)) => i.eq(text(v)?),
+            (V::Tup(xs), Value::Tup(vs)) => and(all(xs, vs)?),
+            (V::Rec(xs), Value::Rec(vs)) => and(xs.iter().zip(vs).map(|(x, v)| self.is(x.1, &v.1)).collect::<Res<Vec<_>>>()?),
+            (V::Set(es), Value::Set(vs)) => {
+                let one = |(e, g): &(Id, Bool)| Ok((g.clone(), vs.iter().map(|v| self.is(*e, v)).collect::<Res<Vec<_>>>()?));
+                same(es.iter().map(one).collect::<Res<_>>()?, vs.len())
+            }
+            (V::Fun(ps), Value::Fun(vs)) => {
+                let pair = |k: Id, x: Id, v: &(Value, Value)| Ok(and([self.is(k, &v.0)?, self.is(x, &v.1)?]));
+                let one = |(k, x, g): &(Id, Id, Bool)| Ok((g.clone(), vs.iter().map(|v| pair(*k, *x, v)).collect::<Res<Vec<_>>>()?));
+                same(ps.iter().map(one).collect::<Res<_>>()?, vs.len())
+            }
+            (V::Seq(xs, n), Value::Seq(vs)) if vs.len() <= xs.len() => {
+                and([n.eq(Int::from_u64(vs.len() as u64))].into_iter().chain(all(xs, vs)?))
+            }
+            (V::Seq(..), Value::Seq(_)) => Bool::from_bool(false),
+            (V::Variant(i, xs), Value::Variant(tag, v)) => match xs.iter().find(|x| *x.0 == **tag) {
+                Some(x) => and([i.eq(text(tag)?), self.is(x.1, v)?]),
+                None => Bool::from_bool(false),
+            },
+            _ => return unsupported("a view with an infinite set, or with a set such as SUBSET S or [S -> T]"),
+        })
+    }
 
     pub fn equal(&mut self, a: Id, b: Id) -> Res<Bool> {
         if a == b {
@@ -715,6 +768,14 @@ impl Engine {
             Some(("SET_UNION2", [a, b])) => {
                 let (a, b) = (self.member_of(x, a, env)?, self.member_of(x, b, env)?);
                 return Ok(or([a, b]));
+            }
+            Some((o @ ("SET_MINUS" | "SET_INTERSECT"), [a, b])) => {
+                let m = self.member_of(x, a, env)?;
+                if m.as_bool() == Some(false) {
+                    return Ok(m);
+                }
+                let n = self.under(&m, |e| e.member_of(x, b, env))?;
+                return Ok(and([m, if o == "SET_MINUS" { not(&n) } else { n }]));
             }
             Some(("SET_FILTER", [v, s, p])) => {
                 let m = self.member_of(x, s, env)?;
@@ -1614,6 +1675,13 @@ impl Engine {
                 }
                 Ok(Some((self.record(xs), and(gs))))
             }
+            Some((o @ ("SET_MINUS" | "SET_INTERSECT"), [a, b])) if is_lazy(set) => {
+                // Both orders are right, but the elements of an infinite set have no limits.
+                let (a, b) = if o == "SET_INTERSECT" && is_endless(a) { (b, a) } else { (a, b) };
+                let Some((x, g)) = self.pick(a, env)? else { return Ok(None) };
+                let m = self.under(&g, |e| e.member_of(x, b, env))?;
+                Ok(Some((x, and([g, if o == "SET_MINUS" { not(&m) } else { m }]))))
+            }
             Some(("SET_FILTER", [v, s, p])) => {
                 let Some((x, g)) = self.pick(s, env)? else { return Ok(None) };
                 let p = self.under(&g, |e| e.holds(p, &bind(env, v.as_name().unwrap(), x), false, false))?;
@@ -2296,7 +2364,10 @@ impl Engine {
                 self.add_set(es)
             }
             ("SET_INTERSECT" | "SET_MINUS", [x, y]) => {
-                let (x, s) = (self.eval(x, env)?, self.eval(y, env)?);
+                let (mut x, mut s) = (self.eval(x, env)?, self.eval(y, env)?);
+                if o == "SET_INTERSECT" && matches!(self.cell(x), V::IntSet | V::NatSet | V::StrSet) {
+                    std::mem::swap(&mut x, &mut s);
+                }
                 let mut es = vec![];
                 for (c, g) in self.elems(x)? {
                     let m = self.member(c, s)?;
@@ -2846,7 +2917,24 @@ fn is_lazy(e: &E) -> bool {
         K::IntSet | K::NatSet => true,
         K::Let(_, b) => is_lazy(b),
         K::Op(o, a) if &**o == "SET_MAP" => a[1..].chunks(2).any(|p| is_lazy(&p[1])),
+        K::Op(o, a) if &**o == "SET_MINUS" => is_lazy(&a[0]),
+        K::Op(o, a) if &**o == "SET_INTERSECT" => a.iter().any(is_lazy),
         K::Op(o, _) => ops.contains(&&**o),
+        _ => false,
+    }
+}
+
+/// Can the set be infinite, even if all that it reads is finite?
+fn is_endless(e: &E) -> bool {
+    match &e.k {
+        K::IntSet | K::NatSet => true,
+        K::Op(o, a) => match &**o {
+            "SET_MINUS" => is_endless(&a[0]),
+            "SET_FILTER" => is_endless(&a[1]),
+            "SET_INTERSECT" => a.iter().all(is_endless),
+            "SET_UNION2" => a.iter().any(is_endless),
+            _ => false,
+        },
         _ => false,
     }
 }
@@ -2858,8 +2946,8 @@ fn is_specified(e: &E) -> bool {
             let ok = match &**o {
                 "FUN_APP" => matches!(a[0].ty, Ty::Tup(_) | Ty::Rec(_)),
                 "EQ" | "NE" | "AND" | "OR" | ANY | "NOT" | "LT" | "LE" | "GT" | "GE" | "PLUS" | "MINUS" | "SET_IN" | "SET_NOT_IN"
-                | "TUPLE" | "RECORD" | "SET_ENUM" | "SET_MAP" | "SET_FILTER" | "SET_TIMES" | "SET_UNION2" | "RECORD_SET"
-                | "FUN_SET" | "INT_RANGE" | "SET_POWERSET" | "Variants!Variant" | "constant" => true,
+                | "TUPLE" | "RECORD" | "SET_ENUM" | "SET_MAP" | "SET_FILTER" | "SET_TIMES" | "SET_UNION2" | "SET_MINUS" | "SET_INTERSECT"
+                | "RECORD_SET" | "FUN_SET" | "INT_RANGE" | "SET_POWERSET" | "Variants!Variant" | "constant" => true,
                 _ => false,
             };
             ok && a.iter().all(is_specified)

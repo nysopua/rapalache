@@ -41,7 +41,7 @@ echo "== build and tests"
 cargo build --release ${features[@]+"${features[@]}"}
 cargo test --release ${features[@]+"${features[@]}"}
 cargo build --release -p checks
-cargo test --release -p checks --bin goals
+cargo test --release -p checks --bin goals --bin mutants
 if [ -n "$goals" ]; then
   read -r version commit apa_version apa_commit < <(target/release/goals --pins)
   tools=$PWD/target/quint-$version examples=$PWD/target/examples-$commit

@@ -2,14 +2,18 @@ mod linked;
 mod modules;
 
 use modules::{Spec, TEMPORAL};
-use rapalache::checker::{check, Options, Outcome};
-use rapalache::{ir, itf};
+use rapalache::checker::{check, Options, Outcome, Simulate};
+use rapalache::{config, ir, itf};
 use std::process::exit;
 
 const HELP: &str = "\
 rapalache: bounded symbolic model checking of Quint and TLA+, without a JVM (an unofficial port of Apalache)
 
 Usage: rapalache check [OPTIONS] <FILE>
+       rapalache simulate [OPTIONS] <FILE>
+
+check looks at all executions up to a length. simulate only takes some sequences of transitions at random, and looks at all
+executions of each of them. So it is faster for a long or large spec, but it can miss errors.
 
 FILE is one of
   spec.qnt         a Quint spec. This calls `quint compile`, so `quint` has to be installed
@@ -33,13 +37,22 @@ Options:
                    It has to say first which values each variable can have. --length does not matter then
   --main=NAME      the main module of a .qnt file [the name of the file, or if there is nothing
                    to check in it, all other modules of the file]
+  --config=FILE    a configuration file of TLC, for the JSON of a TLA+ spec. --init, --next, --inv, --temporal and --no-deadlock
+                   replace what it says
   --cinit=NAME     the predicate that gives the CONSTANTS their values
   --length=N       the maximal number of steps, also --max-steps [10]
   --no-deadlock    do not report a deadlock. This is when no execution can go on after some number of steps.
-                   A single state without a next one is not reported if another execution goes on, as in Apalache
-  --timeout=S      a limit for each query to Z3, in seconds [none]
-  --out-itf=FILE   write a counterexample in the Informal Trace Format
+                   A single state without a next one is not reported if another execution goes on, as in Apalache.
+                   But simulate reports it if no other execution has the same transitions
+  --max-error=N    go on after a violation of an invariant, until there are N of them. Needs --view [1]
+  --view=NAME      with --max-error: an expression about one state. Two violations are only different if it has
+                   another value in one of their states, and one is not reported again with more steps after it
+  --timeout=S      a limit for each query to Z3, in seconds, also --timeout-smt [none]
+  --out-itf=FILE   write a counterexample in the Informal Trace Format. With --max-error, the next ones are in
+                   FILE with 2, 3, ... before the first dot
   --quiet          print only the outcome
+  --max-run=N      only for simulate: the number of sequences of transitions [100]
+  --seed=N         only for simulate: another number gives other sequences [one that is printed]
 
 Exit codes: 0 no error up to the length, 12 a violation or a deadlock,
 75 an unsupported feature, 124 Z3 gave no answer, 255 a mistake in the input.
@@ -70,12 +83,17 @@ fn run() -> i32 {
         length: 10,
         deadlock: true,
         timeout: 0,
+        max_error: 1,
+        view: None,
+        simulate: None,
         quiet: false,
     };
-    let (mut file, mut out, mut main, mut init, mut next) = (None, None, None, None, None);
+    let (mut file, mut out, mut main, mut init, mut next, mut config) = (None, None, None, None, None, None);
+    let mut seed = None;
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
         Some("check") => (),
+        Some("simulate") => opt.simulate = Some(Simulate { runs: 100, seed: 0 }),
         Some("--help" | "-h" | "help") => {
             println!("{HELP}");
             return 0;
@@ -84,7 +102,7 @@ fn run() -> i32 {
             println!("rapalache {} with {}", env!("CARGO_PKG_VERSION"), z3::full_version());
             return 0;
         }
-        _ => usage("Expected the command `check`."),
+        _ => usage("Expected the command `check` or `simulate`."),
     }
     for a in args {
         let (k, v) = a.split_once('=').map_or((a.as_str(), None), |(k, v)| (k, Some(v)));
@@ -98,9 +116,14 @@ fn run() -> i32 {
             "--temporal" => opt.temporal.extend(text().split(',').map(|s| s.trim().to_string())),
             "--observation" => opt.observe.push(text().trim().to_string()),
             "--inductive-invariant" => opt.inductive = Some(text()),
+            "--config" => config = Some(text()),
             "--cinit" => opt.cinit = Some(text()),
             "--length" | "--max-steps" => opt.length = num() as usize,
-            "--timeout" => opt.timeout = num(),
+            "--max-run" if opt.simulate.is_some() => opt.simulate = opt.simulate.map(|s| Simulate { runs: num() as usize, ..s }),
+            "--seed" if opt.simulate.is_some() => seed = Some(num() as u64),
+            "--max-error" => opt.max_error = num() as usize,
+            "--view" => opt.view = Some(text()),
+            "--timeout" | "--timeout-smt" => opt.timeout = num(),
             "--out-itf" => out = Some(text()),
             "--no-deadlock" if matches!(v, None | Some("1" | "true")) => opt.deadlock = false,
             "--quiet" if v.is_none() => opt.quiet = true,
@@ -110,6 +133,16 @@ fn run() -> i32 {
         }
     }
     let file = file.unwrap_or_else(|| usage("Expected a file."));
+    if let Some(s) = &mut opt.simulate {
+        let time = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |t| t.subsec_nanos() as u64);
+        s.seed = seed.unwrap_or_else(time);
+        if s.runs == 0 {
+            usage("--max-run needs a positive number.");
+        }
+        if opt.max_error > 1 || !opt.observe.is_empty() || opt.inductive.is_some() {
+            usage("simulate has no --max-error, --observation or --inductive-invariant.");
+        }
+    }
     if !opt.observe.is_empty() && !opt.inv.is_empty() {
         usage("--observation checks no invariants. Use --inv in a run of its own.");
     }
@@ -119,14 +152,29 @@ fn run() -> i32 {
     if !opt.observe.is_empty() && opt.inductive.is_some() {
         usage("--observation searches for a state, and --inductive-invariant needs none. Use them in two runs.");
     }
+    if opt.max_error == 0 {
+        usage("--max-error needs a positive number.");
+    }
+    if opt.max_error > 1 && opt.view.is_none() {
+        usage("--max-error needs --view, which says when two errors are different.");
+    }
+    if opt.max_error > 1 && (!opt.observe.is_empty() || opt.inductive.is_some()) {
+        usage("--max-error is for the invariants of --inv, without --observation and --inductive-invariant.");
+    }
     let qnt = file.ends_with(".qnt");
     if main.is_some() && !qnt {
         usage("--main is only for .qnt files.");
     }
+    if config.is_some() && qnt {
+        usage("--config is only for the JSON of a TLA+ spec.");
+    }
+    if opt.view.is_some() && qnt {
+        usage("--view is only for JSON files, not for .qnt files.");
+    }
     if qnt {
         return run_qnt(&Spec { file, main, init, next }, &opt, out.as_deref());
     }
-    let module = match std::fs::read_to_string(&file) {
+    let mut module = match std::fs::read_to_string(&file) {
         Ok(s) => ir::read_module(&s),
         Err(e) => return report(Err(ir::Error::Input(format!("Cannot read {file}: {e}"))), &opt, true, None),
     };
@@ -141,6 +189,11 @@ fn run() -> i32 {
             opt.temporal = vec![TEMPORAL.into()];
         }
     }
+    if let (Some(c), Ok(m)) = (config, &mut module) {
+        if let Err(e) = use_config(&c, m, &mut opt, init.is_some() || next.is_some()) {
+            return report(Err(e), &opt, true, None);
+        }
+    }
     opt.init = init.unwrap_or(opt.init);
     opt.next = next.unwrap_or(opt.next);
     let result = module.and_then(|m| check(&m, &opt));
@@ -149,20 +202,75 @@ fn run() -> i32 {
     report(result, &opt, inv, out.as_deref())
 }
 
+/// Reads a configuration file of TLC, and uses it for what the command line does not say.
+fn use_config(file: &str, m: &mut ir::Module, opt: &mut Options, other_names: bool) -> Result<(), ir::Error> {
+    let input = |m: String| Err(ir::Error::Input(m));
+    if m.quint {
+        return input("--config is only for the JSON of a TLA+ spec".into());
+    }
+    let c = match std::fs::read_to_string(file) {
+        Ok(s) => config::parse(&s)?,
+        Err(e) => return input(format!("Cannot read {file}: {e}")),
+    };
+    if c.spec.is_some() && other_names {
+        return input(format!("--init and --next cannot replace the SPECIFICATION of {file}"));
+    }
+    let names = config::configure(&c, m, opt.cinit.as_deref())?;
+    (opt.init, opt.next, opt.cinit) = (names.init, names.next, names.cinit);
+    // --observation checks nothing else.
+    if opt.observe.is_empty() {
+        if opt.inv.is_empty() {
+            opt.inv = c.inv;
+        }
+        if opt.temporal.is_empty() {
+            opt.temporal = c.temporal;
+        }
+        if names.fair && !opt.temporal.is_empty() {
+            return Err(ir::Error::Unsupported("a temporal property with the fairness conditions of SPECIFICATION".into()));
+        }
+    }
+    opt.deadlock &= c.deadlock.unwrap_or(true);
+    if !c.ignored.is_empty() && !opt.quiet {
+        println!("{file}: {} changes nothing here", c.ignored.join(" and "));
+    }
+    Ok(())
+}
+
 /// Prints the outcome for one module, and gives the exit code.
 fn report(result: Result<Outcome, ir::Error>, opt: &Options, inv: bool, out: Option<&str>) -> i32 {
-    let save = |t| {
+    let save_as = |t, n: usize| {
         itf::print(t);
         if let Some(o) = out {
-            match std::fs::write(o, format!("{:#}\n", itf::itf(t))) {
+            let mut path = std::path::PathBuf::from(o);
+            if let (Some(name), true) = (path.file_name().and_then(|n| n.to_str()), n > 1) {
+                let (start, end) = name.split_at(name.find('.').unwrap_or(name.len()));
+                path.set_file_name(format!("{start}{n}{end}"));
+            }
+            let o = path.display();
+            match std::fs::write(&path, format!("{:#}\n", itf::itf(t))) {
                 Ok(()) => println!("The trace is in {o}"),
                 Err(e) => eprintln!("Cannot write {o}: {e}"),
             }
         }
     };
+    let save = |t| save_as(t, 1);
     // What was not checked, for a search that says nothing about errors.
     let only = "Invariants and deadlocks were not checked, because of --observation.";
+    if let (Some(s), Ok(_)) = (opt.simulate, &result) {
+        println!("simulate --seed={} --max-run={}", s.seed, s.runs);
+    }
     match result {
+        Ok(r @ (Outcome::NoError | Outcome::TooShort(_))) if let Some(s) = opt.simulate => {
+            println!("No error in {} random sequences of up to {} transitions. Others were not checked.", s.runs, opt.length);
+            if let Outcome::TooShort(n) = r {
+                println!("None of them went on for more than {n} steps.");
+            }
+            if !inv {
+                println!("Only deadlocks were checked, since there is no --inv.");
+            }
+            println!("The outcome is: NoError (simulation)");
+            0
+        }
         Ok(Outcome::Observed(t, i)) => {
             save(&t);
             println!("The outcome is: Reached ({} holds in the last state)\n{only}", opt.observe[i]);
@@ -201,6 +309,17 @@ fn report(result: Result<Outcome, ir::Error>, opt: &Options, inv: bool, out: Opt
         Ok(Outcome::Violation(t, what)) => {
             save(&t);
             println!("The outcome is: Error ({what})");
+            12
+        }
+        Ok(Outcome::Violations(all, why)) => {
+            for (i, (t, what)) in all.iter().enumerate() {
+                println!("Error {}: {what}", i + 1);
+                save_as(t, i + 1);
+            }
+            if let Some(w) = why {
+                println!("There can be more errors, because the search ended early. {w}");
+            }
+            println!("Found {} error(s)\nThe outcome is: Error", all.len());
             12
         }
         Ok(Outcome::Deadlock(t)) => {
@@ -263,6 +382,7 @@ fn run_qnt(spec: &Spec, opt: &Options, out: Option<&str>) -> i32 {
         let text = match worst {
             0 if !opt.observe.is_empty() => "Reached (in the last of these modules)".into(),
             NOT_REACHED => format!("NotReached (in any of the {} modules that were checked)", codes.len()),
+            0 if opt.simulate.is_some() => format!("NoError (simulation, in all {} modules that were checked)", codes.len()),
             0 => format!("NoError (in all {} modules that were checked)", codes.len()),
             12 => "Error (in the last of these modules)".into(),
             124 => "Unknown (Z3 gave no answer for some of these modules)".into(),

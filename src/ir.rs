@@ -221,6 +221,8 @@ impl Def {
 pub struct Module {
     pub vars: Vec<Rc<str>>,
     pub consts: Vec<Rc<str>>,
+    /// Only for TLA+
+    pub const_types: HashMap<Rc<str>, Ty>,
     pub defs: Vec<Rc<Def>>,
     pub assumes: Vec<E>,
     /// From `quint compile`, so that the names to check are `q::init`, `q::step` and `q::inv`.
@@ -588,7 +590,11 @@ pub fn read_module(src: &str) -> Res<Module> {
     for d in list(m, "declarations")? {
         match text(d, "kind")? {
             "TlaVarDecl" => r.vars.push(text(d, "name")?.into()),
-            "TlaConstDecl" => r.consts.push(text(d, "name")?.into()),
+            "TlaConstDecl" => {
+                let n: Rc<str> = text(d, "name")?.into();
+                r.const_types.insert(n.clone(), parse_type(d["type"].as_str().unwrap_or("Untyped")));
+                r.consts.push(n);
+            }
             "TlaOperDecl" => match read_def(d) {
                 Ok(x) => r.defs.push(x),
                 // Only a definition that is used has to be readable.

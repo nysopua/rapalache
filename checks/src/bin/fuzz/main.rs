@@ -281,6 +281,52 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
             }
         }
     }
+    if result == "violation" && bad.is_none() && o.apalache.is_none() && seed % 2 == 0 {
+        const MOST: usize = 40;
+        let view = &spec.vars[seed as usize / 2 % spec.vars.len()].0;
+        if let Ok(want) = search::count_violations(&spec, length, view) {
+            let mut c = Command::new(&o.bin);
+            c.args(["check", "--quiet", "--timeout=20", "--inv=Inv"]).args(&args).args((!spec.deadlock).then_some("--no-deadlock"));
+            c.args([format!("--view=View_{view}"), format!("--max-error={MOST}")]);
+            let Some(q) = run(&mut c, Duration::from_secs(60)) else { return ("timeout".into(), None) };
+            let text = String::from_utf8_lossy(&q.stdout);
+            // An `assert` can fail after them, which ends the search.
+            let got = text.lines().filter(|l| l.ends_with(": Inv is violated")).count();
+            // The spec can have another form for an observation, so that only this search is refused.
+            let refused = q.status.code() == Some(75);
+            result += if refused { " + refused for a view" } else { " + counts for a view" };
+            if !refused && (q.status.code() != Some(12) || got != want.min(MOST)) {
+                bad = Some(format!("there are {want} violations with another {view}, rapalache: {}", tail(&q.stdout)));
+            }
+        }
+    }
+    // A simulation can miss violations, but what it finds has to be real.
+    if bad.is_none() && o.apalache.is_none() && spec.outside.is_none() && !inductive && spec.prop.is_none() && seed % 4 == 1 {
+        let mut c = Command::new(&o.bin);
+        c.args(["simulate", "--quiet", "--timeout=20", "--inv=Inv", "--max-run=8"]).args((!spec.deadlock).then_some("--no-deadlock"));
+        c.args([format!("--seed={}", seed % 1000), format!("--out-itf={}", itf.display())]).args(&args);
+        let Some(q) = run(&mut c, Duration::from_secs(60)) else { return ("timeout".into(), None) };
+        let text = String::from_utf8_lossy(&q.stdout);
+        let found = match q.status.code() {
+            // A run can end although other executions go on, so only the other direction is certain: a deadlock ends all of them.
+            Some(12) if text.contains("(deadlock)") => {
+                result += " + deadlocks in a simulation";
+                None
+            }
+            Some(0) if matches!(want, Answer::Deadlock(_)) => Some("no run ends in the deadlock".into()),
+            Some(12) => match search::replay(&spec, &trace(&spec, &itf).0, None, true, text.contains("an assert fails")) {
+                Ok(Some(wrong)) => Some(wrong),
+                _ => {
+                    result += " + failures in a simulation";
+                    None
+                }
+            },
+            Some(0 | 75) => None,
+            _ if kind == "empty" => None,
+            _ => Some(tail(&q.stderr)),
+        };
+        bad = found.map(|x| format!("simulate: {x}"));
+    }
     if let (Some(apalache), None, "ok" | "violation" | "deadlock") = (&o.apalache, &bad, got) {
         let out = dir.join(format!("{seed}.out"));
         let ask = |length: usize| {
@@ -341,7 +387,10 @@ fn main() {
                 }
                 let (kind, bad) = check(&o, seed, &dir);
                 let mut c = counts.lock().unwrap();
-                *c.0.entry(kind).or_default() += 1;
+                // The first part is the answer, once for each spec. The others are further comparisons.
+                for k in kind.split(" + ") {
+                    *c.0.entry(k.into()).or_default() += 1;
+                }
                 if let Some(bad) = bad {
                     c.1 += 1;
                     println!("seed {seed}: {bad}");

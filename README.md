@@ -70,16 +70,17 @@ Z3 of your system, or the one in the directory `Z3_LIBRARY_PATH_OVERRIDE`.
 | | |
 |---|---|
 | Values | Booleans, integers, strings, uninterpreted types, tuples, records, finite sets, functions (maps), sequences (lists), variants (sum types), nested in any way |
-| Sets | all operators of TLA+ on finite sets, `SUBSET`, `UNION`, `Cardinality`, `a..b`; `Int` and `Nat` where a witness or a membership test is enough |
+| Sets | all operators of TLA+ on finite sets, `SUBSET`, `UNION`, `Cardinality`, `a..b`; `Int`, `Nat`, and sets such as `Nat \ {0}` where a witness or a membership test is enough |
 | Functions, sequences | `[x \in S \|-> e]`, `[S -> T]`, `EXCEPT`, `DOMAIN`, `SetAsFun`, the operators of `Sequences`, folds, `MkSeq`, `Repeat` |
 | Logic | quantifiers over sets, `CHOOSE`, `IF`, `CASE`, `LET`, operators with parameters, also with type variables, higher-order operators |
 | Actions | `x' = e`, `x' \in S`, `UNCHANGED`, disjunctions, quantifiers, `IF` and `CASE` over actions |
 | Any value | `Gen(n)` (`apalache::generate(n)`) with a name: `\E x \in {Gen(n)}: ...`, `x' = Gen(n)`, or a whole `LET` definition that is not Boolean |
-| Checks | state invariants, action invariants, trace invariants (`Inv(hist)`, about all states so far), inductive invariants, temporal properties, deadlocks, observations, `--cinit`, `ASSUME` |
+| Checks | state invariants, action invariants, trace invariants (`Inv(hist)`, about all states so far), inductive invariants, temporal properties, deadlocks, observations, `--cinit`, `ASSUME`, configuration files of TLC (`--config=FILE`), several violations (`--max-error=N --view=V`), random sequences of transitions (`rapalache simulate`) |
 
 **Not yet:** the elements of `a..b` if nothing limits a or b (as for `n \in Int`), recursive operators, fairness (`weakFair`, `WF_x`)
-and `ENABLED`, `--view`, TLC configuration files, simulation, and reading TLA+ without Apalache.
-rapalache refuses a spec that needs one of these. It also refuses `Gen` inside of another expression, such as `Gen(1) + 1`: Apalache copies some
+and `ENABLED`, reading TLA+ without Apalache.
+rapalache refuses a spec that needs one of these. It also refuses what Apalache ignores in a configuration file although it matters:
+`CONSTRAINT`, `ACTION_CONSTRAINT`, `POSTCONDITION`, fairness with a temporal property, and `[][Next]_v` if `v` does not have all variables. It also refuses `Gen` inside of another expression, such as `Gen(1) + 1`: Apalache copies some
 expressions, so that one `Gen` can have several values there. Write `\E x \in {Gen(1)}: ... x + 1 ...`.
 
 `f[x]` for an x outside of the domain can be any value, and so can `Head(<<>>)`, a `CHOOSE` without a witness, and
@@ -87,6 +88,7 @@ expressions, so that one `Gen` can have several values there. Write `\E x \in {G
 If such a value is a set, a function or a sequence, rapalache tries only a few elements in it. If it finds no violation that way,
 and the result can depend on the other elements, it refuses the spec instead of saying that there is no error. The same holds for `a..b` if a or b is
 such a value. A condition such as `x \in DOMAIN f` before `f[x]` avoids this.
+With `--max-error`, a state with such a value counts once for each value that it can have, and a view with one is refused.
 
 ### Mistakes that Quint sees when it runs a spec
 
@@ -186,7 +188,7 @@ The original is the referee: expected results come from Apalache, never from rap
 - `tests/specs` has specs for mistakes that the random ones did not notice when we put them into the code on purpose.
 - `checks/src/bin/mutants.rs` puts mistakes into a copy of the code, and checks that the tests or the random specs notice each of them.
 
-`scripts/verify.sh` runs the tests and 3000 random specs, and with `--mutants` also the mutants.
+`scripts/verify.sh` runs the tests and 3000 random specs, and with `--mutants` also the mutants. A pull request also runs the mutants on GitHub, in 16 parts.
 
 `goals.json` says how we see that rapalache succeeds, such as how many official examples of Quint give an answer. `scripts/verify.sh --goals` measures it.
 
