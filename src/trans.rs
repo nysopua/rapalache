@@ -199,8 +199,7 @@ fn possible_then(ts: &[&T]) -> E {
     match t {
         T::Cond(e) => and(vec![name_next(e), then(&[])]),
         T::Assign(n, e) => {
-            let d = Def { name: next_name(n), params: vec![], body: name_next(e), recursive: false };
-            let_used(vec![Rc::new(d)], then(&[]))
+            let_used(vec![Def::value(next_name(n), name_next(e))], then(&[]))
         }
         T::AssignIn(n, s) => some(&next_name(n), s, then(&[])),
         T::And(ts) => then(&ts.iter().collect::<Vec<_>>()),
