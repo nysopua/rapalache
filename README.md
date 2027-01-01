@@ -104,7 +104,7 @@ earlier state, so that the steps between them can repeat forever. Six things to 
   comes back to an earlier state, and something still has to happen in one of them, the result is "unsupported". Apalache says "no error" there.
   A larger `--length` can help. A counter that only grows is a common reason, and then there is no way back at all.
   This also counts executions that end before the others do. To find them, rapalache goes through all choices of a step. If there are more than
-  50000, or if they come from an infinite set and their value matters, the result is "unsupported", too.
+  50000, fewer if each of them needs much work, or if they come from an infinite set and a condition reads them, the result is "unsupported", too.
   If at least one execution comes back, "no error" only says that none of those violates the property. That the others are still open is
   part of any search up to some number of steps.
 - A condition about a step, such as `next(x) > x`, can only be in `always(A.orKeep(e))` or `eventually(A.mustChange(e))`, which are `[][A]_e` and

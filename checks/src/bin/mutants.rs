@@ -567,7 +567,7 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "the value from a large set does not matter for whether a step is possible",
         file: "trans",
-        old: "if nonempty(s) && !mentions(&rest, &HashSet::from([next_name(n)])) {",
+        old: "if nonempty(s) && !mentions(&body, &HashSet::from([x.clone()])) {",
         new: "if nonempty(s) {",
     },
     Mutant {

@@ -376,6 +376,13 @@
 # With a way back, there is an execution that could show a violation.
 0 Ends --length=4 --next=Back --temporal=Gets6
 0 Ends --no-deadlock --length=4 --init=Only5 --next=Free --temporal=Moves
+0 Ends --no-deadlock --length=4 --init=Only5 --next=Pick --temporal=Moves
+75 Ends --no-deadlock --length=4 --next=Pick --temporal=Moves
+0 Ends --no-deadlock --length=4 --init=Only5 --next=PickNamed --temporal=Moves
+75 Ends --no-deadlock --length=4 --next=PickNamed --temporal=Moves
+0 Ends --no-deadlock --length=4 --init=Only5 --next=PickNone --temporal=Moves
+75 Ends --no-deadlock --length=4 --next=PickNone --temporal=Moves
 # These hold, but whether a step is possible is not known here.
+75 Ends --no-deadlock --length=4 --init=Near5 --next=Work --temporal=Moves
 75 Ends --no-deadlock --length=4 --init=Near5 --next=Many --temporal=Moves
 75 Ends --no-deadlock --length=4 --init=Only5 --next=Any --temporal=Moves

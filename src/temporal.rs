@@ -373,7 +373,7 @@ const MOST_CHOICES: usize = 50_000;
 ///
 /// A quantifier goes through all elements here, and not only through one that the solver chooses. So there is a limit for all of them.
 pub fn can_fail(e: &mut Engine, body: &E, cur: &State) -> Res<Bool> {
-    e.budget = Some(MOST_CHOICES);
+    e.budget = Some(MOST_CHOICES * CHOICE);
     let r = Part::new(e, body, &None, true, cur, State::new());
     e.budget = None;
     Ok(r?.maybe)

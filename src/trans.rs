@@ -178,26 +178,38 @@ fn possible_then(ts: &[&T]) -> E {
     let then = |first: &[&T]| possible_then(&[first, rest].concat());
     let some = |x: &Rc<str>, s: &E, body: E| {
         let Ty::Set(ty) = &s.ty else { unreachable!("a quantifier needs a set") };
+        // Without a need for the value, this does not go through all elements.
+        if nonempty(s) && !mentions(&body, &HashSet::from([x.clone()])) {
+            return body;
+        }
         op(Ty::Bool, "EXISTS3", vec![name((**ty).clone(), x), name_next(s), body])
     };
     match t {
         T::Cond(e) => and(vec![name_next(e), then(&[])]),
         T::Assign(n, e) => {
             let d = Def { name: next_name(n), params: vec![], body: name_next(e), recursive: false };
-            mk(Ty::Bool, K::Let(vec![Rc::new(d)], then(&[])))
+            let_used(vec![Rc::new(d)], then(&[]))
         }
-        T::AssignIn(n, s) => {
-            let rest = then(&[]);
-            // Without a need for the value, this does not go through all elements.
-            if nonempty(s) && !mentions(&rest, &HashSet::from([next_name(n)])) { rest } else { some(&next_name(n), s, rest) }
-        }
+        T::AssignIn(n, s) => some(&next_name(n), s, then(&[])),
         T::And(ts) => then(&ts.iter().collect::<Vec<_>>()),
         T::Exists(x, s, t) => some(x, s, then(&[t])),
         T::Let(ds, t) => {
             let ds = ds.iter().map(|d| Rc::new(Def { body: name_next(&d.body), ..(**d).clone() })).collect();
-            mk(Ty::Bool, K::Let(ds, then(&[t])))
+            let_used(ds, then(&[t]))
         }
     }
+}
+
+/// LET without the definitions that nothing reads, so that they do not count as a need for a value.
+fn let_used(ds: Vec<Rc<Def>>, body: E) -> E {
+    let mut used: Vec<Rc<Def>> = vec![];
+    for d in ds.into_iter().rev() {
+        let names = HashSet::from([d.name.clone()]);
+        if mentions(&body, &names) || used.iter().any(|u| mentions(&u.body, &names)) {
+            used.insert(0, d);
+        }
+    }
+    if used.is_empty() { body } else { mk(Ty::Bool, K::Let(used, body)) }
 }
 
 /// Does the set always have an element? This only knows some of them, which can have very many.
@@ -206,6 +218,7 @@ fn nonempty(s: &E) -> bool {
         K::IntSet | K::NatSet => true,
         K::Op(o, a) => match &**o {
             "SET_POWERSET" => true,
+            "constant" => nonempty(&a[0]),
             "FUN_SET" => nonempty(&a[1]),
             "SET_ENUM" => !a.is_empty(),
             "SET_UNION2" => a.iter().any(nonempty),

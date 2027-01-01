@@ -24,8 +24,15 @@ None == n' = n + 1 /\ x' \in {i \in {7}: i = x + 2}
 Second == (x = 9 /\ x' = 1 /\ n' = n) \/ (x = 5 /\ x' = 6 /\ n' = n)
 \* Each value will do, so it does not matter that there are so many.
 Free == x = 5 /\ x' = 6 /\ n' \in Int
+Pick == x = 5 /\ x' = 6 /\ \E k \in Int: LET next == k + 1 IN n' = next
+Sets == SUBSET (1..20)
+PickNamed == x = 5 /\ x' = 6 /\ \E s \in Sets: n' = IF 1 \in s THEN n ELSE n + 1
+\* Possible from 5. From 0, there is nothing to choose, and nothing reads the value.
+PickNone == x' = 7 /\ \E k \in {i \in {7}: i = x + 2}: n' = n + 1
 \* Too many choices to try all of them
 Many == x < 6 /\ x' = 6 /\ \E i, j \in 1..300: i + j = x /\ n' = i
+\* Not many choices, but much work for each
+Work == x < 6 /\ x' = 6 /\ (\E i, j \in 1..100: {k \in 1..300: k * i = j + x} /= {}) /\ n' = n
 Any == x = 5 /\ x' \in Int /\ x' > 5 /\ n' = n + 1
 Gets6 == <>(x = 6)
 Gets6OrNone == x = 5 => <>(x = 6)
