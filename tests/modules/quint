@@ -16,6 +16,8 @@ r=$here/recorded/$file$key
 if [ "$command" = parse ]; then
   cp "$r.parse.json" "$out"
   sed "s|@HERE@|$here|g" "$r.map.json" > "$map"
+elif [ "$command" = typecheck ]; then
+  cp "$r.typecheck.json" "$out"
 elif [ -e "$r.json" ]; then
   cat "$r.json"
 elif [ -e "$r.err" ]; then

@@ -71,6 +71,30 @@ pub enum Value {
     Name(&'static str),
 }
 
+/// The mistake in a spec whose ASSUMEs are false
+pub const NO_CONSTANTS: &str = "no values of the constants satisfy the ASSUMEs";
+/// How a violation starts that is not one of a property.
+const ASSERT_FAILS: &str = "an assert fails";
+
+#[derive(Default)]
+struct Mistakes {
+    failed: Vec<Bool>,
+    vague: Vec<Bool>,
+}
+
+impl Mistakes {
+    /// How many there are so far
+    fn count(&self) -> (usize, usize) {
+        (self.failed.len(), self.vague.len())
+    }
+    /// Those after the first ones only matter if the parts before them hold.
+    fn only_if(&mut self, (f, v): (usize, usize), before: &[Bool]) {
+        for x in self.failed[f..].iter_mut().chain(&mut self.vague[v..]) {
+            *x = and(before.iter().cloned().chain([x.clone()]));
+        }
+    }
+}
+
 struct Run<'a> {
     opt: &'a Options,
     /// The invariants are known to hold in the first state, because `init` is one of them.
@@ -90,6 +114,9 @@ struct Run<'a> {
     way_back: bool,
     /// See `check_once`.
     ends: bool,
+    /// For a transition with an `assert`, which comes from Quint: when it fails, and when a part that is evaluated needs something
+    /// that is not specified. Then `quint run` stops, even if a later part makes the transition impossible.
+    mistakes: Option<Mistakes>,
     /// During a question about loops: when the last state is the same as each of the earlier ones.
     loops: Vec<Bool>,
 }
@@ -155,6 +182,7 @@ fn check_inductive(m: &Module, opt: &Options, name: &str) -> Res<Outcome> {
     let r = check_bounded(m, &Options { length: 0, deadlock: true, ..base.clone() }, false)?;
     match r {
         Outcome::NoError | Outcome::TooShort(_) => (),
+        Outcome::Violation(t, i) if i.starts_with(ASSERT_FAILS) => return Ok(Outcome::Violation(t, i)),
         Outcome::Violation(t, _) => return Ok(Outcome::Violation(t, "the inductive invariant does not hold at the start".into())),
         r => return Ok(r),
     }
@@ -166,10 +194,14 @@ fn check_inductive(m: &Module, opt: &Options, name: &str) -> Res<Outcome> {
         )),
         e => e,
     };
-    let start = Options { init: name.to_string(), ..base };
+    // `inductive` only says here that `init` is the invariant.
+    let start = Options { init: name.to_string(), inductive: Some(name.to_string()), ..base };
     log("Does each step keep the inductive invariant?");
     match check_bounded(m, &Options { length: 1, ..start.clone() }, true).map_err(from)? {
         Outcome::NoError | Outcome::TooShort(_) => (),
+        Outcome::Violation(t, i) if i.starts_with(ASSERT_FAILS) => {
+            return Ok(Outcome::Violation(t, format!("{i}. Maybe no execution reaches this state")));
+        }
         Outcome::Violation(t, _) => {
             let why = "a step breaks the inductive invariant. Maybe no execution reaches the state before it";
             return Ok(Outcome::Violation(t, why.into()));
@@ -279,10 +311,11 @@ fn check_once(m: &Module, opt: &Options, assumed: bool, strict: bool, ends: bool
     solver.set_params(&p).map_err(|e| Error::Input(format!("Z3 refuses its parameters: {e:?}")))?;
     let mut r = Run {
         opt, assumed, e: Engine::default(), solver, path: vec![], vars: m.vars.clone(), consts: m.consts.clone(),
-        vague_states: None, vague_inv: None, no_loop: None, way_back: true, ends, loops: vec![],
+        vague_states: None, vague_inv: None, no_loop: None, mistakes: None, way_back: true, ends, loops: vec![],
     };
     r.e.variants = m.variants();
     r.e.strict = strict;
+    (r.e.asserted, r.e.eager) = (prep.asserted, prep.eager);
 
     let result = r.search(cinit, &assumes, &init, &next, &invs, &props);
     // A violation is real (see `Engine::cut`), but without one, there can be others that need the values that are missing.
@@ -295,7 +328,9 @@ fn check_once(m: &Module, opt: &Options, assumed: bool, strict: bool, ends: bool
         Some(place) => unsupported(format!(
             "a set, a function or a sequence that TLA+ does not specify, if the result depends on it. \
              It is f[x] for an x outside of the domain, Head(<<>>), a CHOOSE without a witness, or a..b with such a number. \
-             It matters for {place}. A condition before it helps, such as x \\in DOMAIN f (in Quint: f.keys().contains(x))"
+             For Quint, it can also be a place that is not there, in set, setBy, replaceAt, slice, tail or range, or an assert that fails. \
+             It matters for {place}. A condition before it helps, such as x \\in DOMAIN f (in Quint: f.keys().contains(x)). \
+             To add a key to a map in Quint, use put"
         )),
         None => match r.no_loop {
             Some(name) => unsupported(format!(
@@ -373,7 +408,7 @@ impl Run<'_> {
         }
         match self.ask(&Bool::from_bool(true), None) {
             Query::Yes(_) => (),
-            Query::No => return input("no values of the constants satisfy the ASSUMEs"),
+            Query::No => return input(NO_CONSTANTS),
             Query::Unknown(w) => return Ok(Outcome::Unknown(w)),
         }
 
@@ -669,7 +704,34 @@ impl Run<'_> {
             self.e.next = State::new();
             self.e.vague_next.clear();
             let cuts = self.e.cut.len();
-            let (mut cond, mut vague) = self.watch_exec(tr, &None)?;
+            // In the first state of an induction, an `assert` is a part of the invariant like any other.
+            self.e.trust = step == 0 && self.opt.inductive.as_ref() == Some(&self.opt.init);
+            self.mistakes = (!self.e.trust && tr.has_assert()).then(Mistakes::default);
+            let executed = self.watch_exec(tr, &None);
+            if std::mem::take(&mut self.e.trust) {
+                self.e.forget_constants();
+            }
+            let (mut cond, mut vague) = executed?;
+            if let Some(m) = self.mistakes.take() {
+                let failed = or(m.failed);
+                match self.ask(&failed, None) {
+                    Query::No => (),
+                    Query::Yes(t) if self.opt.observe.is_empty() => {
+                        let place = if step == 0 { "at the start" } else { "in the step after the last state" };
+                        return Ok(Err(Outcome::Violation(*t, format!("{ASSERT_FAILS} {place}"))));
+                    }
+                    // A search for an observation reports no mistakes. It goes on where no `assert` fails, and then it cannot
+                    // say that nothing reaches the observation.
+                    Query::Yes(_) => {
+                        cond = and([cond, not(&failed)]);
+                        self.vague_states.get_or_insert(format!("step {step}, where {ASSERT_FAILS}"));
+                    }
+                    Query::Unknown(w) => return Ok(Err(Outcome::Unknown(w))),
+                }
+                if let Err(o) = self.note(&or(m.vague), true, || format!("step {step}, next to an assert")) {
+                    return Ok(Err(o));
+                }
+            }
             if self.e.strict {
                 // So the states never depend on such a value.
                 cond = and([cond, not(&std::mem::replace(&mut vague, Bool::from_bool(false)))]);
@@ -789,20 +851,44 @@ impl Run<'_> {
         Ok((r?, vague))
     }
 
+    /// Evaluates a part of a transition, and remembers when it needs something that is not specified.
+    fn part<R>(&mut self, f: impl FnOnce(&mut Engine) -> Res<R>) -> Res<(R, Bool)> {
+        let (r, vague) = self.e.watch(f)?;
+        self.e.note(vague.clone());
+        if let Some(m) = &mut self.mistakes {
+            m.vague.push(vague.clone());
+        }
+        Ok((r, vague))
+    }
+
+    /// Remembers when an `assert` in a part of a transition fails.
+    fn mistake(&mut self, fails: impl FnOnce(&mut Engine) -> Res<Bool>) -> Res<()> {
+        if self.mistakes.is_some() {
+            let (f, _) = self.e.watch(fails)?;
+            // Without the elements that are missing, this may not be real.
+            let whole = and(self.e.cut.iter().map(not));
+            self.mistakes.as_mut().unwrap().failed.push(and([f, whole]));
+        }
+        Ok(())
+    }
+
     /// Executes a transition: sets the next values, and returns the condition under which it is possible.
     fn exec(&mut self, tr: &T, env: &Env) -> Res<Bool> {
         match tr {
-            T::Cond(e) => self.e.holds(e, env, false, true),
+            T::Cond(e) => {
+                self.mistake(|f| f.fails(e, env))?;
+                Ok(self.part(|x| x.holds(e, env, false, true))?.0)
+            }
             T::Assign(v, x) => {
-                let (c, vague) = self.e.watch(|e| e.eval(x, env))?;
-                self.e.note(vague.clone());
+                self.mistake(|e| e.fails(x, env))?;
+                let (c, vague) = self.part(|e| e.eval(x, env))?;
                 self.e.next.insert(v.clone(), c);
                 self.e.vague_next.insert(v.clone(), vague);
                 Ok(Bool::from_bool(true))
             }
             T::AssignIn(v, s) => {
-                let (c, vague) = self.e.watch(|e| e.pick(s, env))?;
-                self.e.note(vague.clone());
+                self.mistake(|e| e.fails(s, env))?;
+                let (c, vague) = self.part(|e| e.pick(s, env))?;
                 let Some((c, g)) = c else { return Ok(Bool::from_bool(false)) };
                 self.e.next.insert(v.clone(), c);
                 self.e.vague_next.insert(v.clone(), vague);
@@ -811,7 +897,11 @@ impl Run<'_> {
             T::And(ts) => {
                 let (mut r, mut vague) = (vec![], vec![]);
                 for x in ts {
+                    let before = self.mistakes.as_ref().map(Mistakes::count);
                     let (b, v) = self.watch_exec(x, env)?;
+                    if let Some((m, before)) = self.mistakes.as_mut().zip(before) {
+                        m.only_if(before, &r);
+                    }
                     vague.push((b.clone(), v));
                     if b.as_bool() == Some(false) {
                         self.e.note(vague_junction(true, &vague));
@@ -823,18 +913,26 @@ impl Run<'_> {
                 Ok(and(r))
             }
             T::Exists(x, s, body) => {
-                let (c, vague) = self.e.watch(|e| e.pick(s, env))?;
-                self.e.note(vague.clone());
+                self.mistake(|e| e.fails(s, env))?;
+                let (c, vague) = self.part(|e| e.pick(s, env))?;
                 let Some((c, g)) = c else { return Ok(Bool::from_bool(false)) };
                 if g.as_bool() == Some(false) {
                     return Ok(g);
                 }
                 // A next value that comes from x is as vague as x.
+                let before = self.mistakes.as_ref().map(Mistakes::count);
                 let (b, v) = self.watch_exec(body, &bind_vague(env, x, c, vague))?;
+                if let Some((m, before)) = self.mistakes.as_mut().zip(before) {
+                    m.only_if(before, &[g.clone()]);
+                }
                 self.e.note(and([g.clone(), v]));
                 Ok(and([g, b]))
             }
-            T::Let(ds, body) => self.exec(body, &bind_defs(env, ds)),
+            T::Let(ds, body) => {
+                let env = bind_defs(env, ds);
+                self.mistake(|e| e.fails_first(ds, &env))?;
+                self.exec(body, &env)
+            }
         }
     }
 }

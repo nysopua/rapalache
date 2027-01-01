@@ -69,11 +69,18 @@ fn always_is_an_invariant() {
             let op = |o: &str, args: Vec<J>| json!({"type": "Bool", "kind": "OperEx", "oper": o, "args": args});
             let body = d["body"].take();
             d["name"] = json!("Always");
-            d["body"] = op("GLOBALLY", vec![body.clone()]);
-            declarations.push(d.clone());
-            d["name"] = json!("AlwaysStep");
-            d["body"] = op("GLOBALLY", vec![op("STUTTER", vec![body, all])]);
-            declarations.push(d);
+            let quint = !d["expr"].is_null();
+            if quint {
+                d["expr"] = json!({"id": "always", "kind": "app", "opcode": "always", "args": [d["expr"].take()]});
+                declarations.push(d);
+                j["types"][json!("always").to_string()] = json!({"type": {"kind": "bool"}});
+            } else {
+                d["body"] = op("GLOBALLY", vec![body.clone()]);
+                declarations.push(d.clone());
+                d["name"] = json!("AlwaysStep");
+                d["body"] = op("GLOBALLY", vec![op("STUTTER", vec![body, all])]);
+                declarations.push(d);
+            }
             let file = tmp.join("spec.json");
             std::fs::write(&file, j.to_string()).unwrap();
             let run = |property: &str| {
