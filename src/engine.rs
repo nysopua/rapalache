@@ -9,7 +9,7 @@
 //! constrain the solver by accident.
 
 use crate::ir::*;
-use crate::prep::{has_assert, mentions, ANY, ASSERT, FOLD_RIGHT, RANGE, REPLACE, SLICE, TAIL};
+use crate::prep::{has_assert, mentions, ANY, ASSERT, FOLD_RIGHT, QUOTIENT, RANGE, REMAINDER, REPLACE, SLICE, TAIL};
 use crate::trans::ONE_ARM;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
@@ -53,8 +53,9 @@ enum Slot {
     /// With the condition under which it is vague
     Cell(Id, Bool),
     /// A LET definition, which is translated when it is first used.
-    /// With the result goes the condition under which it is vague (see `Engine::vague`). The last one is for `Engine::fails`.
-    Lazy(E, Env, OnceCell<(Id, Bool)>, OnceCell<Bool>),
+    /// With the result goes the condition under which it is vague (see `Engine::vague`). The others are for `Engine::fails` and
+    /// `is_constant`.
+    Lazy(E, Env, OnceCell<(Id, Bool)>, OnceCell<Bool>, OnceCell<bool>),
 }
 pub struct Bind {
     name: Rc<str>,
@@ -73,7 +74,7 @@ pub fn bind_vague(env: &Env, name: &Rc<str>, id: Id, vague: Bool) -> Env {
 pub fn bind_defs(env: &Env, defs: &[Rc<Def>]) -> Env {
     let mut env = env.clone();
     for d in defs {
-        let slot = Slot::Lazy(d.body.clone(), env.clone(), OnceCell::new(), OnceCell::new());
+        let slot = Slot::Lazy(d.body.clone(), env.clone(), OnceCell::new(), OnceCell::new(), OnceCell::new());
         env = Some(Rc::new(Bind { name: d.name.clone(), slot, next: env }));
     }
     env
@@ -97,6 +98,31 @@ fn definition(env: &Env, name: &str) -> Option<(E, Env)> {
         Slot::Lazy(x, env, ..) => Some((x.clone(), env.clone())),
         Slot::Cell(..) => None,
     }
+}
+
+/// Is the value known without the variables, and without the element that a quantifier is about?
+fn is_constant(e: &E, env: &Env) -> bool {
+    match &e.k {
+        K::Name(n) => match slot(env, n) {
+            Some(Slot::Lazy(e, env, .., known)) => *known.get_or_init(|| is_constant(e, env)),
+            _ => false,
+        },
+        K::Op(_, a) => a.iter().all(|x| is_constant(x, env)),
+        K::Let(ds, b) => is_constant(b, &bind_defs(env, ds)),
+        _ => true,
+    }
+}
+
+/// How `/` and `%` of Quint round if a number is negative. Its checkers do not agree on it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Rounding {
+    /// So that the rest is not negative.
+    #[default]
+    Apalache,
+    /// As in `quint run`
+    ToZero,
+    /// As in TLC, where `%` with a negative divisor is an error
+    Down,
 }
 
 /// How many elements of `Engine::pool` there are for each type. More of them find more violations, but take more time.
@@ -163,6 +189,9 @@ pub struct Engine {
     pub asserted: HashSet<Rc<str>>,
     /// See `Prep::eager`
     pub eager: HashSet<Rc<str>>,
+    pub rounding: Rounding,
+    /// The other ways to round that can change a value in this spec
+    pub other_rounding: HashSet<Rounding>,
     /// Takes an `assert` for the condition in it.
     pub trust: bool,
     /// Whether there was such a value that can matter.
@@ -1541,6 +1570,46 @@ impl Engine {
         Ok(if big { r.simplify() } else { r })
     }
 
+    /// `/` or `%` of Quint. `constant` says that a and b read no variable.
+    fn divide(&mut self, quotient: bool, a: &Int, b: &Int, constant: impl Fn() -> bool) -> Res<Int> {
+        let rest = self.arith("MOD", a, b)?;
+        let r = if quotient { self.arith("DIV", a, b)? } else { rest.clone() };
+        let mut negative = |x: &Int| match self.limits(x) {
+            Some((Some(low), _)) if low >= 0 && !self.is_unlimited(x) => t(false),
+            _ => self.compare("LT", x, &Int::from_i64(0)),
+        };
+        let (a_neg, b_neg) = (negative(a), negative(b));
+        if !quotient && self.rounding == Rounding::Down {
+            // TLC stops.
+            self.note(b_neg.clone());
+        }
+        let inexact = not(&eq_int(&rest, &Int::from_i64(0)));
+        let possible = |x: &Bool| x.as_bool() != Some(false);
+        let differ = and([inexact.clone(), a_neg.clone()]);
+        if possible(&differ) {
+            self.other_rounding.insert(Rounding::ToZero);
+            if constant() && differ.simplify().as_bool() != Some(false) {
+                // Apalache computes some of these before its search, and then it rounds to 0. A guess which ones would miss mistakes.
+                return unsupported(format!("{a} divided by {b}, which Apalache rounds in two ways. Write the result as a number"));
+            }
+        }
+        if possible(&b_neg) && (!quotient || possible(&inexact)) {
+            self.other_rounding.insert(Rounding::Down);
+        }
+        let other = match self.rounding {
+            Rounding::ToZero => differ,
+            Rounding::Down => and([inexact, b_neg.clone()]),
+            Rounding::Apalache => return Ok(r),
+        };
+        let one = Int::from_i64(1);
+        let (plus, minus) = if quotient {
+            (self.arith("PLUS", &r, &one)?, self.arith("MINUS", &r, &one)?)
+        } else {
+            (self.arith("MINUS", &r, b)?, self.arith("PLUS", &r, b)?)
+        };
+        Ok(ite_int(&other, &ite_int(&b_neg, &minus, &plus), &r))
+    }
+
     fn fresh_int(&mut self, prefix: &str, known: Known) -> Int {
         let c = Int::fresh_const(prefix);
         self.known.insert(c.clone(), known);
@@ -1715,7 +1784,7 @@ impl Engine {
                         self.note(v.clone());
                         Ok(*id)
                     }
-                    Slot::Lazy(x, env, cache, _) => {
+                    Slot::Lazy(x, env, cache, ..) => {
                         if cache.get().is_none() {
                             let r = self.watch(|e| e.eval(x, env))?;
                             let _ = cache.set(r);
@@ -1784,6 +1853,11 @@ impl Engine {
             ("PLUS" | "MINUS" | "MULT" | "DIV" | "MOD" | "POW", [x, y]) => {
                 let (x, y) = (self.integer(x, env)?, self.integer(y, env)?);
                 let r = self.arith(o, &x, &y)?;
+                self.add(V::I(r))
+            }
+            (QUOTIENT | REMAINDER, [x, y]) => {
+                let (x, y) = (self.integer(x, env)?, self.integer(y, env)?);
+                let r = self.divide(o == QUOTIENT, &x, &y, || is_constant(e, env))?;
                 self.add(V::I(r))
             }
             ("UNARY_MINUS", [x]) => {
@@ -2279,7 +2353,7 @@ impl Engine {
             K::Op(o, a) => (&**o, &a[..]),
             // A definition is evaluated where it is used.
             K::Name(n) => match slot(env, n) {
-                Some(Slot::Lazy(d, env, _, known)) => {
+                Some(Slot::Lazy(d, env, _, known, _)) => {
                     if known.get().is_none() {
                         let _ = known.set(self.fails(d, env)?);
                     }

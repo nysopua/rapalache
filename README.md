@@ -96,6 +96,20 @@ such a value. A condition such as `x \in DOMAIN f` before `f[x]` avoids this.
 - `set` and `setBy` for a key that the map does not have, `replaceAt` and `slice` for a place that the list does not have, `tail` of an empty list, and
   `range(5, 2)`: if the result can depend on one of them, rapalache refuses the spec. To add a key to a map, use `put`.
 
+### What the checkers for Quint do not agree on
+
+- **`/` and `%` with a negative number.** `-7 / 2` is -3 in `quint run` and -4 in TLC. `7 / -2` is -4 in TLC and -3 in the others. Apalache says -4 for
+  `x / 2` with x = -7. If a spec can have such a division, rapalache checks it once for each way to round. So "no error" holds for all of them. If only one
+  way gives a violation, the result says which one. An observation has to be reached for each of them.
+  `7 % -2`, where TLC stops, is refused if the result depends on it. A division of two constants such as `-7 / 2` is always refused, since Apalache rounds
+  only some of them to 0. Write the result as a number. Apalache also takes some expressions with a variable for a constant, such as `(x * 0 - 7) / 2`. This is not covered.
+  In TLA+, `\div` and `%` are only as in Apalache, see below.
+- **`nondet` in a value**, such as an invariant or the condition of an `if`. `quint run` picks one element, and Apalache and TLC ask if there is one
+  that makes the value true. So "no error" could hide that the other elements break it. This is refused. Use `nondet` in an action, where each element
+  is a step of its own, or write `S.exists(x => ...)`.
+- **`orKeep` and `mustChange` with other values than variables.** `Set(x, y)` and `x + y` stay the same if x and y swap their values, and then
+  `always(A.orKeep(Set(x, y)))` allows a step that `A` does not. This is refused. Write a tuple, as in `orKeep((x, y))`.
+
 ### Quint modules
 
 `quint compile` 0.35.1 loses two things when one module uses another one. rapalache asks `quint typecheck` for them:
