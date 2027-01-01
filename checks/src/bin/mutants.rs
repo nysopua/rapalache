@@ -1212,6 +1212,66 @@ const MUTANTS: &[Mutant] = &[
         old: "a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.matches(b, at)) && r.matches(s, at)",
         new: "a.len() == b.len() && a.iter().zip(b).take(1).all(|(a, b)| a.matches(b, at)) && (s.is_known() || r.matches(s, at))",
     },
+    Mutant {
+        name: "Gen can be inside of any expression",
+        file: "prep",
+        old: r#"self.named_gen(&e)?;"#,
+        new: r#""#,
+    },
+    Mutant {
+        name: "an argument with Gen has one value",
+        file: "prep",
+        old: r#"if has_gen(&a) {"#,
+        new: r#"if false {"#,
+    },
+    Mutant {
+        name: "a Boolean LET with Gen has one value",
+        file: "prep",
+        old: r#"v.ty == Ty::Bool && has_gen(&v)"#,
+        new: r#"false"#,
+    },
+    Mutant {
+        name: "Gen can be in the condition of IF",
+        file: "prep",
+        old: r#"[c, x, y]) if !has_gen(c)"#,
+        new: r#"[_, x, y])"#,
+    },
+    Mutant {
+        name: "Gen can be inside of a LET definition",
+        file: "prep",
+        old: r#"!has_gen(&d.body) || is_gen(&d.body)"#,
+        new: r#"true"#,
+    },
+    Mutant {
+        name: "a key of Gen has two values",
+        file: "engine",
+        old: r#"ps.push((k, v, and(c)));"#,
+        new: r#"ps.push((k, v, c[0].clone()));"#,
+    },
+    Mutant {
+        name: "Gen gives no empty sequence",
+        file: "engine",
+        old: r#"self.side.push(and([len.ge(Int::from_i64(0)), len.le(&all)]));"#,
+        new: r#"self.side.push(and([len.ge(Int::from_i64(1)), len.le(&all)]));"#,
+    },
+    Mutant {
+        name: "Gen gives only full sets",
+        file: "engine",
+        old: r#"(0..n).map(|_| Ok((self.generate(t, n)?, Bool::fresh_const("gen")))).collect::<Res<Vec<_>>>()?"#,
+        new: r#"(0..n).map(|_| Ok((self.generate(t, n)?, crate::engine::t(true)))).collect::<Res<Vec<_>>>()?"#,
+    },
+    Mutant {
+        name: "a sequence of Gen has any length",
+        file: "engine",
+        old: r#"self.side.push(and([len.ge(Int::from_i64(0)), len.le(&all)]));"#,
+        new: r#"self.side.push(len.ge(Int::from_i64(0)));"#,
+    },
+    Mutant {
+        name: "a variant of Gen has any tag",
+        file: "engine",
+        old: r#"self.side.push(or(is));"#,
+        new: r#"let _ = is;"#,
+    },
 ];
 
 const FAST: [&str; 5] = ["--release", "--config", "profile.release.debug=0", "--config", "profile.release.opt-level=1"];

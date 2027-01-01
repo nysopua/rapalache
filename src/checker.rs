@@ -3,7 +3,7 @@
 
 use crate::engine::*;
 use crate::ir::*;
-use crate::prep::{has_prime, Prep};
+use crate::prep::{has_gen, has_prime, Prep};
 use crate::temporal::{can_fail, is_temporal, Property, Search, Which};
 use crate::trans::{possible, transitions, T};
 use std::cell::RefCell;
@@ -229,6 +229,9 @@ fn check_inductive(m: &Spec, opt: &Options, name: &str) -> Res<Outcome> {
     if has_prime(&body) {
         return input(format!("the inductive invariant {name} mentions the next state"));
     }
+    if has_gen(&body) {
+        return unsupported(format!("Gen in the inductive invariant {name}"));
+    }
     let mut action = false;
     for i in &opt.inv {
         let body = prep.operator(i)?;
@@ -332,6 +335,10 @@ fn check_once(m: &Spec, opt: &Options, assumed: bool, strict: bool, ends: bool) 
     let next = prep.operator(&opt.next)?;
     let next = transitions(&next, &m.vars, &opt.next)?;
     let assumes = m.assumes.iter().map(|a| prep.expr(a)).collect::<Res<Vec<_>>>()?;
+    // An ASSUME that holds for some value only says nothing.
+    if assumes.iter().any(|a| has_gen(a)) {
+        return unsupported("Gen in an ASSUME");
+    }
     let mut invs = vec![];
     let observe = opt.observe.iter().enumerate().map(|(i, n)| (n, Some(i)));
     for (n, observes) in opt.inv.iter().map(|n| (n, None)).chain(observe) {
@@ -363,6 +370,9 @@ fn check_once(m: &Spec, opt: &Options, assumed: bool, strict: bool, ends: bool) 
         let e = prep.property(n)?;
         if e.ty != Ty::Bool {
             return input(format!("the temporal property {n} is not Boolean"));
+        }
+        if has_gen(&e) {
+            return unsupported(format!("Gen in the temporal property {n}"));
         }
         props.push(Property::new(n, &e, &names)?);
     }
