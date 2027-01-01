@@ -699,3 +699,34 @@
 75 GenerateInside --next=NextMinus --length=1
 75 GenerateInside --next=NextUnion --length=1
 75 GenerateInside --next=NextUnchanged --length=1
+# Trace invariants
+0 Traces --length=3 --inv=FirstOk
+0 Traces --length=3 --inv=LenOk
+0 Traces --length=3 --inv=StepOk
+0 Traces --length=3 --inv=SeenOk
+0 Traces --length=3 --inv=SubSeqOk
+0 Traces --length=3 --inv=SumOk
+0 Traces --length=3 --inv=MapOk
+12 Traces --length=3 --inv=LenBad
+12 Traces --length=3 --inv=StepBad
+12 Traces --length=3 --inv=BackBad
+12 Traces --length=3 --inv=SeenBad
+12 Traces --length=3 --inv=SumBad
+12 Traces --length=3 --inv=StillBad
+12 Traces --length=3 --inv=GenBad
+12 Traces --length=3 --inv=SumBad,LenOk
+12 Traces --next=Stop --length=3 --inv=LenOk
+12 Traces --next=Stop --length=3 --inv=SeenOk
+# h[5] does not exist, so it can be any value (see Unspecified). Apalache says 0.
+12 Traces --length=3 --inv=OutsideBad
+255 Traces --length=3 --inv=Variable
+255 Traces --length=3 --inv=Part
+255 Traces --length=3 --inv=WrongType
+255 Traces --length=3 --inv=NoSeq
+255 Traces --length=3 --inv=Two
+# Not for Apalache: an inductive invariant starts anywhere, so there is no history
+75 Traces --inductive-invariant=Ind --inv=LenOk
+255 Traces --length=3 --observation=LenOk
+# Apalache crashes here. By hand: N is 2 or 3, and x grows by N
+12 TracesConstant --cinit=CInit --length=3 --inv=Bad
+0 TracesConstant --cinit=CInit --length=3 --inv=Ok

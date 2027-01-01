@@ -156,7 +156,13 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
         Err(Stop::Unspecified | Stop::Outside) => return ("unspecified".into(), None),
         Err(Stop::Assert) => unreachable!("only the steps of `search` have an assert"),
     };
-    let json = ir::module(&spec, obs.as_ref()).to_string();
+    let history = match seed / 7 % 5 {
+        _ if obs.is_some() || inductive || spec.prop.is_some() => ir::History::No,
+        0 => ir::History::Last,
+        1 => ir::History::All,
+        _ => ir::History::No,
+    };
+    let json = ir::module(&spec, obs.as_ref(), history).to_string();
     let (file, itf) = (dir.join(format!("{seed}.json")), dir.join(format!("{seed}.itf.json")));
     std::fs::write(&file, &json).unwrap();
     let args = [format!("--length={length}"), file.display().to_string()];

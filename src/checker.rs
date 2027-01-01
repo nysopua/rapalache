@@ -142,6 +142,8 @@ struct Inv {
     action: bool,
     /// It is the negation of this observation.
     observes: Option<usize>,
+    /// For a trace invariant: its parameter, and the fields of the records, which are the variables
+    trace: Option<(Rc<str>, Vec<Rc<str>>)>,
 }
 
 struct Enabled {
@@ -234,6 +236,9 @@ fn check_inductive(m: &Spec, opt: &Options, name: &str) -> Res<Outcome> {
     }
     let mut action = false;
     for i in &opt.inv {
+        if prep.trace_invariant(i)?.is_some() {
+            return unsupported(format!("the trace invariant {i} together with an inductive invariant, which knows no history"));
+        }
         let body = prep.operator(i)?;
         action |= has_prime(&body);
     }
@@ -331,6 +336,8 @@ fn check_once(m: &Spec, opt: &Options, assumed: bool, strict: bool, ends: bool) 
     };
     let names: HashSet<_> = m.vars.iter().cloned().collect();
     let init = prep.operator(&opt.init)?;
+    let mut types = HashMap::new();
+    types_in(&init, &names, &mut types);
     let init = transitions(&prep.prime_names(&init, &names), &m.vars, &opt.init)?;
     let next = prep.operator(&opt.next)?;
     let next = transitions(&next, &m.vars, &opt.next)?;
@@ -342,7 +349,11 @@ fn check_once(m: &Spec, opt: &Options, assumed: bool, strict: bool, ends: bool) 
     let mut invs = vec![];
     let observe = opt.observe.iter().enumerate().map(|(i, n)| (n, Some(i)));
     for (n, observes) in opt.inv.iter().map(|n| (n, None)).chain(observe) {
-        let mut e = prep.operator(n)?;
+        let trace = if observes.is_none() { prep.trace_invariant(n)? } else { None };
+        let (mut e, trace) = match trace {
+            Some((p, ty, e)) => (e, Some((p, history_fields(n, &ty, m, &types)?))),
+            None => (prep.operator(n)?, None),
+        };
         if e.ty != Ty::Bool {
             return input(format!("the {} {n} is not Boolean", if observes.is_some() { "observation" } else { "invariant" }));
         }
@@ -361,7 +372,7 @@ fn check_once(m: &Spec, opt: &Options, assumed: bool, strict: bool, ends: bool) 
         for body in parts {
             let mut vars = HashSet::new();
             names_in(&body, &names, &mut vars);
-            invs.push(Inv { name: n.clone(), action: has_prime(&body), body, vars, observes });
+            invs.push(Inv { name: n.clone(), action: has_prime(&body), body, vars, observes, trace: trace.clone() });
         }
     }
 
@@ -438,6 +449,37 @@ fn split_and(e: &E, out: &mut Vec<E>) {
         Some(("AND", a)) if !a.is_empty() => a.iter().for_each(|x| split_and(x, out)),
         _ => out.push(e.clone()),
     }
+}
+
+/// The types of the variables that `e` reads.
+fn types_in(e: &E, vars: &HashSet<Rc<str>>, out: &mut HashMap<Rc<str>, Ty>) {
+    match &e.k {
+        K::Name(n) if vars.contains(n) => {
+            out.insert(n.clone(), e.ty.clone());
+        }
+        K::Op(_, a) => a.iter().for_each(|x| types_in(x, vars, out)),
+        K::Let(ds, b) => {
+            ds.iter().for_each(|d| types_in(&d.body, vars, out));
+            types_in(b, vars, out);
+        }
+        _ => (),
+    }
+}
+
+/// The parameter of a trace invariant is a sequence of records that have a field for each variable.
+fn history_fields(inv: &str, ty: &Ty, m: &Module, types: &HashMap<Rc<str>, Ty>) -> Res<Vec<Rc<str>>> {
+    let fields: Option<Vec<Rc<str>>> = match ty {
+        Ty::Seq(r) => match &**r {
+            Ty::Rec(fs) if fs.len() == m.vars.len() => {
+                let same = |(f, t): &(String, Ty)| m.vars.iter().find(|v| ***v == **f && types.get(*v).is_none_or(|u| u == t)).cloned();
+                fs.iter().map(same).collect()
+            }
+            _ => None,
+        },
+        _ => None,
+    };
+    let why = || Error::Input(format!("the parameter of the trace invariant {inv} has to be a sequence of records with all variables, and no other fields"));
+    fields.ok_or_else(why)
 }
 
 fn names_in(e: &E, vars: &HashSet<Rc<str>>, out: &mut HashSet<Rc<str>>) {
@@ -859,12 +901,16 @@ impl Run<'_> {
             self.e.watch(|e| e.holds(&inv.body, &None, true, true))
         } else {
             // A step that leaves all variables of the invariant alone cannot break it.
-            if step > 0 && inv.vars.iter().all(|v| old.get(v) == next.get(v)) {
+            if step > 0 && inv.trace.is_none() && inv.vars.iter().all(|v| old.get(v) == next.get(v)) {
                 return Ok(Ok(()));
             }
             self.e.cur = next.clone();
             self.e.next = State::new();
-            self.e.watch(|e| e.holds(&inv.body, &None, true, true))
+            let env = inv.trace.as_ref().and_then(|(p, fields)| {
+                let states: Vec<&State> = self.path.iter().chain([next]).collect();
+                bind(&None, p, self.e.history(&states, fields))
+            });
+            self.e.watch(|e| e.holds(&inv.body, &env, true, true))
         };
         self.e.cur = old;
         self.e.next = State::new();

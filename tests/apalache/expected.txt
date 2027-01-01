@@ -124,3 +124,5 @@
 0 Bug2973 --length=1 --init=InitSameArgs
 12 Bug3158 --length=0 --inv=Inv
 12 TestGen --length=1 --init=Prepare --next=Test --inv=Assertion
+0 Invariants --inv=TraceInv
+12 Invariants --inv=BuggyTraceInv
