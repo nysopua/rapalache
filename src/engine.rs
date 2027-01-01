@@ -300,6 +300,10 @@ impl Engine {
         let vague = self.end_watch(before);
         Ok((r?, vague))
     }
+    /// For a change of `trust`, since what was vague about a constant depends on it.
+    pub fn forget_constants(&mut self) {
+        self.constants.clear();
+    }
     pub fn start_watch(&mut self) -> Vec<Bool> {
         std::mem::take(&mut self.vague)
     }

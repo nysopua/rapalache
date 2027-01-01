@@ -219,7 +219,7 @@ fn an_inductive_invariant_of_an_instance() {
     assert_eq!(code, 0, "{out}{err}");
 }
 
-/// `quint run` and goint give a violation for each of these modules, and rapalache would only give one for `named`.
+/// `quint run` and goint give a violation for each of these modules, and rapalache would not give one for the first three.
 #[test]
 fn two_variables_that_quint_compile_mixes_up() {
     for (m, instance) in [("near", "proto"), ("deep", "proto"), ("far", "uses")] {
@@ -227,7 +227,10 @@ fn two_variables_that_quint_compile_mixes_up() {
         assert_eq!(code, 75, "{out}{err}");
         assert!(err.contains(&format!("as in `import {instance}(...) as p`")), "{err}");
     }
-    assert_eq!(run("mixed --inv=apart --main=named").0, 12);
+    for m in ["named", "unlike", "lone"] {
+        let (code, out, err) = run(&format!("mixed --inv=apart --main={m}"));
+        assert_eq!(code, 12, "{out}{err}");
+    }
 }
 
 /// goint says the same for each of these modules, but for `unknown`, which it has no time for.

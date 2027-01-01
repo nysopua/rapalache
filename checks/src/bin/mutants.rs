@@ -822,8 +822,8 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "Quint: two variables with one name only in the main module",
         file: "linked",
-        old: "todo.extend(self.declarations(m).iter()",
-        new: r#"todo.extend(self.declarations("").iter()"#,
+        old: "vec![main]);",
+        new: "vec![main]); self.declarations(main).iter().for_each(|d| drop(d[\"protoName\"].as_str().map(|m| seen.insert(m))));",
     },
     Mutant {
         name: "Quint: a constant in the context of its module",
@@ -870,14 +870,20 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "Quint: a variable that the instance has through another module",
         file: "linked",
-        old: "todo.extend(ds.iter()",
-        new: "todo.extend(ds.iter().filter(|_| m == module)",
+        old: "todo.extend(self.declarations(m).iter()",
+        new: "todo.extend(self.declarations(m).iter().filter(|_| m == module)",
     },
     Mutant {
         name: "Quint: an assert that only fails for elements that are missing",
         file: "checker",
         old: ".failed.push(and([f, whole]));",
         new: ".failed.push(f); let _ = whole;",
+    },
+    Mutant {
+        name: "Quint: a constant with an assert in an inductive invariant",
+        file: "checker",
+        old: "self.e.forget_constants();",
+        new: "",
     },
 ];
 

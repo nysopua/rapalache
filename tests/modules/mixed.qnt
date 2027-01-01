@@ -68,3 +68,26 @@ module far {
   action step = all { keep, stay }
   val apart = x == value
 }
+
+module other {
+  var x: int
+  action start = x' = 0
+  action same = x' = x
+}
+
+// The two are different variables, and quint compile keeps them apart.
+module unlike {
+  import other as o
+  import proto(N = 5).*
+  action init = all { o::start, begin }
+  action step = all { o::same, stay }
+  val apart = o::x == value
+}
+
+module lone {
+  import counter as c
+  import proto(N = 5).*
+  action init = all { c::reset, begin }
+  action step = all { c::keep, stay }
+  val apart = c::x == value
+}

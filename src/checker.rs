@@ -662,7 +662,9 @@ impl Run<'_> {
             self.e.trust = step == 0 && self.opt.inductive.as_ref() == Some(&self.opt.init);
             self.mistakes = (!self.e.trust && tr.has_assert()).then(Mistakes::default);
             let executed = self.watch_exec(tr, &None);
-            self.e.trust = false;
+            if std::mem::take(&mut self.e.trust) {
+                self.e.forget_constants();
+            }
             let (mut cond, mut vague) = executed?;
             if let Some(m) = self.mistakes.take() {
                 match self.ask(&or(m.failed), None) {

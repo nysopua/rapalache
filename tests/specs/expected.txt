@@ -407,5 +407,6 @@
 75 Places --next=assertBefore --length=3 --observation=reached
 # From x = 2, the `assert` fails, although no step leaves the inductive invariant.
 12 Places --next=assertOne --inductive-invariant=typed --inv=small
+75 Places --no-deadlock --next=stepBad --inductive-invariant=usesBad --inv=small
 0 Places --no-deadlock --next=count --inductive-invariant=asserted --inv=small
 0 Places --no-deadlock --next=assertGuarded --inductive-invariant=typed --inv=small

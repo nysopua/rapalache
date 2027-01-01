@@ -47,11 +47,12 @@ module Places {
   // m.get(2) can be any number. So nothing is known about r, also where it is used a second time.
   action assertCut = { val k = m.get(2) val r = 1.to(k) all { assert(r.size() >= 0), x' = r.size() - k, m' = m, l' = l } }
   action count = all { x' = if (x < 1) x + 1 else 0, m' = m, l' = l }
+  action stepBad = all { bad.size() == 1, count }
   action assertNever = { nondet i = 1.to(3).oneOf() all { x < 2, i > 3, assert(i == 3), grow } }
   action assertStart = all { assert(1 > 2), init }
 
   // `quint compile` leaves out what nothing uses.
-  action each = any { same, setThere, setMissing, setByMissing, putMissing, setUnused, replaceThere, replaceOutside, sliceAll, sliceNone, sliceOutside, sliceReversed, tailThere, tailEmpty, rangeThere, rangeReversed, grow, assertAfter, assertGuarded, assertOr, assertBefore, assertOne, assertEach, assertMembers, assertSome, assertAny, assertDeep, assertMatch, assertTail, assertNamed, assertCut, count, assertNever, assertStart, all { sure, small, assertInside, assertNot, reached, positive, typed, asserted, same } }
+  action each = any { same, setThere, setMissing, setByMissing, putMissing, setUnused, replaceThere, replaceOutside, sliceAll, sliceNone, sliceOutside, sliceReversed, tailThere, tailEmpty, rangeThere, rangeReversed, grow, assertAfter, assertGuarded, assertOr, assertBefore, assertOne, assertEach, assertMembers, assertSome, assertAny, assertDeep, assertMatch, assertTail, assertNamed, assertCut, count, stepBad, assertNever, assertStart, all { sure, small, assertInside, assertNot, reached, positive, usesBad, typed, asserted, same } }
 
   val sure = true
   val small = x < 3
@@ -59,6 +60,9 @@ module Places {
   val assertInside = x == 0 or assert(x == 9)
   val assertNot = not(assert(x == 0)) or x == 0
   val reached = x == 9
+  // A constant with an `assert` that fails: a condition in the invariant, but not in the step
+  pure val bad = Set(1, 2).filter(i => assert(i < 2))
+  val usesBad = typed and (x >= 0 or bad.size() == 7)
   val positive = x >= 0
   // In an inductive invariant, an `assert` is a condition like any other.
   val asserted = x.in(0.to(5)) and m.in(Set(Map(1 -> 5))) and l.in(Set([1, 2, 3])) and assert(x < 2)

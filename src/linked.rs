@@ -17,6 +17,9 @@ pub struct Linked {
     places: HashMap<String, (String, usize)>,
 }
 
+/// Names of variables, each with the module that declares it
+type Variables<'a> = BTreeSet<(String, &'a str)>;
+
 fn id(j: &J) -> String {
     j["id"].to_string()
 }
@@ -63,36 +66,24 @@ impl Linked {
         self.modules.get(module).map_or(&[], |ds| ds)
     }
 
-    /// Of the names that `import` or `export` takes from a module, those that are `all`, as they are called afterwards.
-    fn renamed(i: &J, all: BTreeSet<String>) -> BTreeSet<String> {
+    /// Of the variables that `import` or `export` takes from a module, those that are `all`, as they are called afterwards.
+    fn renamed<'a>(i: &J, all: Variables<'a>) -> Variables<'a> {
         match i["defName"].as_str() {
             Some("*") => all,
-            Some(one) => all.into_iter().filter(|x| x == one).collect(),
+            Some(one) => all.into_iter().filter(|x| x.0 == one).collect(),
             None => {
                 let prefix = i["qualifiedName"].as_str().unwrap_or(str_of(i, "protoName"));
-                all.into_iter().map(|x| format!("{prefix}::{x}")).collect()
+                all.into_iter().map(|(x, owner)| (format!("{prefix}::{x}"), owner)).collect()
             }
         }
     }
 
-    /// The variables that a module has for those that import it.
-    fn exported(&self, module: &str) -> BTreeSet<String> {
+    /// The own variables of a module, and those that it takes from others with this kind of declaration.
+    fn variables<'a>(&'a self, module: &'a str, kind: &str) -> Variables<'a> {
         let ds = self.declarations(module);
-        let mut all: BTreeSet<String> = ds.iter().filter(|d| d["kind"] == "var").map(|d| str_of(d, "name").into()).collect();
-        for d in ds.iter().filter(|d| d["kind"] == "export") {
-            all.extend(Self::renamed(d, self.exported(str_of(d, "protoName"))));
-        }
-        all
-    }
-
-    /// The variables that a module can name without an instance.
-    fn plain(&self, module: &str) -> BTreeSet<String> {
-        let ds = self.declarations(module);
-        let mut all: BTreeSet<String> = ds.iter().filter(|d| d["kind"] == "var").map(|d| str_of(d, "name").into()).collect();
-        for d in ds.iter().filter(|d| d["kind"] == "import") {
-            all.extend(Self::renamed(d, self.exported(str_of(d, "protoName"))));
-        }
-        all
+        let own = ds.iter().filter(|d| d["kind"] == "var").map(|d| (str_of(d, "name").to_string(), module));
+        let others = ds.iter().filter(|d| d["kind"] == kind);
+        own.chain(others.flat_map(|d| Self::renamed(d, self.variables(str_of(d, "protoName"), "export")))).collect()
     }
 
     /// The instances in a module that have no name of their own, as in `import P(N = 5).*`.
@@ -101,15 +92,14 @@ impl Linked {
         ds.filter(|d| d["kind"] == "instance" && d["qualifiedName"].is_null()).map(|d| str_of(d, "protoName"))
     }
 
-    /// The variables of a module and of all modules that it uses, without what stands before `::` in their names.
-    /// It need not be able to name them itself: a definition from another module can have them.
-    fn inside<'a>(&'a self, module: &'a str) -> HashSet<&'a str> {
-        let (mut all, mut seen, mut todo) = (HashSet::new(), HashSet::new(), vec![module]);
+    /// The variables that a module or one of those that it uses can name. A definition from another module can have
+    /// a variable that the module itself cannot name.
+    fn inside<'a>(&'a self, module: &'a str) -> Variables<'a> {
+        let (mut all, mut seen, mut todo) = (Variables::new(), HashSet::new(), vec![module]);
         while let Some(m) = todo.pop() {
             if seen.insert(m) {
-                let ds = self.declarations(m);
-                all.extend(ds.iter().filter(|d| d["kind"] == "var").map(|d| str_of(d, "name")));
-                todo.extend(ds.iter().filter_map(|d| d["protoName"].as_str()));
+                all.extend(self.variables(m, "import"));
+                todo.extend(self.declarations(m).iter().filter_map(|d| d["protoName"].as_str()));
             }
         }
         all
@@ -121,16 +111,16 @@ impl Linked {
     /// import Proto(N = 5).*   // also imports Counter.*, so that it has an x of its own
     /// ```
     /// Here, x is that of the first line. But it becomes that of the second one.
+    /// If the two come from different modules, or have different names, `quint compile` is right or says that there is a conflict.
     pub fn mixed_up(&self, main: &str) -> Res<()> {
         let (mut seen, mut todo) = (HashSet::new(), vec![main]);
         while let Some(m) = todo.pop() {
             if !seen.insert(m) {
                 continue;
             }
-            let plain = self.plain(m);
+            let plain = self.variables(m, "import");
             for p in self.unnamed(m) {
-                let inside = self.inside(p);
-                if let Some(x) = plain.iter().find(|x| inside.contains(x.rsplit("::").next().unwrap())) {
+                if let Some((x, _)) = self.inside(p).intersection(&plain).next() {
                     return unsupported(format!(
                         "the variable {x} in module {m}. {p} has an {x} of its own, and quint compile mixes up the two. \
                          Give the instance a name, as in `import {p}(...) as p`"
