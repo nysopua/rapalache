@@ -235,7 +235,7 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
             bad = Some(format!("explicit search says {want:?}, rapalache refuses it: {}", tail(&q.stderr)));
         }
         result = match want {
-            Answer::Undecided => "undecided (temporal)".into(),
+            Answer::Undecided if got == "unsupported" => "undecided (temporal)".into(),
             // More caution than needed, but not wrong
             _ if spec.prop.is_some() => format!("{got} but {kind} (temporal)"),
             _ => got.into(),

@@ -394,6 +394,13 @@
 75 Ends --no-deadlock --length=4 --init=Near5 --next=Work --temporal=Moves
 75 Ends --no-deadlock --length=4 --init=Near5 --next=Many --temporal=Moves
 75 Ends --no-deadlock --length=4 --init=Only5 --next=Any --temporal=Moves
+# Here, a step has an `assert`, too. From x = 0, nothing is possible. From x = 5, x = 6 comes next.
+75 Stops --length=4 --temporal=gets6
+0 Stops --length=4 --init=initFive --temporal=gets6
+75 Stops --length=4 --next=pick --temporal=gets6
+0 Stops --length=4 --init=initFive --next=pick --temporal=gets6
+12 Stops --length=4 --next=bad --temporal=gets6
+0 Stops --length=4 --init=initFive --next=bad --temporal=gets6
 # Here, the results are those of `quint run` 0.35.1: 12 for an `assert` that fails, and 75 for another mistake, such as a place that is not there.
 # It knows no mistake in range(5, 2), but it takes another list for it than Apalache and TLC do.
 0 Places --no-deadlock --next=setThere --length=4 --inv=sure

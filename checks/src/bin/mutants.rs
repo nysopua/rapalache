@@ -547,6 +547,12 @@ const MUTANTS: &[Mutant] = &[
         new: "None if false && !ends && !r.way_back && result.is_ok() => {",
     },
     Mutant {
+        name: "an execution that ends before the others is forgotten if a step has an assert",
+        file: "checker",
+        old: "None if !ends && !r.way_back && result.is_ok() => {",
+        new: "None if !ends && !r.way_back && result.is_ok() && !next.iter().any(T::has_assert) => {",
+    },
+    Mutant {
         name: "a step is possible even if there is no next value to choose",
         file: "trans",
         old: "if nonempty(s) && !mentions(",
