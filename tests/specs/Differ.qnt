@@ -47,8 +47,14 @@ module Differ {
   val callZero = zeroOf(x) / 2 == x / 2
   // All checkers say 3 here, but 4 for two variables.
   val foldedNegative = (x * 0 - 7) / (y * 0 - 2) == 3
+  val onlyNumbers = (-3 - 4 + 0) / 2 == x / 2
+  // Apalache computes the copy in `exists` before its search, and the other one later.
+  val halves = Set(1, 2).map(k => -7).map(i => i / 2)
+  val twoCopies = halves.exists(h => h == -4) iff halves.contains(-4)
+  action stuck = all { -7 / 2 == x / 2, same }
   // Apalache does not do that here, but rapalache does not know it.
   val onlyIf1 = (if (x < y) -7 else 7) / 2 == x / 2
+  val sameSign = (if (Set(y).contains(x)) 10 else -7) / 2 < 9
   val sizeLess = (Set(x, y).size() - 9) / 2 == x / 2
   // For the element of a set, Apalache can put in the expression that makes it.
   val mapped = Set(1, 2).map(k => -7).forall(i => i / 2 == x / 2)
@@ -63,7 +69,6 @@ module Differ {
   // And here it knows that all agree.
   val times1 = (x * 1 + 0) / 2 == x / 2
   val minusOther = (x - y + 2) / 2 == x / 2
-  val sameSign = (if (Set(y).contains(x)) 10 else -7) / 2 < 9
   // For TLC, % with a negative divisor is a mistake, also if nothing is left.
   val restExact = (x - 1) % -2 == 0
   val restUnused = x < 0 or x % -2 == 0

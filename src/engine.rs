@@ -110,6 +110,20 @@ fn number(e: &E, env: &Env) -> Option<i128> {
     }
 }
 
+/// Are these two parts of variables that Apalache never takes for the same expression, such as `x` and `y`, or `m["a"]` and `m["b"]`?
+fn are_apart(x: &E, y: &E, env: &Env, consts: &State) -> bool {
+    match (variable(x, env, consts), variable(y, env, consts)) {
+        (Some(v), Some(w)) if v != w => true,
+        (Some(_), Some(_)) => match (x.as_op(), y.as_op()) {
+            (Some(("FUN_APP", [f, i])), Some(("FUN_APP", [g, j]))) => {
+                matches!((&i.k, &j.k), (K::Str(i), K::Str(j)) if i != j) || are_apart(f, g, env, consts)
+            }
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 /// The variable of which the expression is a part, as `x` for `x`, `x.a`, and `x[i]`
 fn variable(e: &E, env: &Env, consts: &State) -> Option<Rc<str>> {
     match &e.k {
@@ -141,14 +155,17 @@ fn is_steady(e: &E, env: &Env, consts: &State) -> bool {
         K::Op(o, a) => match (&**o, &a[..]) {
             ("UNARY_MINUS", [x]) => steady(x),
             ("PLUS", [x, y]) => steady(x) || steady(y),
-            ("MINUS", [x, y]) => match (variable(x, env, consts), variable(y, env, consts)) {
-                (Some(v), Some(w)) => v != w,
-                _ => (steady(x) && number(y, env).is_some()) || (number(x, env).is_some() && steady(y)),
-            },
-            ("MULT", [x, y]) => {
-                let fine = |x: &E| steady(x) || number(x, env).is_some_and(|i| i != 0);
-                fine(x) && fine(y) && (steady(x) || steady(y))
+            ("MINUS", [x, y]) => {
+                are_apart(x, y, env, consts) || (number(y, env).is_some() && steady(x)) || (number(x, env).is_some() && steady(y))
             }
+            ("MULT", [x, y]) => match (number(x, env), number(y, env)) {
+                (Some(i), _) => i != 0 && steady(y),
+                (_, Some(i)) => i != 0 && steady(x),
+                _ => steady(x) && steady(y),
+            },
+            (QUOTIENT, [x, y]) => steady(x) && number(y, env).is_some_and(|i| i != 0),
+            // x % 1 is 0.
+            (REMAINDER, [x, y]) => steady(x) && number(y, env).is_some_and(|i| i.abs() > 1),
             ("IF_THEN_ELSE", [_, x, y]) => steady(x) && steady(y),
             ("FiniteSets!Cardinality" | "Sequences!Len", [x]) => variable(x, env, consts).is_some(),
             _ => false,
@@ -167,8 +184,6 @@ pub enum Rounding {
     ToZero,
     /// As in TLC, where `%` with a negative divisor is an error
     Down,
-    /// As in Apalache, but each division of what can become a number before its search can also round to 0.
-    Either,
 }
 
 /// How many elements of `Engine::pool` there are for each type. More of them find more violations, but take more time.
@@ -236,8 +251,8 @@ pub struct Engine {
     /// See `Prep::eager`
     pub eager: HashSet<Rc<str>>,
     pub rounding: Rounding,
-    /// Something has to hold for each way to round (see `Rounding::Either`). So a value is vague if they differ.
-    pub one_value: bool,
+    /// A division that Apalache may compute before its search made a value vague.
+    pub folds: bool,
     /// The other ways to round that can change a value in this spec
     pub other_rounding: HashSet<Rounding>,
     /// Takes an `assert` for the condition in it.
@@ -1634,16 +1649,15 @@ impl Engine {
         let inexact = not(&eq_int(&rest, &Int::from_i64(0)));
         let possible = |x: &Bool| x.as_bool() != Some(false);
         let differ = and([inexact.clone(), a_neg.clone()]);
-        let mut either = false;
+        let mut folds = false;
         if possible(&differ) {
             self.other_rounding.insert(Rounding::ToZero);
             // Apalache computes some of these before its search, and then it rounds to 0. A guess which ones would miss mistakes.
-            either = !steady(self);
-            if either {
-                self.other_rounding.insert(Rounding::Either);
-                if self.one_value && matches!(self.rounding, Rounding::Apalache | Rounding::Either) {
-                    self.note(differ.clone());
-                }
+            // It can also compute one copy of a definition and not the other. So the value is vague instead of one of the two.
+            folds = self.rounding == Rounding::Apalache && !steady(self);
+            if folds {
+                self.folds = true;
+                self.note(differ.clone());
             }
         }
         if possible(&b_neg) && (!quotient || possible(&inexact)) {
@@ -1652,10 +1666,9 @@ impl Engine {
         let other = match self.rounding {
             Rounding::ToZero => differ,
             // -7 / -2 is 4 for Apalache if it does not compute it before, and 3 for all others.
-            Rounding::Apalache if either => and([differ, b_neg.clone()]),
-            Rounding::Either if either => and([differ, t_any()]),
+            Rounding::Apalache if folds => and([differ, b_neg.clone()]),
             Rounding::Down => and([inexact, b_neg.clone()]),
-            Rounding::Apalache | Rounding::Either => return Ok(r),
+            Rounding::Apalache => return Ok(r),
         };
         let one = Int::from_i64(1);
         let (plus, minus) = if quotient {

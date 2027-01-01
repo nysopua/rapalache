@@ -201,22 +201,6 @@ pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
             (Err(Error::Input(e)), _) => return input(format!("{e}\nThis is about / or % with a negative number. In {name}")),
         }
     }
-    if ways.borrow().others.contains(&Rounding::Either) && opt.observe.is_empty() {
-        if !opt.quiet {
-            println!("Once more, for numbers that Apalache divides before its search");
-        }
-        ways.borrow_mut().now = Rounding::Either;
-        match check_one(&spec, opt) {
-            Ok(Outcome::NoError | Outcome::TooShort(_) | Outcome::Inductive) => (),
-            Ok(r @ Outcome::Unknown(_)) => return Ok(r),
-            _ => {
-                return unsupported(
-                    "/ or % with a negative number, where the result depends on what Apalache computes before its search: \
-                     -7 / 2 is -3 then, and -4 otherwise. Write the result as a number, or take a part like x * 0 or x - x out",
-                )
-            }
-        }
-    }
     Ok(first)
 }
 
@@ -398,7 +382,6 @@ fn check_once(m: &Spec, opt: &Options, assumed: bool, strict: bool, ends: bool) 
     r.e.strict = strict;
     (r.e.asserted, r.e.eager) = (prep.asserted, prep.eager);
     r.e.rounding = spec.ways.borrow().now;
-    r.e.one_value = !opt.observe.is_empty();
 
     let result = r.search(cinit, &assumes, &init, &next, &invs, &props);
     spec.ways.borrow_mut().others.extend(&r.e.other_rounding);
@@ -409,6 +392,11 @@ fn check_once(m: &Spec, opt: &Options, assumed: bool, strict: bool, ends: bool) 
         Ok(Outcome::NoError | Outcome::TooShort(_) | Outcome::Inductive) => r.vague_states.or(r.vague_inv),
     };
     match vague {
+        Some(place) if r.e.folds => unsupported(format!(
+            "/ or % with a negative number that Apalache may compute before its search, where it rounds in another way: -7 / 2 is -3 then, and -4 \
+             otherwise. It is used in {place}. Write the result as a number, or add a condition that the numbers are not negative. \
+             In the same spec, it can also be another value that is not specified, such as Head(<<>>)"
+        )),
         Some(place) => unsupported(format!(
             "a set, a function or a sequence that TLA+ does not specify, if the result depends on it. \
              It is f[x] for an x outside of the domain, Head(<<>>), a CHOOSE without a witness, or a..b with such a number. \
@@ -478,10 +466,7 @@ impl Run<'_> {
             self.e.consts = self.join(all)?;
         }
         for a in assumes {
-            // A choice that makes it true would hide that it can be false.
-            let before = std::mem::replace(&mut self.e.one_value, true);
             let (mut b, mut vague) = self.e.watch(|e| e.holds(a, &None, false, true))?;
-            self.e.one_value = before;
             if self.e.strict {
                 b = and([b, not(&std::mem::replace(&mut vague, Bool::from_bool(false)))]);
             }

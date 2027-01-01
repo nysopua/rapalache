@@ -538,9 +538,19 @@
 75 Differ --no-deadlock --next=same --length=1 --inv=sameBranches
 75 Differ --no-deadlock --next=fromMapped --length=1 --inv=staysSmall
 75 Differ --next=same --length=1 --observation=zeroTimes
+75 Differ --no-deadlock --next=same --length=1 --inv=onlyNumbers
+75 Differ --no-deadlock --next=same --length=1 --inv=twoCopies
+75 Differ --next=stuck --length=1 --inv=staysSmall
 75 DifferAssume --inv=fine
+0 DifferParts --cinit=seven --inv=twoKeys
+0 DifferParts --cinit=seven --inv=negated
+0 DifferParts --cinit=seven --inv=sizes
+0 DifferParts --cinit=seven --inv=branches
+0 DifferParts --cinit=seven --inv=nested
+75 DifferParts --cinit=seven --inv=sameKeys
+75 DifferParts --cinit=seven --inv=constant
 0 Differ --no-deadlock --next=same --length=1 --inv=minusOther
-0 Differ --no-deadlock --next=same --length=1 --inv=sameSign
+75 Differ --no-deadlock --next=same --length=1 --inv=sameSign
 75 Differ --no-deadlock --next=same --length=1 --inv=onlyIf1
 0 Differ --no-deadlock --next=same --length=1 --inv=times1
 75 Differ --no-deadlock --next=same --length=1 --inv=sizeLess
@@ -578,8 +588,8 @@
 75 Differ --next=same --length=1 --observation=down --observation=up0
 12 Differ --next=only3 --length=1 --inv=some
 # No state at the start for TLC, and for the others
-255 Differ --init=start3 --next=same --length=1 --inv=some
-255 Differ --init=start4 --next=same --length=1 --inv=some
+75 Differ --init=start3 --next=same --length=1 --inv=some
+75 Differ --init=start4 --next=same --length=1 --inv=some
 12 Differ --next=only4 --length=1 --inv=some
 0 Differ --no-deadlock --next=each --length=2 --inv=some
 0 Differ --no-deadlock --next=nested --length=2 --inv=some
