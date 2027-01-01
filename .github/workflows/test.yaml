@@ -16,3 +16,10 @@ jobs:
       - run: cargo test --release --features gh-release
       - run: cargo test --release -p checks --bin goals
       - run: cargo run --release -p checks --bin fuzz -- --count=3000 --seed=${{ github.run_number }}0000
+      - run: |
+          cargo build --release -p checks
+          read -r version _ < <(target/release/goals --pins)
+          npm install --silent --no-fund --no-audit --prefix target/quint "@informalsystems/quint@$version"
+          quint=$PWD/target/quint/node_modules/.bin/quint
+          target/release/fuzz --count=15 --seed=${{ github.run_number }}0000 --quint="$quint"
+          target/release/fuzz --count=40 --seed=${{ github.run_number }}0000 --modules="$quint"

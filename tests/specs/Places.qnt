@@ -84,13 +84,20 @@ module Places {
   action assertStart = all { assert(1 > 2), init }
 
   // `quint compile` leaves out what nothing uses.
-  action each = any { same, setThere, setMissing, setByMissing, putMissing, setUnused, replaceThere, replaceOutside, sliceAll, sliceNone, sliceOutside, sliceReversed, tailThere, tailEmpty, rangeThere, rangeReversed, grow, assertAfter, assertGuarded, assertOr, assertBefore, assertOne, assertEach, assertMembers, assertSome, assertAny, assertDeep, assertMatch, assertTail, assertNamed, assertCut, assertSize, assertTwice, count, stepBad, assertDecided, assertFilter, assertKept, assertMap, assertGet, assertElement, assertIff, assertIf, assertElse, assertAssigned, assertChosen, assertDrawn, assertUnused, assertFolded, assertMatched, assertChoice, assertCase, assertOnly, assertFold, assertFoldStart, assertBad, assertContains, assertRest, assertLast, assertNoGuard, assertNever, assertStart, all { sure, small, assertInside, assertNot, reached, behind, positive, usesBad, needsBad, typed, asserted, same } }
+  action each = any { same, setThere, setMissing, setByMissing, putMissing, setUnused, replaceThere, replaceOutside, sliceAll, sliceNone, sliceOutside, sliceReversed, tailThere, tailEmpty, rangeThere, rangeReversed, grow, assertAfter, assertGuarded, assertOr, assertBefore, assertOne, assertEach, assertMembers, assertSome, assertAny, assertDeep, assertMatch, assertTail, assertNamed, assertCut, assertSize, assertTwice, count, stepBad, assertDecided, assertFilter, assertKept, assertMap, assertGet, assertElement, assertIff, assertIf, assertElse, assertAssigned, assertChosen, assertDrawn, assertUnused, assertFolded, assertMatched, assertChoice, assertCase, assertOnly, assertFold, assertFoldStart, assertBad, assertContains, assertRest, assertLast, assertNoGuard, assertNever, assertStart, all { sure, small, assertInside, assertNot, assertEarly, assertImplies, assertSet, assertLate, assertBehind, reached, behind, positive, usesBad, needsBad, typed, asserted, same } }
 
   val sure = true
   val small = x < 3
   // The result depends on an `assert` that fails.
   val assertInside = x == 0 or assert(x == 9)
   val assertNot = not(assert(x == 0)) or x == 0
+  // It does not, but `quint run` stops there.
+  val assertEarly = assert(x == 0) or x < 9
+  val assertImplies = assert(x == 0) implies x < 9
+  val assertSet = Set(0, 1).forall(i => assert(i != x) or x < 9)
+  // Here, it does not evaluate the `assert`.
+  val assertLate = x < 9 or assert(x == 0)
+  val assertBehind = x == 0 implies assert(x == 0)
   val reached = x == 9
   // Only behind the `assert` that fails for x = 2
   val behind = x == 3

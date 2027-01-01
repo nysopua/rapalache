@@ -384,7 +384,7 @@ impl Part {
     fn new(e: &mut Engine, body: &E, env: &Env, neg: bool, cur: &State, next: State) -> Res<Part> {
         let old = (std::mem::replace(&mut e.cur, cur.clone()), std::mem::replace(&mut e.next, next));
         let cuts = e.cut.len();
-        let r = e.watch(|e| e.holds(body, env, neg, true));
+        let r = e.watch(|e| e.judge(body, env, neg));
         (e.cur, e.next) = old;
         let whole = and(e.cut.split_off(cuts).iter().map(not));
         let (holds, vague) = r?;

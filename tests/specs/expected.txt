@@ -490,6 +490,11 @@
 12 Places --no-deadlock --next=same --length=1 --init=assertStart --inv=sure
 12 Places --no-deadlock --next=grow --length=1 --inv=assertInside
 75 Places --no-deadlock --next=grow --length=1 --inv=assertNot
+75 Places --no-deadlock --next=grow --length=1 --inv=assertEarly
+75 Places --no-deadlock --next=grow --length=1 --inv=assertImplies
+75 Places --no-deadlock --next=grow --length=1 --inv=assertSet
+0 Places --no-deadlock --next=grow --length=1 --inv=assertLate
+0 Places --no-deadlock --next=grow --length=1 --inv=assertBehind
 12 Places --no-deadlock --next=grow --length=3 --inv=small
 # An `assert` that fails is no observation. But without it, more could be reached.
 75 Places --next=assertOne --length=3 --observation=reached
