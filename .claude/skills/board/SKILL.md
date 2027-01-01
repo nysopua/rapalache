@@ -1,6 +1,6 @@
 ---
 name: board
-description: rapalacheの作業の現在地を、路線図の画面に記録する。PRにする作業で、作り始めた・直した版ができたとき、検査(既知・乱数・第三者)を始めた・結果が出たとき、人の判断を待つとき、マージしたときに使う。画面の「止める」「進める」「ひとこと」が届いたときにも使う。Records each work, its three checks and orders from the page on the board.
+description: rapalacheの作業の現在地と、Apalacheを覆う進み具合を、路線図の画面に記録する。PRにする作業で、作り始めた・直した版ができたとき、検査(既知・乱数・第三者)を始めた・結果が出たとき、人の判断を待つとき、マージしたときに使う。画面の「止める」「進める」「ひとこと」が届いたときにも使う。Records each work, its three checks and orders from the page on the board.
 ---
 
 # 路線図
@@ -34,7 +34,25 @@ description: rapalacheの作業の現在地を、路線図の画面に記録す�
 
 - `title` はかなえたいことで、18字くらいまで。`intent` は何をかなえるか。`untried` は試していない書き方。
 - `state` は `planned`(これから)、`moving`(Claudeの番)、`waiting`(人の番。`ask` に1文で聞く)、`stopped`(止めている)、`done`(マージした)。変えるときは先に読み、版を `ifVersion` に渡す。
-- `thread` は作業中のスレッド、`pr` はPRのアドレス。
+- `thread` は作業中のスレッド、`pr` はPRのアドレス。どちらも `https://` から書く。
+
+## Apalacheを覆うまで
+
+### `measures/apalache-<3桁の番号>`: 1回の測定 = 1行
+
+`{t, at, total, match, rest?: [{name, count}], ref?}`
+
+- Apalache自身の検査を全部動かして数えたとき、1行足す。追記だけで、前の行は変えない。測っていない数は書かない。
+- `at` は測った版で、`main` か `PR 15` のように書く。`main` の最後の行が、画面の件数になる。PRの行は、`main` より後に測って多いときだけ「入ると +6件」と出る。
+- **マージしたら、`main` の行を足す。** 足すまで、件数は増えない。
+- `rest` は残りの内訳で、`main` の行には必ず書く。`match` と合わせて `total` になること。合わないと画面に出る。
+
+### `features/<名前>`: 足す機能
+
+`{order, title, tests, work?}`
+
+- `tests` は関わる検査の件数。`work` は `works` の名前で、作業を始めるときに書く。
+- まだ、作業中、済みは、その作業の `state` から画面が決める。機能の側には書かない。
 
 ## 画面からの指示
 

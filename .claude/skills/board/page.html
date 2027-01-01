@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="ja"><head><meta charset="utf-8"><title>rapalacheの路線図</title>
-<meta name="claude:search" content="rapalacheの作業状況を1枚で見せる路線図。作る、既知検査、乱数検査、第三者検査、マージの5つが駅で、作業は色の違う路線。検査の結果、総合判定、直しで戻った回数、だれの番かが見える。画面から作業を止める、進める、ひとこと伝えることもできる。進捗ボード、ダッシュボード。">
+<meta name="claude:search" content="rapalacheの作業状況を1枚で見せる路線図。作る、既知検査、乱数検査、第三者検査、マージの5つが駅で、作業は色の違う路線。検査の結果、総合判定、直しで戻った回数、だれの番かが見える。Apalache自身の検査と答えが一致した件数と、足す機能の進み具合も見える。画面から作業を止める、進める、ひとこと伝えることもできる。進捗ボード、ダッシュボード。">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;700&family=Zen+Maru+Gothic:wght@700&display=swap">
 <style>
@@ -25,10 +25,14 @@ button,textarea{font:inherit;color:inherit}button{cursor:pointer}button:focus-vi
 #name{display:flex;gap:12px;align-items:center;flex-wrap:wrap}#name i{width:22px;height:22px;border-radius:50%;background:var(--l)}
 .log{list-style:none;margin:0;padding:0;font-size:15px;line-height:1.6}.log li{display:grid;grid-template-columns:96px 150px minmax(0,1fr);gap:0 12px;padding:7px 0;border-top:1px solid var(--rule)}.log time,.log code{font:14px/1.7 ui-monospace,Menlo,Consolas,monospace;color:var(--mute)}.log b{white-space:nowrap}.log b.pass{color:var(--teal)}.log b.fail{color:var(--bad)}.log em{font-style:normal;font-weight:700;color:var(--l)}
 #order{margin:0 0 28px;padding:16px 18px;border-radius:16px;background:light-dark(#eaf6fa,#17293a)}textarea{display:block;width:100%;min-height:76px;margin:0 0 10px;padding:10px 12px;border-radius:12px;border:2px solid var(--faint);background:var(--bg)}#order label{font-weight:700}#order p{margin:10px 0 0}.err{color:var(--bad);font-weight:700}
-@media(max-width:700px){.det{grid-template-columns:minmax(0,1fr)}.log li{grid-template-columns:96px minmax(0,1fr)}.log span{grid-column:1/-1}}
+.cover{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:20px 56px;margin-bottom:34px}.big{font:700 54px/1.1 "Zen Maru Gothic",sans-serif;margin:0 0 4px}.big small{font-size:19px;color:var(--ink)}.dots{display:flex;flex-wrap:wrap;gap:4px;margin:12px 0}.dots i{width:12px;height:12px;border-radius:50%;border:1.5px solid var(--faint)}.dots .on{background:var(--teal);border-color:var(--teal)}.dots .soon{border:2.5px solid var(--sun)}.key{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:14px}.key i{display:inline-block;width:12px;height:12px;border-radius:50%;border:1.5px solid var(--faint);margin-right:6px}.key .on{background:var(--teal);border-color:var(--teal)}.key .soon{border:2.5px solid var(--sun)}
+.rest{list-style:none;margin:0;padding:0}.rest li{display:grid;grid-template-columns:minmax(0,1fr) auto;padding:6px 0}.rest b{font-variant-numeric:tabular-nums}.rest i{grid-column:1/-1;height:8px;border-radius:0 4px 4px 0;background:var(--faint);min-width:3px}
+.feats{list-style:none;margin:0;padding:0;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}.feats li{position:relative;padding-right:12px;font-size:14px;line-height:1.5}.feats li+li::before{content:"";position:absolute;right:calc(100% - 6px);top:17px;width:calc(100% - 44px);border-top:3px dotted var(--faint)}.feats .o{display:grid;place-items:center;width:38px;height:38px;border-radius:50%;border:2px solid var(--faint);background:var(--bg);margin-bottom:8px;padding:0;font-weight:700;color:var(--mute)}.feats svg{width:24px;height:24px}.feats .done .o{background:var(--teal);border-color:var(--teal);color:var(--on)}.feats .busy .o{border:5px solid var(--sun);color:var(--ink)}.feats .bar{color:var(--mute);display:block}.feats b{display:block}
+@media(max-width:700px){.cover{grid-template-columns:minmax(0,1fr)}.feats{grid-auto-flow:row}.feats li{display:grid;grid-template-columns:38px minmax(0,1fr);gap:0 12px;padding:0 0 14px}.feats li+li::before{display:none}.feats .o{margin:0}.det{grid-template-columns:minmax(0,1fr)}.log li{grid-template-columns:96px minmax(0,1fr)}.log span{grid-column:1/-1}}
 @media(prefers-reduced-motion:reduce){.halo{animation:none}}
 </style></head><body>
-<header><div class="in"><h1 id="now" aria-live="polite">読み込んでいます</h1><div id="asks"></div><div id="map"></div></div></header>
+<header><div class="in"><h1 id="now" aria-live="polite">読み込んでいます</h1><p id="far" hidden><a href="#cs"></a></p><div id="asks"></div><div id="map"></div><button class="pill" id="more" hidden style="margin-top:12px"></button></div></header>
+<section id="cs" hidden><div class="in"><h2>Apalacheを覆うまで</h2><div class="cover" id="cover"></div><h3 id="fh">足す機能</h3><ol class="feats" id="feats"></ol></div></section>
 <section><div class="in"><h2 id="name"></h2>
 <form id="order" hidden><div class="row" id="acts"></div><label for="say" style="display:block;margin-top:12px">ひとこと伝える</label><textarea id="say" maxlength="1000"></textarea><button class="pill" id="send">伝える</button><p id="reply" aria-live="polite"></p></form>
 <div id="det" class="det"></div></div></section>
@@ -42,7 +46,7 @@ const MISS={open:'見逃しあり',ok:'見逃しを了承',gone:'見逃しを解
 const STATE={moving:['robot','Claudeの番'],waiting:['person','あなたの番'],stopped:['pause','止めています'],planned:['robot','これから'],done:['check','マージ済み']},KIND={stop:'止める',go:'進める',say:'ひとこと',test:'試し'};
 const LINES=['light-dark(#1b7a87,#46b3c0)','light-dark(#6a4fb3,#ab95ec)','light-dark(#2f62b8,#80aaf0)','light-dark(#3f7d2c,#86c46f)','light-dark(#b03579,#ee83b8)','light-dark(#8a5a1c,#d3a363)'];
 const TOP=62,DONE=3,LATE=5*60e3;
-let works=[],log=[],orders=[],acks=[],sel=null,small=false,comments=null,can='off',busy=false,trouble='',loaded=false;
+let works=[],log=[],orders=[],acks=[],measures=[],features=[],all=false,sel=null,small=false,comments=null,can='off',busy=false,trouble='',loaded=false;
 // ログを順に読んで今の状態にする。「作る」の行が来たら、検査はすべて未了に戻る。
 function fold(w){
  let version=0,r={},merged=false;const back={},M={};
@@ -71,7 +75,17 @@ function reply(o){
  if(!a)return Date.now()-Date.parse(o.t)>LATE?`<span class="err">${name}に、まだ返事がありません。スレッドで直接伝えてください。</span>`:`${name}を送りました。Claudeの返事を待っています。`;
  return `${name}${a.s==='got'?'をClaudeが受け取りました。':a.s==='no'?'はできませんでした。':'は済みました。'}${esc(a.what||'')}`;
 }
-function rows(){const r={waiting:0,stopped:1,moving:2,planned:3,done:4},L=[...works].sort((a,b)=>(r[a.state]??2)-(r[b.state]??2)||(a.order||0)-(b.order||0));return[...L.filter(w=>w.state!=='done'),...L.filter(w=>w.state==='done').slice(0,DONE)]}
+function rows(){const r={waiting:0,stopped:1,moving:2,planned:3,done:4},L=[...works].sort((a,b)=>(r[a.state]??2)-(r[b.state]??2)||(a.order||0)-(b.order||0));const end=w=>String(log.filter(s=>s.work===w.id).at(-1)?.t||''),old=L.filter(w=>w.state==='done').sort((a,b)=>end(b).localeCompare(end(a)));return[...L.filter(w=>w.state!=='done'),...old.filter((w,i)=>all||i<DONE||w.id===sel)]}
+// 機能の状態は、その作業の路線から決める。機能の側には書かない。
+function feature(f){const w=works.find(w=>w.id===f.work);return!w||w.state==='planned'?['','まだ']:w.state==='done'?['done','済み']:w.state==='stopped'?['busy','止めています']:['busy',w.state==='waiting'?'作業中(あなたの番)':'作業中']}
+function cover(){
+ const m=measures.filter(m=>m.at==='main').at(-1),F=[...features].sort((a,b)=>a.order-b.order);$('cs').hidden=!m&&!F.length;$('cover').hidden=!m;$('fh').hidden=!F.length;
+ if(m){const next=measures.filter(n=>n.at!=='main'&&String(n.t)>String(m.t)&&n.match>m.match).sort((a,b)=>a.match-b.match).at(-1),plus=next?next.match-m.match:0,rest=Array.isArray(m.rest)?m.rest:[],left=m.total-m.match,sum=rest.reduce((a,x)=>a+(+x.count||0),0),most=Math.max(1,...rest.map(x=>+x.count||0));
+  $('cover').innerHTML=`<div><p class="big">${+m.match}<small> / ${+m.total}件が一致</small></p><small>Apalache自身の検査を、rapalacheで動かした結果。${esc(m.at)}、${time(m.t)}</small><div class="dots" role="img" aria-label="${+m.total}件のうち${+m.match}件が一致${next?`。${esc(next.at)}が入ると${+next.match}件`:''}">${Array.from({length:Math.min(+m.total||0,1000)},(_,i)=>`<i class="${i<m.match?'on':i<m.match+plus?'soon':''}"></i>`).join('')}</div><div class="key"><span><i class="on"></i>一致</span>${next?`<span><i class="soon"></i>${esc(next.at)}が入ると +${plus}件</span>`:''}<span><i></i>残り</span></div></div><div><h3>残り${left}件の内訳</h3><ul class="rest">${rest.map(x=>`<li><span>${esc(x.name)}</span><b>${+x.count||0}件</b><i style="width:${(+x.count||0)/most*100}%"></i></li>`).join('')}</ul>${sum===left?'':`<p class="err">内訳の合計が${sum}件で、残りと合いません。</p>`}</div>`}
+ const st=F.map(feature);$('fh').textContent=`足す機能${F.length}つのうち、済み${st.filter(s=>s[0]==='done').length}つ、作業中${st.filter(s=>s[0]==='busy').length}つ`;
+ $('far').hidden=$('cs').hidden;$('far').firstChild.textContent=[m&&`Apalacheの検査は${+m.total}件のうち${+m.match}件が一致`,F.length&&`足す機能は${F.length}つのうち${st.filter(s=>s[0]==='done').length}つが済み`].filter(Boolean).join('、');
+ $('feats').innerHTML=F.map((f,i)=>{const[c,t]=st[i],mark=c==='done'?`<svg class="ic" viewBox="0 0 24 24" style="stroke:currentColor">${I.check}</svg>`:i+1,w=works.some(w=>w.id===f.work);return`<li class="${c}">${w?`<button type="button" class="o" data-id="${esc(f.work)}" data-go aria-label="${esc(f.title)}の路線を見る">${mark}</button>`:`<span class="o">${mark}</span>`}<div><b>${esc(f.title)}</b><span class="bar">${t}</span><span class="bar">検査${+f.tests||0}件</span></div></li>`}).join('');
+}
 function line(w,y,x){
  const f=fold(w),passed=k=>k==='make'?f.version>0&&f.verdict!=='fail':k==='merge'?f.merged||w.state==='done':f.r[k]==='pass',tip=(X,Y,a)=>{const z=7,p=(u,v)=>`${X-Math.cos(a)*z*u-Math.sin(a)*z*v},${Y-Math.sin(a)*z*u+Math.cos(a)*z*v}`;return`<path class="fill" d="M${X},${Y}L${p(1.5,.8)}L${p(1.5,-.8)}z"/>`};let o='';
  for(let i=0;i<4;i++)o+=`<line class="${passed(K[i])||(i===0&&f.version)?'seg':'todo'}" ${passed(K[i])||(i===0&&f.version)?'stroke-width="6"':''} x1="${x(K[i])}" x2="${x(K[i+1])}" y1="${y}" y2="${y}"/>`;
@@ -100,7 +114,8 @@ function draw(){
  const live=works.filter(w=>w.state!=='done'),you=live.filter(w=>w.state==='waiting'),stop=live.filter(w=>w.state==='stopped'),w=works.find(w=>w.id===sel);
  $('now').textContent=!live.length?'今、動いている作業はありません':you.length?`${live.length}件のうち${you.length}件が、あなたの番です`:`あなたの番はありません。${live.length-stop.length?`${live.length-stop.length}件をClaudeが進めます`:`${stop.length}件を止めています`}`;
  $('asks').innerHTML=you.map(w=>`<button class="ask" data-id="${esc(w.id)}">${esc(w.ask||'判断を待っています。')}<small>${esc(w.title)}</small></button>`).join('');
- map();
+ map();cover();
+ const old=works.filter(w=>w.state==='done').length;$('more').hidden=old<=DONE;$('more').textContent=all?'済んだ作業を3本だけにする':`済んだ作業を全部見る(${old}本)`;
  $('order').hidden=!w||w.state==='done';$('det').className='det'+(w?'':' all');
  if(!w){$('name').textContent='最近の動き';$('det').innerHTML=`<ol class="log">${log.map(s=>[s,works.find(w=>w.id===s.work)]).filter(p=>p[1]).sort((a,b)=>String(b[0].t).localeCompare(String(a[0].t))||b[0].n-a[0].n).slice(0,10).map(p=>entry(...p)).join('')}</ol>`}
  else{const f=fold(w);$('name').innerHTML=`<i style="--l:${w.line}"></i>${esc(w.title)} <button class="pill" data-all>全部に戻る</button>`;
@@ -131,8 +146,9 @@ async function order(kind,work,text){
 }
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
  if(b.dataset.do){sel=b.dataset.w;order(b.dataset.do,b.dataset.w);return}
+ if(b.id==='more'){all=!all;draw();return}
  if(b.id==='test'){order('test','board');return}
- if(b.dataset.id){const next=sel===b.dataset.id&&b.className!=='ask'?null:b.dataset.id;if(next!==sel){$('say').value='';trouble=''}sel=next}else if('all'in b.dataset)sel=null;else return;
+ if(b.dataset.id){const next=sel===b.dataset.id&&b.className!=='ask'&&!('go'in b.dataset)?null:b.dataset.id;if(next!==sel){$('say').value='';trouble=''}sel=next}else if('all'in b.dataset)sel=null;else return;
  draw();if(sel)$('name').scrollIntoView({block:'nearest',behavior:'smooth'})});
 $('order').addEventListener('submit',async e=>{e.preventDefault();const v=$('say').value.trim(),w=sel;if(v&&await order('say',w,v)&&$('say').value.trim()===v){$('say').value='';controls()}});
 $('say').addEventListener('input',()=>{$('send').disabled=busy||can!=='available'||!$('say').value.trim()});
@@ -145,6 +161,6 @@ hot?.snapshot?.(()=>({sel,say:$('say').value}));if(hot?.ready)hot.ready(start);e
  db=await window.claude?.use?.('db');const fail=()=>{$('now').textContent='記録を読めませんでした。claude.aiにログインして、開き直してください。'};
  if(!db)return fail();
  const on=(c,f)=>db.collection(c).onSnapshot(s=>{f(s.docs.map(d=>({...d.data(),id:d.id})));if(loaded)draw()},fail),byT=(a,b)=>String(a.t).localeCompare(String(b.t));
- on('works',r=>{works=r;loaded=true});on('log',r=>log=r.sort((a,b)=>a.n-b.n));on('orders',r=>orders=r.sort(byT));on('acks',r=>acks=r);
+ on('works',r=>{works=r;loaded=true});on('log',r=>log=r.sort((a,b)=>a.n-b.n));on('measures',r=>measures=r.sort(byT));on('features',r=>features=r);on('orders',r=>orders=r.sort(byT));on('acks',r=>acks=r);
 })();
 }</script></body></html>
