@@ -514,8 +514,51 @@
 75 Differ --no-deadlock --next=same --length=1 --inv=constant
 75 Differ --no-deadlock --next=same --length=1 --inv=constantRest
 75 Differ --no-deadlock --next=same --length=1 --inv=constantNamed
-75 Differ --no-deadlock --next=same --length=1 --inv=constantUp
+12 Differ --no-deadlock --next=same --length=1 --inv=constantUp
 75 Differ --no-deadlock --next=same --length=1 --inv=constantOnly
+75 Differ --no-deadlock --next=same --length=1 --inv=zeroTimes
+75 Differ --no-deadlock --next=same --length=1 --inv=zeroFirst
+75 Differ --no-deadlock --next=same --length=1 --inv=zeroRest
+75 Differ --no-deadlock --next=same --length=1 --inv=minusSelf
+75 Differ --no-deadlock --next=same --length=1 --inv=minusSum
+75 Differ --no-deadlock --next=same --length=1 --inv=powerZero
+75 Differ --no-deadlock --next=same --length=1 --inv=restOne
+75 Differ --no-deadlock --next=same --length=1 --inv=sameIf
+75 Differ --no-deadlock --next=same --length=1 --inv=surelyIf
+75 Differ --no-deadlock --next=same --length=1 --inv=surelyOr
+75 Differ --no-deadlock --next=same --length=1 --inv=tuplesIf
+75 Differ --no-deadlock --next=same --length=1 --inv=emptyIf
+75 Differ --no-deadlock --next=same --length=1 --inv=filterIf
+75 Differ --no-deadlock --next=same --length=1 --inv=sizeZero
+75 Differ --no-deadlock --next=same --length=1 --inv=fieldZero
+75 Differ --no-deadlock --next=same --length=1 --inv=callZero
+75 Differ --no-deadlock --next=same --length=1 --inv=foldedNegative
+75 Differ --no-deadlock --next=same --length=1 --inv=mapped
+75 Differ --no-deadlock --next=same --length=1 --inv=member
+75 Differ --no-deadlock --next=same --length=1 --inv=sizeMinus
+75 Differ --no-deadlock --next=same --length=1 --inv=sameBranches
+75 Differ --no-deadlock --next=fromMapped --length=1 --inv=staysSmall
+75 Differ --next=same --length=1 --observation=zeroTimes
+75 Differ --no-deadlock --next=same --length=1 --inv=onlyNumbers
+75 Differ --no-deadlock --next=same --length=1 --inv=quotientOne
+75 Differ --no-deadlock --next=same --length=1 --inv=byMinusTwo
+75 Differ --no-deadlock --next=same --length=1 --inv=restMinusTwo
+75 Differ --no-deadlock --next=same --length=1 --inv=twoCopies
+75 Differ --next=stuck --length=1 --inv=staysSmall
+75 DifferAssume --inv=fine
+0 DifferParts --cinit=seven --inv=twoKeys
+0 DifferParts --cinit=seven --inv=negated
+0 DifferParts --cinit=seven --inv=sizes
+0 DifferParts --cinit=seven --inv=branches
+0 DifferParts --cinit=seven --inv=nested
+0 DifferParts --cinit=seven --inv=twoFields
+75 DifferParts --cinit=seven --inv=sameKeys
+75 DifferParts --cinit=seven --inv=constant
+0 Differ --no-deadlock --next=same --length=1 --inv=minusOther
+75 Differ --no-deadlock --next=same --length=1 --inv=sameSign
+75 Differ --no-deadlock --next=same --length=1 --inv=onlyIf1
+0 Differ --no-deadlock --next=same --length=1 --inv=times1
+75 Differ --no-deadlock --next=same --length=1 --inv=sizeLess
 75 Differ --no-deadlock --next=same --length=1 --inv=restExact
 0 Differ --no-deadlock --next=same --length=1 --inv=restUnused
 0 Differ --no-deadlock --next=same --length=1 --inv=power
@@ -550,8 +593,8 @@
 75 Differ --next=same --length=1 --observation=down --observation=up0
 12 Differ --next=only3 --length=1 --inv=some
 # No state at the start for TLC, and for the others
-255 Differ --init=start3 --next=same --length=1 --inv=some
-255 Differ --init=start4 --next=same --length=1 --inv=some
+75 Differ --init=start3 --next=same --length=1 --inv=some
+75 Differ --init=start4 --next=same --length=1 --inv=some
 12 Differ --next=only4 --length=1 --inv=some
 0 Differ --no-deadlock --next=each --length=2 --inv=some
 0 Differ --no-deadlock --next=nested --length=2 --inv=some

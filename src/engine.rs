@@ -54,7 +54,7 @@ enum Slot {
     Cell(Id, Bool),
     /// A LET definition, which is translated when it is first used.
     /// With the result goes the condition under which it is vague (see `Engine::vague`). The others are for `Engine::fails` and
-    /// `is_constant`.
+    /// `is_steady`.
     Lazy(E, Env, OnceCell<(Id, Bool)>, OnceCell<Bool>, OnceCell<bool>),
 }
 pub struct Bind {
@@ -100,16 +100,77 @@ fn definition(env: &Env, name: &str) -> Option<(E, Env)> {
     }
 }
 
-/// Is the value known without the variables, and without the element that a quantifier is about?
-fn is_constant(e: &E, env: &Env) -> bool {
+/// The integer that an expression is by itself
+fn number(e: &E, env: &Env) -> Option<i128> {
     match &e.k {
-        K::Name(n) => match slot(env, n) {
-            Some(Slot::Lazy(e, env, .., known)) => *known.get_or_init(|| is_constant(e, env)),
+        K::Int(i) => i.parse().ok(),
+        K::Name(n) => definition(env, n).and_then(|(e, env)| number(&e, &env)),
+        K::Op(o, a) if &**o == "UNARY_MINUS" => number(&a[0], env)?.checked_neg(),
+        _ => None,
+    }
+}
+
+/// Are these two parts of variables that Apalache never takes for the same expression, such as `x` and `y`, or `m["a"]` and `m["b"]`?
+fn are_apart(x: &E, y: &E, env: &Env, consts: &State) -> bool {
+    match (variable(x, env, consts), variable(y, env, consts)) {
+        (Some(v), Some(w)) if v != w => true,
+        (Some(_), Some(_)) => match (x.as_op(), y.as_op()) {
+            (Some(("FUN_APP", [f, i])), Some(("FUN_APP", [g, j]))) => {
+                matches!((&i.k, &j.k), (K::Str(i), K::Str(j)) if i != j) || are_apart(f, g, env, consts)
+            }
             _ => false,
         },
-        K::Op(_, a) => a.iter().all(|x| is_constant(x, env)),
-        K::Let(ds, b) => is_constant(b, &bind_defs(env, ds)),
-        _ => true,
+        _ => false,
+    }
+}
+
+/// The variable of which the expression is a part, as `x` for `x`, `x.a`, and `x[i]`
+fn variable(e: &E, env: &Env, consts: &State) -> Option<Rc<str>> {
+    match &e.k {
+        K::Name(n) => match slot(env, n) {
+            Some(Slot::Lazy(e, env, ..)) => variable(e, env, consts),
+            // Apalache can put an expression in the place of the element of a quantifier.
+            Some(Slot::Cell(..)) => None,
+            None => (!consts.contains_key(n)).then(|| n.clone()),
+        },
+        K::Op(o, a) if matches!(&**o, "FUN_APP" | "PRIME") => variable(&a[0], env, consts),
+        _ => None,
+    }
+}
+
+/// Does this stay an expression with a variable, however Apalache simplifies it before its search? It makes -7 of `x * 0 - 7`
+/// and of `x - x - 7`, and more with quantifiers and sets. So this only knows simple cases, where nothing can go away.
+fn is_steady(e: &E, env: &Env, consts: &State) -> bool {
+    let steady = |x: &E| is_steady(x, env, consts);
+    if let K::Name(n) = &e.k {
+        if let Some(Slot::Lazy(e, env, .., known)) = slot(env, n) {
+            return *known.get_or_init(|| is_steady(e, env, consts));
+        }
+    }
+    if variable(e, env, consts).is_some() {
+        return true;
+    }
+    match &e.k {
+        K::Let(ds, b) => is_steady(b, &bind_defs(env, ds), consts),
+        K::Op(o, a) => match (&**o, &a[..]) {
+            ("UNARY_MINUS", [x]) => steady(x),
+            ("PLUS", [x, y]) => steady(x) || steady(y),
+            ("MINUS", [x, y]) => {
+                are_apart(x, y, env, consts) || (number(y, env).is_some() && steady(x)) || (number(x, env).is_some() && steady(y))
+            }
+            ("MULT", [x, y]) => match (number(x, env), number(y, env)) {
+                (Some(i), _) => i != 0 && steady(y),
+                (_, Some(i)) => i != 0 && steady(x),
+                _ => steady(x) && steady(y),
+            },
+            (QUOTIENT, [x, y]) => steady(x) && number(y, env).is_some_and(|i| i != 0),
+            // x % 1 is 0.
+            (REMAINDER, [x, y]) => steady(x) && number(y, env).is_some_and(|i| i.abs() > 1),
+            ("IF_THEN_ELSE", [_, x, y]) => steady(x) && steady(y),
+            ("FiniteSets!Cardinality" | "Sequences!Len", [x]) => variable(x, env, consts).is_some(),
+            _ => false,
+        },
+        _ => false,
     }
 }
 
@@ -192,6 +253,8 @@ pub struct Engine {
     /// See `Prep::eager`
     pub eager: HashSet<Rc<str>>,
     pub rounding: Rounding,
+    /// A division that Apalache may compute before its search made a value vague.
+    pub folds: bool,
     /// The other ways to round that can change a value in this spec
     pub other_rounding: HashSet<Rounding>,
     /// Takes an `assert` for the condition in it.
@@ -1622,8 +1685,8 @@ impl Engine {
         Ok(if big { r.simplify() } else { r })
     }
 
-    /// `/` or `%` of Quint. `constant` says that a and b read no variable.
-    fn divide(&mut self, quotient: bool, a: &Int, b: &Int, constant: impl Fn() -> bool) -> Res<Int> {
+    /// `/` or `%` of Quint. `steady` says that Apalache has a variable in a or b when it comes to its search.
+    fn divide(&mut self, quotient: bool, a: &Int, b: &Int, steady: impl Fn(&Self) -> bool) -> Res<Int> {
         let rest = self.arith("MOD", a, b)?;
         let r = if quotient { self.arith("DIV", a, b)? } else { rest.clone() };
         let mut negative = |x: &Int| match self.limits(x) {
@@ -1640,9 +1703,16 @@ impl Engine {
         let differ = and([inexact.clone(), a_neg.clone()]);
         if possible(&differ) {
             self.other_rounding.insert(Rounding::ToZero);
-            if constant() && differ.simplify().as_bool() != Some(false) {
-                // Apalache computes some of these before its search, and then it rounds to 0. A guess which ones would miss mistakes.
-                return unsupported(format!("{a} divided by {b}, which Apalache rounds in two ways. Write the result as a number"));
+            // Apalache computes some of these before its search, and then it rounds to 0. A guess which ones would miss mistakes.
+            // It can also compute one copy of a definition and not the other. So the value is vague instead of one of the two.
+            if self.rounding == Rounding::Apalache && !steady(self) {
+                self.folds = true;
+                self.note(differ.clone());
+                // -7 / -2 is 4 only for Apalache, and only if it does not compute it before. So this is no reason for a violation.
+                let both = and([differ.clone(), b_neg.clone()]);
+                if possible(&both) {
+                    self.cut.push(both);
+                }
             }
         }
         if possible(&b_neg) && (!quotient || possible(&inexact)) {
@@ -1909,7 +1979,7 @@ impl Engine {
             }
             (QUOTIENT | REMAINDER, [x, y]) => {
                 let (x, y) = (self.integer(x, env)?, self.integer(y, env)?);
-                let r = self.divide(o == QUOTIENT, &x, &y, || is_constant(e, env))?;
+                let r = self.divide(o == QUOTIENT, &x, &y, |e| [&a[0], &a[1]].iter().any(|x| is_steady(x, env, &e.consts)))?;
                 self.add(V::I(r))
             }
             ("UNARY_MINUS", [x]) => {

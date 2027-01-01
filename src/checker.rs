@@ -167,7 +167,7 @@ pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
     };
     if matches!(first, Outcome::Violation(..) | Outcome::Deadlock(_) | Outcome::Unknown(_)) {
         if !ways.borrow().others.is_empty() && !matches!(first, Outcome::Unknown(_)) {
-            eprintln!("Maybe this is only for Apalache. It has / or % with a negative number, which quint run and TLC round differently");
+            eprintln!("Maybe not every checker finds this. The spec has / or % with a negative number, which they round differently");
         }
         return Ok(first);
     }
@@ -402,6 +402,11 @@ fn check_once(m: &Spec, opt: &Options, assumed: bool, strict: bool, ends: bool) 
         Ok(Outcome::NoError | Outcome::TooShort(_) | Outcome::Inductive) => r.vague_states.or(r.vague_inv),
     };
     match vague {
+        Some(place) if r.e.folds => unsupported(format!(
+            "/ or % with a negative number that Apalache may compute before its search, where it rounds in another way: -7 / 2 is -3 then, and -4 \
+             otherwise. It is used in {place}. Write the result as a number, or add a condition that the numbers are not negative. \
+             In the same spec, it can also be another value that is not specified, such as Head(<<>>)"
+        )),
         Some(place) => unsupported(format!(
             "a set, a function or a sequence that TLA+ does not specify, if the result depends on it. \
              It is f[x] for an x outside of the domain, Head(<<>>), a CHOOSE without a witness, or a..b with such a number. \

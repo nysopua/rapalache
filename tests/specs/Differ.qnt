@@ -28,6 +28,52 @@ module Differ {
   val constantNamed = { val a = -7 / 2 a == x / 2 }
   val constantUp = -7 / 2 == -3
   val constantOnly = -7 / 2 == -3 or -7 / 2 == -4
+  // Apalache makes a number of these first, although they have variables. So it finds a violation of each: -3 is not -4.
+  val zeroTimes = (x * 0 - 7) / 2 == x / 2
+  val zeroFirst = (0 * x - 7) / 2 == x / 2
+  val zeroRest = (x * 0 - 7) % 2 == x % 2
+  val minusSelf = (x - x - 7) / 2 == x / 2
+  val minusSum = ((x + y) - (x + y) - 7) / 2 == x / 2
+  val powerZero = (x^0 - 8) / 2 == x / 2
+  val restOne = (x % 1 - 7) / 2 == x / 2
+  val sameIf = (if (x < 0) -7 else -7) / 2 == x / 2
+  val surelyIf = (if (x == x) -7 else x) / 2 == x / 2
+  val surelyOr = (if (x < 0 or true) -7 else x) / 2 == x / 2
+  val tuplesIf = (if ((x, 1) == (x, 2)) x else -7) / 2 == x / 2
+  val emptyIf = (if (Set().contains(x)) x else -7) / 2 == x / 2
+  val filterIf = (if (Set(x).filter(i => false).exists(i => i == 0)) x else -7) / 2 == x / 2
+  val sizeZero = (1.to(x - x).size() * y - 7) / 2 == x / 2
+  val fieldZero = ({ a: 0, b: x }.a * x - 7) / 2 == x / 2
+  def zeroOf(a) = a * 0 - 7
+  val callZero = zeroOf(x) / 2 == x / 2
+  // All checkers say 3 here, but 4 for two variables.
+  val foldedNegative = (x * 0 - 7) / (y * 0 - 2) == 3
+  val onlyNumbers = (-3 - 4 + 0) / 2 == x / 2
+  // Apalache computes the copy in `exists` before its search, and the other one later.
+  val halves = Set(1, 2).map(k => -7).map(i => i / 2)
+  val twoCopies = halves.exists(h => h == -4) iff halves.contains(-4)
+  action stuck = all { -7 / 2 == x / 2, same }
+  val quotientOne = (x / x - 8) / 2 == x / 2
+  // 7 / 2 rounds up only for variables that are negative. So this is no violation for any checker.
+  val byMinusTwo = Set(x).forall(i => i / -2 == x / -2)
+  val restMinusTwo = Set(x).forall(i => i % -2 == x % -2)
+  // Apalache does not do that here, but rapalache does not know it.
+  val onlyIf1 = (if (x < y) -7 else 7) / 2 == x / 2
+  val sameSign = (if (Set(y).contains(x)) 10 else -7) / 2 < 9
+  val sizeLess = (Set(x, y).size() - 9) / 2 == x / 2
+  // For the element of a set, Apalache can put in the expression that makes it.
+  val mapped = Set(1, 2).map(k => -7).forall(i => i / 2 == x / 2)
+  val member = (-7).in(Set(x).filter(i => i / 2 == x / 2))
+  val sizeMinus = (x + Set(1).size() - (x + 1) - 7) / 2 == x / 2
+  val sameBranches = (if ((if (x < 0) y > 0 else y > 0) == (y > 0)) -7 else x) / 2 == x / 2
+  val staysSmall = x < 9
+  action fromMapped = {
+    nondet i = Set(1, 2).map(k => -7).oneOf()
+    all { x' = if (i / 2 == x / 2) x else 9, y' = y }
+  }
+  // And here it knows that all agree.
+  val times1 = (x * 1 + 0) / 2 == x / 2
+  val minusOther = (x - y + 2) / 2 == x / 2
   // For TLC, % with a negative divisor is a mistake, also if nothing is left.
   val restExact = (x - 1) % -2 == 0
   val restUnused = x < 0 or x % -2 == 0
