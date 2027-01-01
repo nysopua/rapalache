@@ -29,7 +29,7 @@ fn compare(dir: &str, at_least: usize) {
 
 #[test]
 fn same_results_as_apalache() {
-    compare("apalache", 87);
+    compare("apalache", 91);
 }
 
 /// The examples of Quint, compiled by `quint`.
@@ -93,6 +93,9 @@ fn always_is_an_invariant() {
             if String::from_utf8_lossy(&r.stderr).contains("always(A.orKeep(e))") {
                 r = run("--temporal=AlwaysStep");
                 steps += 1;
+            }
+            if String::from_utf8_lossy(&r.stderr).contains("Gen in the temporal property") {
+                continue; // not supported, unlike in an invariant
             }
             n += 1;
             if r.status.code() != Some(words[0].parse().unwrap()) {
