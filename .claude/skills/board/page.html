@@ -17,7 +17,7 @@ button,textarea{font:inherit;color:inherit}button{cursor:pointer}button:focus-vi
 #map{position:relative;margin-top:16px}#map svg{display:block;width:100%}
 .lane{position:absolute;left:0;right:0;border-radius:16px;padding:2px 4px;pointer-events:none}.lane>*{pointer-events:auto}.pick{position:absolute;inset:0;width:100%;border:0;border-radius:16px;background:none}.pick:hover{background:light-dark(#1b7a870d,#ffffff0a)}
 .head{position:relative;display:flex;align-items:center;gap:4px 12px;pointer-events:none}.head button{pointer-events:auto;min-height:44px}.head b{font:700 17px/1.4 "Zen Maru Gothic",sans-serif;color:var(--l);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.head .end{margin-left:auto;display:flex;align-items:center;gap:10px;flex:none}.head small{white-space:nowrap}.small .head{flex-wrap:wrap}.small .head b{flex:0 0 100%}.small .head .end{margin-left:0;flex:0 0 100%;justify-content:space-between}
-.v{flex:none;font-weight:700;font-size:15px;line-height:1;padding:7px 13px;border-radius:16px;border:2px solid var(--sun);background:var(--bg)}.v.pass{background:var(--teal);border-color:var(--teal);color:var(--on)}.v.fail{background:var(--bad);border-color:var(--bad);color:var(--on)}
+.v{flex:none;font-weight:700;font-size:15px;line-height:1;padding:7px 13px;border-radius:16px;border:2px solid var(--sun);background:var(--bg)}.v.pass{background:var(--teal);border-color:var(--teal);color:var(--on)}.v.except{background:var(--sun);color:#14303f}.miss{position:absolute;left:4px;right:4px;bottom:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none}.v.fail{background:var(--bad);border-color:var(--bad);color:var(--on)}
 .st{fill:light-dark(#ffffffb8,#ffffff0d);stroke:light-dark(#c3dbe4,#2c4557);stroke-width:1.5}.sn{font-weight:700;text-anchor:middle;fill:var(--ink)}.ic{fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .seg{fill:none;stroke:var(--l);stroke-linecap:round}.todo{stroke:var(--faint);stroke-width:2;stroke-dasharray:1 8;stroke-linecap:round}.fill{fill:var(--l)}.red{fill:var(--bad)}.none{fill:var(--bg);stroke:var(--faint);stroke-width:2}.n{font-size:14px;font-weight:700;text-anchor:middle;fill:var(--l);paint-order:stroke;stroke:var(--bg);stroke-width:4px}.n.w{fill:var(--mute)}.n.x{fill:var(--bad)}
 .halo{fill:none;stroke:var(--sun);stroke-width:5;animation:p 2.4s ease-in-out infinite}@keyframes p{50%{opacity:.25}}.offg{opacity:.2}.off .head{opacity:.45}
@@ -37,28 +37,32 @@ button,textarea{font:inherit;color:inherit}button{cursor:pointer}button:focus-vi
 const $=i=>document.getElementById(i),esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),https=u=>/^https:\/\//.test(u||'');
 const I={person:'<circle cx="12" cy="8" r="3.5"/><path d="M5 20c0-4 3-6.5 7-6.5s7 2.5 7 6.5"/>',check:'<path d="M5 12.5l4.5 4.5L19 7.5"/>',cross:'<path d="M7 7l10 10M17 7L7 17"/>',pause:'<path d="M9 6v12M15 6v12"/>',robot:'<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 8V4M9.5 12.5v2M14.5 12.5v2M2.5 12v4M21.5 12v4"/>',list:'<path d="M5 7l1.5 1.5L9 6M5 14l1.5 1.5L9 13M12 7.500h7M12 14.500h7"/>',dice:'<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8.500 8.500h.01M15.500 8.500h.01M12 12h.01M8.500 15.500h.01M15.500 15.500h.01"/>',eye:'<path d="M2.5 12S6 6 12 6s9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"/><circle cx="12" cy="12" r="2.5"/>',merge:'<path d="M6 7v10M6 7c0 5 5 8 10 8M4 5a2 2 0 1 0 4 0 2 2 0 1 0-4 0M4 19a2 2 0 1 0 4 0 2 2 0 1 0-4 0M16 15a2 2 0 1 0 4 0 2 2 0 1 0-4 0"/>'};
 const V={make:['作る','robot'],known:['既知検査','list'],random:['乱数検査','dice'],third:['第三者検査','eye'],merge:['マージ','merge']},K=Object.keys(V),CHECKS=['known','random','third'];
-const WORD={pass:'通過',fail:'不通過',run:'未了'},VERDICT={pass:'合格',fail:'不合格',open:'確認中'};
+const WORD={pass:'通過',fail:'不通過',run:'未了'},VERDICT={pass:'合格',except:'例外つき合格',fail:'不合格',open:'確認中'};
+const MISS={open:'見逃しあり',ok:'見逃しを了承',gone:'見逃しを解消'};
 const STATE={moving:['robot','Claudeの番'],waiting:['person','あなたの番'],stopped:['pause','止めています'],planned:['robot','これから'],done:['check','マージ済み']},KIND={stop:'止める',go:'進める',say:'ひとこと',test:'試し'};
 const LINES=['light-dark(#1b7a87,#46b3c0)','light-dark(#6a4fb3,#ab95ec)','light-dark(#2f62b8,#80aaf0)','light-dark(#3f7d2c,#86c46f)','light-dark(#b03579,#ee83b8)','light-dark(#8a5a1c,#d3a363)'];
 const TOP=62,DONE=3,LATE=5*60e3;
 let works=[],log=[],orders=[],acks=[],sel=null,small=false,comments=null,can='off',busy=false,trouble='',loaded=false;
 // ログを順に読んで今の状態にする。「作る」の行が来たら、検査はすべて未了に戻る。
 function fold(w){
- let version=0,r={},merged=false;const back={};
+ let version=0,r={},merged=false;const back={},M={};
  const L=log.filter(s=>s.work===w.id);
  for(const s of L){
   if(s.k==='make'){const seen=CHECKS.filter(k=>r[k]),from=seen.filter(k=>r[k]==='fail').at(-1)||seen.at(-1);if(from)back[from]=(back[from]||0)+1;version++;r={}}
+  else if(s.k==='miss'&&s.miss)M[s.miss]={r:s.r,what:s.what,version};
   else if(s.k==='merge')merged=true;
   else if(CHECKS.includes(s.k)&&WORD[s.r])r[s.k]=s.r;
  }
- const verdict=CHECKS.some(k=>r[k]==='fail')?'fail':CHECKS.every(k=>r[k]==='pass')?'pass':'open',running=CHECKS.filter(k=>r[k]==='run');
- const at=merged||w.state==='done'?['merge']:!version||verdict==='fail'?['make']:verdict==='pass'?['merge']:running.length?running:[CHECKS.find(k=>r[k]!=='pass')];
- return{L,version,r,merged,back,verdict,at};
+ const miss=Object.values(M).filter(m=>m.r!=='gone'),bad=miss.filter(m=>m.r!=='ok'),all=CHECKS.every(k=>r[k]==='pass');
+ // 知っている見逃しは、了承(ok)か解消(gone)の行が来るまで残る。直した版を確かめている間だけは、確認中にする。
+ const verdict=CHECKS.some(k=>r[k]==='fail')||bad.some(m=>all||m.version===version)?'fail':!all?'open':miss.length?'except':'pass',running=CHECKS.filter(k=>r[k]==='run');
+ const at=merged||w.state==='done'?['merge']:!version||verdict==='fail'?['make']:verdict==='pass'||verdict==='except'?['merge']:running.length?running:[CHECKS.find(k=>r[k]!=='pass')];
+ return{L,version,r,merged,back,miss,verdict,at};
 }
 const icon=(n,x,y,z,c)=>`<g class="ic" style="stroke:${c}" transform="translate(${x-12*z} ${y-12*z}) scale(${z})">${I[n]}</g>`;
 const prNo=w=>{const n=/\/pull\/(\d+)/.exec(w.pr||'');return n?'PR '+n[1]:''};
 const stateOf=w=>STATE[w.state]||STATE.moving;
-const sum=f=>`総合判定: ${VERDICT[f.verdict]}(${CHECKS.map(k=>`${V[k][0]}: ${WORD[f.r[k]]||'未了'}`).join('、')})`;
+const sum=f=>`総合判定: ${VERDICT[f.verdict]}(${CHECKS.map(k=>`${V[k][0]}: ${WORD[f.r[k]]||'未了'}`).join('、')})`,missed=f=>f.miss.map(m=>`${m.what}${m.r==='ok'?'(了承済み)':''}`).join('、');
 const last=(id,kinds)=>orders.filter(o=>o.work===id&&(!kinds||kinds.includes(o.kind))).at(-1);
 const ackOf=o=>o&&acks.find(a=>a.id===o.id);
 const open=o=>o&&!['done','no'].includes(ackOf(o)?.s);
@@ -83,13 +87,13 @@ const locked=w=>busy||can!=='available'||open(last(w.id,['stop','go']));
 const act=(w,c='')=>action(w)?`<button type="button" class="pill ${c}" data-do="${action(w)}" data-w="${esc(w.id)}" ${locked(w)?'disabled':''} aria-label="${esc(w.title)}を${KIND[action(w)]}">${KIND[action(w)]}</button>`:'';
 function map(){
  const W=Math.round($('map').clientWidth);if(!W)return;small=W<620;
- const R=rows(),LANE=small?222:166,pad=small?34:74,x=k=>pad+K.indexOf(k)*(W-2*pad)/4,H=TOP+Math.max(R.length,1)*LANE,cw=small?62:116,focus=document.activeElement?.closest?.('#map button'),key=focus&&[focus.dataset.id,focus.dataset.w];
+ const R=rows(),LANE=(small?222:166)+(R.some(w=>fold(w).miss.length)?26:0),pad=small?34:74,x=k=>pad+K.indexOf(k)*(W-2*pad)/4,H=TOP+Math.max(R.length,1)*LANE,cw=small?62:116,focus=document.activeElement?.closest?.('#map button'),key=focus&&[focus.dataset.id,focus.dataset.w];
  $('map').innerHTML=`<svg viewBox="0 0 ${W} ${H}" height="${H}" aria-hidden="true">${K.map(k=>`<rect class="st" x="${x(k)-cw/2}" y="1" width="${cw}" height="${H-2}" rx="30"/>${icon(V[k][1],x(k),18,.9,'var(--mute)')}<text class="sn" x="${x(k)}" y="48" font-size="${small?(k==='third'?11.5:13):16}">${V[k][0]}</text>`).join('')}${R.map((w,i)=>line(w,TOP+i*LANE+(small?138:94),x)).join('')}</svg>`+R.map((w,i)=>{const f=fold(w),p=last(w.id,['stop','go']),wait=open(p)?`「${KIND[p.kind]}」の返事待ち`:stateOf(w)[1];
-  return`<div class="lane${small?' small':''}${sel&&sel!==w.id?' off':''}" style="top:${TOP+i*LANE}px;height:${LANE-6}px;--l:${w.line}"><button class="pick" data-id="${esc(w.id)}" aria-pressed="${sel===w.id}" aria-label="${esc(w.title)}。${sum(f)}。${wait}"></button><div class="head"><b>${esc(w.title)}${prNo(w)?` <small>${prNo(w)}</small>`:''}</b><span class="end"><span class="v ${f.verdict}">${VERDICT[f.verdict]}</span><small>${wait}</small>${act(w)}</span></div></div>`}).join('');
+  return`<div class="lane${small?' small':''}${sel&&sel!==w.id?' off':''}" style="top:${TOP+i*LANE}px;height:${LANE-6}px;--l:${w.line}"><button class="pick" data-id="${esc(w.id)}" aria-pressed="${sel===w.id}" aria-label="${esc(w.title)}。${sum(f)}。${f.miss.length?`残る見逃し: ${esc(missed(f))}。`:''}${wait}"></button><div class="head"><b>${esc(w.title)}${prNo(w)?` <small>${prNo(w)}</small>`:''}</b><span class="end"><span class="v ${f.verdict}">${VERDICT[f.verdict]}</span><small>${wait}</small>${act(w)}</span></div>${f.miss.length?`<small class="miss">残る見逃し: ${esc(missed(f))}</small>`:''}</div>`}).join('');
  if(key)[...document.querySelectorAll('#map button')].find(b=>b.dataset.id===key[0]&&b.dataset.w===key[1])?.focus({preventScroll:true});
 }
 const two=n=>String(n).padStart(2,'0'),time=t=>{const d=new Date(t);return isNaN(d)?'<time>時刻なし</time>':`<time datetime="${esc(t)}">${two(d.getMonth()+1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}</time>`};
-const entry=(s,w)=>`<li style="--l:${w.line}">${time(s.t)}<b class="${s.r||''}">${V[s.k]?.[0]||esc(s.k)}${s.r?` ${s.r==='run'?'開始':WORD[s.r]||''}`:''}</b><span>${sel?'':`<em>${esc(w.title)}</em> `}${esc(s.what)}${s.ref?` <code>${esc(s.ref)}</code>`:''}</span></li>`;
+const entry=(s,w)=>`<li style="--l:${w.line}">${time(s.t)}<b class="${s.r||''}">${s.k==='miss'?MISS[s.r]||'見逃し':V[s.k]?.[0]||esc(s.k)}${CHECKS.includes(s.k)?` ${s.r==='run'?'開始':WORD[s.r]||''}`:''}</b><span>${sel?'':`<em>${esc(w.title)}</em> `}${esc(s.what)}${s.ref?` <code>${esc(s.ref)}</code>`:''}</span></li>`;
 function draw(){
  [...works].sort((a,b)=>a.id.localeCompare(b.id)).forEach((w,i)=>w.line=LINES[i%LINES.length]);
  if(sel&&!works.some(w=>w.id===sel))sel=null;
@@ -100,8 +104,8 @@ function draw(){
  $('order').hidden=!w||w.state==='done';$('det').className='det'+(w?'':' all');
  if(!w){$('name').textContent='最近の動き';$('det').innerHTML=`<ol class="log">${log.map(s=>[s,works.find(w=>w.id===s.work)]).filter(p=>p[1]).sort((a,b)=>String(b[0].t).localeCompare(String(a[0].t))||b[0].n-a[0].n).slice(0,10).map(p=>entry(...p)).join('')}</ol>`}
  else{const f=fold(w);$('name').innerHTML=`<i style="--l:${w.line}"></i>${esc(w.title)} <button class="pill" data-all>全部に戻る</button>`;
-  $('acts').innerHTML=act(w,'main')+(https(w.pr)?`<a href="${esc(w.pr)}">${f.verdict==='pass'&&!f.merged?'GitHubでマージする':'PRを見る'}</a>`:'')+(https(w.thread)?`<a href="${esc(w.thread)}">スレッドを開く</a>`:'');
-  $('det').innerHTML=`<div><h3>検査の結果</h3><p>${sum(f)}。試していない書き方: ${esc(w.untried||'まだ書かれていません')}</p><h3>何をかなえるか</h3><p>${esc(w.intent)}</p></div><ol class="log">${f.L.map(s=>entry(s,w)).reverse().join('')||'<li>まだ始めていません</li>'}</ol>`}
+  $('acts').innerHTML=act(w,'main')+(https(w.pr)?`<a href="${esc(w.pr)}">${['pass','except'].includes(f.verdict)&&!f.merged?'GitHubでマージする':'PRを見る'}</a>`:'')+(https(w.thread)?`<a href="${esc(w.thread)}">スレッドを開く</a>`:'');
+  $('det').innerHTML=`<div><h3>検査の結果</h3><p>${sum(f)}。${f.miss.length?`残る見逃し: ${esc(missed(f))}。`:''}試していない書き方: ${esc(w.untried||'まだ書かれていません')}</p><h3>何をかなえるか</h3><p>${esc(w.intent)}</p></div><ol class="log">${f.L.map(s=>entry(s,w)).reverse().join('')||'<li>まだ始めていません</li>'}</ol>`}
  controls();
 }
 function controls(){

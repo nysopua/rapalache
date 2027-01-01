@@ -1,7 +1,7 @@
 // 画面(page.html)を、偽のデータベースと偽のコメントで動かして確かめる。node test.cjs [--shot=フォルダ]。Playwrightが必要。
 const { chromium } = require('playwright'), assert = require('node:assert/strict'), path = require('node:path');
 const page = 'file://' + path.join(__dirname, 'page.html'), T = '2027-01-01T00:00:00Z';
-const logs = (work, list) => Object.fromEntries(list.map((s, i) => { const [k, r] = s.split(':'); return [`${work}-${i}`, { work, n: i + 1, t: T, k, ...(r && { r }), what: 'x' }]; }));
+const logs = (work, list) => Object.fromEntries(list.map((s, i) => { const [k, r, miss] = s.split(':'); return [`${work}-${i}`, { work, n: i + 1, t: T, k, ...(r && { r }), ...(miss && { miss }), what: miss ? '見逃し' + miss : 'x' }]; }));
 const PASS = ['make', 'known:pass', 'random:pass', 'third:pass'];
 const one = (list, more) => ({ works: { a: { title: '作業A', state: 'moving', intent: 'i', ...more } }, log: logs('a', list), orders: {}, acks: {} });
 
@@ -31,6 +31,18 @@ const one = (list, more) => ({ works: { a: { title: '作業A', state: 'moving', 
       assert.equal(await verdict(PASS.slice(0, 3)), '確認中');
       assert.equal(await verdict(['make', 'known:pass', 'random:fail', 'third:run']), '不合格');
       assert.equal(await verdict(['make', 'third:fail', 'third:pass', 'known:pass', 'random:pass']), '合格');
+    },
+    '知っている見逃しは、了承か解消まで、ただの合格にならない': async () => {
+      assert.equal(await verdict([...PASS, 'miss:open:m']), '不合格');
+      assert.equal(await verdict(['make', 'miss:open:m', 'known:pass']), '不合格');
+      assert.equal(await verdict(['make', 'miss:open:m', 'make', 'known:pass']), '確認中');
+      assert.equal(await verdict(['make', 'miss:open:m', ...PASS]), '不合格');
+      assert.equal(await verdict(['make', 'miss:open:m', ...PASS, 'miss:gone:m']), '合格');
+      assert.equal(await verdict([...PASS, 'miss:ok:m', 'miss:open:n']), '不合格');
+      assert.equal(await verdict(['make', 'miss:ok:m', 'make', 'third:fail']), '不合格');
+      const p = await open(one([...PASS, 'merge', 'miss:ok:m']));
+      assert.equal(await p.locator('.v').innerText(), '例外つき合格');
+      assert.equal(await p.locator('.miss').innerText(), '残る見逃し: 見逃しm(了承済み)');
     },
     '直しが入ると、検査は未了に戻り、戻った回数が出る': async () => {
       const p = await open(one([...PASS.slice(0, 3), 'third:fail', ...PASS, 'make']));
