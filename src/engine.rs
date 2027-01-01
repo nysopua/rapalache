@@ -9,7 +9,7 @@
 //! constrain the solver by accident.
 
 use crate::ir::*;
-use crate::prep::{has_assert, mentions, ANY, ASSERT, FOLD_RIGHT, RANGE, REPLACE, SLICE, TAIL};
+use crate::prep::{has_assert, mentions, ANY, ASSERT, FOLD_RIGHT, QUOTIENT, RANGE, REMAINDER, REPLACE, SLICE, TAIL};
 use crate::trans::ONE_ARM;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
@@ -99,6 +99,30 @@ fn definition(env: &Env, name: &str) -> Option<(E, Env)> {
     }
 }
 
+/// Is the value known without the variables, and without the element that a quantifier is about?
+fn is_constant(e: &E, env: &Env) -> bool {
+    match &e.k {
+        K::Name(n) => definition(env, n).is_some_and(|(e, env)| is_constant(&e, &env)),
+        K::Op(_, a) => a.iter().all(|x| is_constant(x, env)),
+        K::Let(ds, b) => is_constant(b, &bind_defs(env, ds)),
+        _ => true,
+    }
+}
+
+/// How `/` and `%` of Quint round if a number is negative. Its checkers do not agree on it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Rounding {
+    /// So that the rest is not negative. But to 0 if both numbers are constants, which Apalache computes in another place.
+    #[default]
+    Apalache,
+    /// Like `Apalache`, but also for constants. Apalache does not find all of them.
+    Rest,
+    /// As in `quint run`
+    ToZero,
+    /// As in TLC, where `%` with a negative divisor is an error
+    Down,
+}
+
 /// How many elements of `Engine::pool` there are for each type. More of them find more violations, but take more time.
 const POOL: usize = 2;
 const MAX_POWERSET: usize = 12;
@@ -161,6 +185,9 @@ pub struct Engine {
     pub asserted: HashSet<Rc<str>>,
     /// See `Prep::eager`
     pub eager: HashSet<Rc<str>>,
+    pub rounding: Rounding,
+    /// The other ways to round that can change a value in this spec
+    pub other_rounding: HashSet<Rounding>,
     /// Takes an `assert` for the condition in it.
     pub trust: bool,
     /// Whether there was such a value that can matter.
@@ -1525,6 +1552,46 @@ impl Engine {
         Ok(if big { r.simplify() } else { r })
     }
 
+    /// `/` or `%` of Quint. `constant` says that a and b read no variable.
+    fn divide(&mut self, quotient: bool, a: &Int, b: &Int, constant: impl Fn() -> bool) -> Res<Int> {
+        let rest = self.arith("MOD", a, b)?;
+        let r = if quotient { self.arith("DIV", a, b)? } else { rest.clone() };
+        let mut negative = |x: &Int| match self.limits(x) {
+            Some((Some(low), _)) if low >= 0 && !self.is_unlimited(x) => t(false),
+            _ => self.compare("LT", x, &Int::from_i64(0)),
+        };
+        let (a_neg, b_neg) = (negative(a), negative(b));
+        if !quotient && self.rounding == Rounding::Down {
+            // TLC stops.
+            self.note(b_neg.clone());
+        }
+        let inexact = not(&eq_int(&rest, &Int::from_i64(0)));
+        let possible = |x: &Bool| x.as_bool() != Some(false);
+        let differ = and([inexact.clone(), a_neg.clone()]);
+        let constant = possible(&differ) && literal(a).is_some() && literal(b).is_some() && constant();
+        if constant {
+            self.other_rounding.extend([Rounding::Down, Rounding::Rest]);
+        } else if possible(&differ) {
+            self.other_rounding.insert(Rounding::ToZero);
+        }
+        if possible(&b_neg) && (!quotient || possible(&inexact)) {
+            self.other_rounding.insert(Rounding::Down);
+        }
+        let other = match self.rounding {
+            Rounding::Apalache if constant => differ,
+            Rounding::ToZero => differ,
+            Rounding::Down => and([inexact, b_neg.clone()]),
+            Rounding::Apalache | Rounding::Rest => return Ok(r),
+        };
+        let one = Int::from_i64(1);
+        let (plus, minus) = if quotient {
+            (self.arith("PLUS", &r, &one)?, self.arith("MINUS", &r, &one)?)
+        } else {
+            (self.arith("MINUS", &r, b)?, self.arith("PLUS", &r, b)?)
+        };
+        Ok(ite_int(&other, &ite_int(&b_neg, &minus, &plus), &r))
+    }
+
     fn fresh_int(&mut self, prefix: &str, known: Known) -> Int {
         let c = Int::fresh_const(prefix);
         self.known.insert(c.clone(), known);
@@ -1768,6 +1835,12 @@ impl Engine {
             ("PLUS" | "MINUS" | "MULT" | "DIV" | "MOD" | "POW", [x, y]) => {
                 let (x, y) = (self.integer(x, env)?, self.integer(y, env)?);
                 let r = self.arith(o, &x, &y)?;
+                self.add(V::I(r))
+            }
+            (QUOTIENT | REMAINDER, [x, y]) => {
+                let a = [x.clone(), y.clone()];
+                let (x, y) = (self.integer(x, env)?, self.integer(y, env)?);
+                let r = self.divide(o == QUOTIENT, &x, &y, || a.iter().all(|x| is_constant(x, env)))?;
                 self.add(V::I(r))
             }
             ("UNARY_MINUS", [x]) => {

@@ -50,6 +50,15 @@ impl<'a> Scope<'a> {
         }
     }
 
+    /// A number for the meaning that `Spec::outside` takes. The same spec always has the same one.
+    fn meaning(&self) -> Res<u64> {
+        match *self {
+            Scope::Bind(.., up) => up.meaning(),
+            // The last bits of the seed already decide which kind of spec it is.
+            Scope::State(_, outside) => outside.map(|n| n / 60).ok_or(Stop::Outside),
+        }
+    }
+
     /// The value of `what`, which TLA+ does not specify. Each number `outside` stands for one of the many meanings that TLA+
     /// allows: some value of the type, and always the same for the same `what`. What is wrong for one of them is wrong.
     fn unspecified(&self, t: &Ty, what: &[&Val]) -> Res<Val> {
@@ -213,6 +222,17 @@ pub fn eval(e: &Ex, env: &Scope, next: Option<&State>) -> Res<Val> {
         // Euclidean, as in SMT-LIB and Apalache
         "DIV" => number(n(0)?.checked_div_euclid(n(1)?))?,
         "MOD" => number(n(0)?.checked_rem_euclid(n(1)?))?,
+        // `/` and `%` of Quint, as `quint run`, TLC or Apalache does them
+        "rapalache!Quotient" | "rapalache!Remainder" => {
+            let (a, b) = (n(0)?, n(1)?);
+            let (trunc, euclid) = ((a / b, a % b), (a.div_euclid(b), a.rem_euclid(b)));
+            let floor = if a % b != 0 && (a < 0) != (b < 0) { (a / b - 1, a % b + b) } else { trunc };
+            let all = [trunc, floor, euclid];
+            // TLC stops at `%` with a negative divisor.
+            let same = all.iter().all(|x| *x == trunc) && (b > 0 || o == "rapalache!Quotient");
+            let r = if same { trunc } else { all[env.meaning()? as usize % 3] };
+            Val::Int(if o == "rapalache!Quotient" { r.0 } else { r.1 })
+        }
         "SET_IN" => Val::Bool(set(1)?.contains(&v(0)?)),
         "SET_NOT_IN" => Val::Bool(!set(1)?.contains(&v(0)?)),
         "SET_SUBSET_EQ" => Val::Bool(set(0)?.is_subset(&set(1)?)),

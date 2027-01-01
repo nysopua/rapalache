@@ -200,10 +200,14 @@ impl Gen {
             return op(INT, "Apalache!ApaFoldSet", vec![f, self.leaf(INT, env), self.ex(&set(&u), env, e)]);
         }
         let card = "FiniteSets!Cardinality";
-        let o = self.r.pick(&["PLUS", "MINUS", "MULT", "DIV", "MOD", "UNARY_MINUS", card, card]);
+        let mut os = vec!["PLUS", "MINUS", "MULT", "DIV", "MOD", "UNARY_MINUS", card, card];
+        if self.outside.is_some() {
+            os.extend(["rapalache!Quotient", "rapalache!Remainder"]);
+        }
+        let o = self.r.pick(&os);
         let a = match o {
             "UNARY_MINUS" => self.all(&[INT], env, e),
-            "DIV" | "MOD" => vec![self.ex(INT, env, e), int(self.r.pick(&[-3, -2, 1, 2, 3]))],
+            "DIV" | "MOD" | "rapalache!Quotient" | "rapalache!Remainder" => vec![self.ex(INT, env, e), int(self.r.pick(&[-3, -2, 1, 2, 3]))],
             "MULT" => vec![self.ex(INT, env, e), int(self.r.range(-2, 3))],
             "PLUS" | "MINUS" => self.all(&[INT, INT], env, e),
             _ => {
