@@ -1,3 +1,4 @@
+mod linked;
 mod modules;
 
 use modules::{Spec, TEMPORAL};
@@ -53,8 +54,7 @@ fn usage(m: &str) -> ! {
 }
 
 fn main() {
-    // The recursion follows the depth of the spec, so take more stack than the 8 MB of the main thread.
-    let t = std::thread::Builder::new().stack_size(1 << 30).spawn(run).expect("cannot start a thread");
+    let t = std::thread::Builder::new().stack_size(modules::STACK).spawn(run).expect("cannot start a thread");
     exit(t.join().unwrap_or(255))
 }
 

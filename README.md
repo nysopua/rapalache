@@ -86,6 +86,25 @@ If such a value is a set, a function or a sequence, rapalache tries only a few e
 and the result can depend on the other elements, it refuses the spec instead of saying that there is no error. The same holds for `a..b` if a or b is
 such a value. A condition such as `x \in DOMAIN f` before `f[x]` avoids this.
 
+### Mistakes that Quint sees when it runs a spec
+
+- An `assert` that is false in a step is a violation. The trace ends with the state before this step. The parts of an action count in their order,
+  as in `quint run`: in `all { x > 0, assert(x < 9) }`, the `assert` only matters for x > 0. In an invariant, and inside of another value,
+  rapalache refuses the spec if the result depends on such an `assert`.
+- `set` and `setBy` for a key that the map does not have, `replaceAt` and `slice` for a place that the list does not have, `tail` of an empty list, and
+  `range(5, 2)`: if the result can depend on one of them, rapalache refuses the spec. To add a key to a map, use `put`.
+
+### Quint modules
+
+`quint compile` 0.35.1 loses two things when one module uses another one. rapalache asks `quint typecheck` for them:
+
+- It mixes up two variables if a module imports `Counter.*` and also `Proto(N = 5).*`, where `Proto` imports `Counter.*` itself. Then each of the two has its own x.
+  rapalache refuses this. With a name for the instance, as in `import Proto(N = 5) as p`, all is fine.
+- It leaves out each `assume` that is not in the main module. rapalache checks them for the constants of each instance, and a false one is a
+  mistake in the spec. One in a module that is not an instance is skipped if it needs a constant of this module, which has no value then.
+
+This works only for a `.qnt` file. The output of `quint compile` does not show that something is missing, so for a `.json` file, rapalache cannot see it.
+
 ### Temporal properties
 
 `--temporal=NAME` checks a property with `always`, `eventually` and `leadsTo` (`[]`, `<>` and `~>`), also with actions and quantifiers inside:
@@ -138,7 +157,8 @@ The original is the referee: expected results come from Apalache, never from rap
 
 - `tests/apalache` has the integration tests of Apalache that need only the features above, with the results that Apalache documents.
 - `tests/quint` has examples of Quint. Each Boolean value that they define is checked as an invariant, with the results of Apalache 0.62.3.
-- `tests/modules` has files with several modules, and what `quint` says about them. The results for each module come from Apalache 0.62.3.
+- `tests/modules` has files with several modules, and what `quint` says about them. The results for each module come from Apalache 0.62.3,
+  and where `quint compile` gives it a wrong spec, from `quint run` and [goint](https://github.com/ymmt2005/goint).
 - `checks/src/bin/fuzz` makes random specs, and compares the result with a simple explicit-state search, which knows nothing about SMT.
   It also replays each counterexample, and checks that it is a shortest one. Some specs look for an observation. Some use values that TLA+ does not specify.
   There, the search takes one of the meanings that TLA+ allows, and rapalache must not miss an error in it. A third of the specs have a temporal property.
@@ -158,6 +178,8 @@ The original is the referee: expected results come from Apalache, never from rap
   that the variables can have, and refuses the spec if there are none, or if there are too many numbers between them.
 - Sets of functions can be expanded, up to 5000 functions.
 - Powersets can be compared, and stored in variables.
+- For Quint, a false `assert` in a step is a violation, a false `assume` of another module is a mistake, and a place that is not there is refused.
+  Apalache takes an `assert` for a condition of the step, never sees the `assume`, and lets `set` change nothing. See above.
 - A temporal property is also violated if the first steps break it whatever comes after them. Apalache needs a loop, so it
   misses that `[](x < 3)` is wrong for a counter that only grows. It can also need more steps to see that something comes again in a loop.
 - Quantifiers can have temporal operators inside.

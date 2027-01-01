@@ -27,6 +27,8 @@ pub enum Stop {
     Unspecified,
     /// The same, but `Spec::outside` can give a meaning to it.
     Outside,
+    /// An `assert` of Quint fails in a step.
+    Assert,
 }
 type Res<T> = Result<T, Stop>;
 
@@ -293,6 +295,36 @@ pub fn eval(e: &Ex, env: &Scope, next: Option<&State>) -> Res<Val> {
             }
         }
         "Sequences!Tail" => Val::Seq(v(0)?.seq().into_iter().skip(1).collect()),
+        // Quint's operators, which are a mistake for a place that is not there
+        "rapalache!Tail" => match v(0)?.seq().split_first() {
+            Some((_, rest)) => Val::Seq(rest.to_vec()),
+            None => env.unspecified(&e.ty, &[])?,
+        },
+        "rapalache!Slice" => {
+            let (s, m, n) = (v(0)?.seq(), n(1)?, n(2)?);
+            if m >= 1 && m <= n + 1 && n <= s.len() as i64 {
+                Val::Seq(s[m as usize - 1..n as usize].to_vec())
+            } else {
+                env.unspecified(&e.ty, &[&Val::Seq(s), &Val::Int(m), &Val::Int(n)])?
+            }
+        }
+        "rapalache!Replace" => {
+            let K::Op(_, at) = &a[1].k else { panic!("not an index: {:?}", a[1]) };
+            let (f, i, x) = (v(0)?, eval(&at[0], env, next)?, v(2)?);
+            match (f, i) {
+                (Val::Seq(mut s), Val::Int(i)) if i >= 1 && i <= s.len() as i64 => {
+                    s[i as usize - 1] = x;
+                    Val::Seq(s)
+                }
+                (Val::Fun(mut f), i) if f.contains_key(&i) => {
+                    f.insert(i, x);
+                    Val::Fun(f)
+                }
+                (f, i) => env.unspecified(&e.ty, &[&f, &i, &x])?,
+            }
+        }
+        // `fails` says if it is a mistake.
+        "rapalache!Assert" => return v(0),
         "Sequences!Append" => {
             let mut s = v(0)?.seq();
             s.push(v(1)?);
@@ -401,6 +433,42 @@ pub fn eval(e: &Ex, env: &Scope, next: Option<&State>) -> Res<Val> {
     })
 }
 
+/// Does an `assert` fail, if the parts of a condition are evaluated in their order? For a quantifier, each element can be the first.
+fn fails(e: &Ex, env: &Scope, next: Option<&State>) -> Res<bool> {
+    let fails_in = |e: &Ex| fails(e, env, next);
+    let holds = |e: &Ex| eval(e, env, next).map(Val::bool);
+    let K::Op(o, a) = &e.k else { return Ok(false) };
+    match *o {
+        "rapalache!Assert" => Ok(!holds(&a[0])?),
+        "NOT" => fails_in(&a[0]),
+        "AND" | "OR" | "IMPLIES" => {
+            for x in a {
+                if fails_in(x)? {
+                    return Ok(true);
+                }
+                if holds(x)? != (*o != "OR") {
+                    break;
+                }
+            }
+            Ok(false)
+        }
+        "IF_THEN_ELSE" => Ok(fails_in(&a[0])? || fails_in(&a[if holds(&a[0])? { 1 } else { 2 }])?),
+        "EXISTS3" | "FORALL3" if has_assert(&a[2]) => {
+            for x in eval(&a[1], env, next)?.set() {
+                if fails(&a[2], &Scope::Bind(a[0].name(), &x, env), next)? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+        _ => Ok(false),
+    }
+}
+
+fn has_assert(e: &Ex) -> bool {
+    matches!(&e.k, K::Op(o, a) if *o == "rapalache!Assert" || a.iter().any(has_assert))
+}
+
 // ---- steps
 
 /// The variable that an expression gives a value to. In `Init`, variables have no prime.
@@ -463,6 +531,7 @@ fn extend(e: &Ex, env: &Scope, next: State, init: bool) -> Res<Vec<State>> {
             }
             _ => panic!("an assignment in {o}"),
         },
+        _ if has_assert(e) && fails(e, env, Some(&next))? => Err(Stop::Assert),
         _ => Ok(if test(e, &next)? { vec![next] } else { vec![] }),
     }
 }
@@ -973,6 +1042,8 @@ pub enum Answer {
     Empty,
     /// After so many steps, and not earlier
     Violation(usize),
+    /// An `assert` fails in a step after so many steps.
+    Fails(usize),
     Deadlock(usize),
     /// The inductive invariant does not hold at the start, a step breaks it, or it does not imply the invariant.
     NotAtStart,
@@ -1002,7 +1073,10 @@ pub fn search(spec: &Spec, length: usize) -> Res<Answer> {
         }
         let mut next = BTreeSet::new();
         for s in &layer {
-            next.extend(successors(spec, s)?);
+            match successors(spec, s) {
+                Err(Stop::Assert) => return Ok(Answer::Fails(step)),
+                more => next.extend(more?),
+            }
         }
         layer = few(next)?;
         if layer.is_empty() {
@@ -1065,8 +1139,9 @@ pub fn replay_induction(spec: &Spec, ind: &Ex, trace: &[State], answer: Answer) 
 
 /// What is wrong with the trace, if it is not an execution of the spec that ends in a violation, if there should be one.
 /// `back` is the state that the last one is the same as, if the violation needs a loop.
+/// With `assert`, the mistake is in the step after the last state instead.
 /// This can stop where `search` did not: `search` ends at the first violation, and the trace can lead to another one.
-pub fn replay(spec: &Spec, trace: &[State], back: Option<usize>, violation: bool) -> Res<Option<String>> {
+pub fn replay(spec: &Spec, trace: &[State], back: Option<usize>, violation: bool, assert: bool) -> Res<Option<String>> {
     let Some(last) = trace.last() else { return Ok(Some("the trace is empty".into())) };
     if !initial(spec)?.contains(&trace[0]) {
         return Ok(Some("the first state is not initial".into()));
@@ -1082,6 +1157,10 @@ pub fn replay(spec: &Spec, trace: &[State], back: Option<usize>, violation: bool
     if let (true, Some(p)) = (violation, &spec.prop) {
         let ok = Run::new(spec, trace, back, None).violates(p)? || (back.is_none() && undecided(spec, p, trace)?);
         return Ok((!ok).then(|| "the trace does not violate the temporal property".into()));
+    }
+    if assert {
+        let right = successors(spec, last) == Err(Stop::Assert);
+        return Ok((!right).then(|| "no assert fails after the last state".into()));
     }
     if violation && holds(spec, last)? {
         return Ok(Some("the last state satisfies the invariant".into()));

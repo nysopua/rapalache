@@ -365,3 +365,46 @@
 # One answer for both would claim too much for the temporal property.
 255 Temporal --inductive-invariant=First --temporal=Again
 255 Temporal --observation=First --temporal=Again
+# Here, the results are those of `quint run` 0.35.1: 12 for an `assert` that fails, and 75 for another mistake, such as a place that is not there.
+# It knows no mistake in range(5, 2), but it takes another list for it than Apalache and TLC do.
+0 Places --no-deadlock --next=setThere --length=4 --inv=sure
+0 Places --no-deadlock --next=putMissing --length=4 --inv=sure
+0 Places --no-deadlock --next=setUnused --length=4 --inv=sure
+0 Places --no-deadlock --next=replaceThere --length=4 --inv=sure
+0 Places --no-deadlock --next=sliceAll --length=4 --inv=sure
+0 Places --no-deadlock --next=rangeThere --length=4 --inv=sure
+0 Places --no-deadlock --next=tailThere --length=4 --inv=sure
+75 Places --no-deadlock --next=setMissing --length=1 --inv=sure
+75 Places --no-deadlock --next=setByMissing --length=1 --inv=sure
+75 Places --no-deadlock --next=replaceOutside --length=1 --inv=sure
+75 Places --no-deadlock --next=sliceOutside --length=1 --inv=sure
+75 Places --no-deadlock --next=sliceReversed --length=1 --inv=sure
+75 Places --no-deadlock --next=rangeReversed --length=1 --inv=sure
+0 Places --no-deadlock --next=sliceNone --length=1 --inv=sure
+75 Places --no-deadlock --next=sliceNone --length=2 --inv=sure
+0 Places --no-deadlock --next=tailEmpty --length=3 --inv=sure
+75 Places --no-deadlock --next=tailEmpty --length=4 --inv=sure
+0 Places --no-deadlock --next=assertAfter --length=2 --inv=sure
+12 Places --no-deadlock --next=assertAfter --length=3 --inv=sure
+0 Places --no-deadlock --next=assertBefore --length=2 --inv=sure
+12 Places --no-deadlock --next=assertBefore --length=3 --inv=sure
+0 Places --no-deadlock --next=assertOne --length=2 --inv=sure
+12 Places --no-deadlock --next=assertOne --length=3 --inv=sure
+0 Places --no-deadlock --next=assertMembers --length=2 --inv=sure
+12 Places --no-deadlock --next=assertMembers --length=3 --inv=sure
+0 Places --no-deadlock --next=assertSome --length=1 --inv=sure
+0 Places --no-deadlock --next=assertGuarded --length=3 --inv=sure
+0 Places --no-deadlock --next=assertOr --length=3 --inv=sure
+0 Places --no-deadlock --next=assertNever --length=3 --inv=sure
+12 Places --no-deadlock --next=assertEach --length=1 --inv=sure
+12 Places --no-deadlock --next=same --length=1 --init=assertStart --inv=sure
+12 Places --no-deadlock --next=grow --length=1 --inv=assertInside
+75 Places --no-deadlock --next=grow --length=1 --inv=assertNot
+12 Places --no-deadlock --next=grow --length=3 --inv=small
+# An `assert` that fails is no observation. But without it, more could be reached.
+75 Places --next=assertOne --length=3 --observation=reached
+1 Places --next=assertOne --length=2 --observation=reached
+75 Places --next=assertBefore --length=3 --observation=reached
+# From x = 2, the `assert` fails, although no step leaves the inductive invariant.
+12 Places --next=assertOne --inductive-invariant=typed --inv=small
+0 Places --no-deadlock --next=assertGuarded --inductive-invariant=typed --inv=small

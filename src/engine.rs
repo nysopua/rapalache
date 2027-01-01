@@ -9,7 +9,7 @@
 //! constrain the solver by accident.
 
 use crate::ir::*;
-use crate::prep::FOLD_RIGHT;
+use crate::prep::{has_assert, ASSERT, FOLD_RIGHT, RANGE, REPLACE, SLICE, TAIL};
 use crate::trans::ONE_ARM;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
@@ -1838,16 +1838,20 @@ impl Engine {
                 };
                 self.add_set(ids.into_iter().map(|i| (i, t(true))))
             }
-            ("EXCEPT", _) => {
+            ("EXCEPT" | REPLACE, _) => {
                 let mut f = self.eval(&a[0], env)?;
                 for p in a[1..].chunks(2) {
                     let Some(("TUPLE", path)) = p[0].as_op() else { return unsupported("this form of EXCEPT") };
                     let (v, vague) = self.watch(|e| e.eval(&p[1], env))?;
                     // Outside of the domain, EXCEPT changes nothing. So in [f EXCEPT ![k] = f[k] + 1], f[k] matters only inside.
-                    if let (V::Fun(ps), false) = (self.cell(f).clone(), vague.as_bool() == Some(false)) {
+                    if o == REPLACE {
+                        // For Quint, it is a mistake to change what is not there.
                         let k = self.eval(&path[0], env)?;
-                        let own = self.add_set(ps.into_iter().map(|p| (p.0, p.2)));
-                        let inside = self.member(k, own)?;
+                        let inside = self.has_place(f, k)?;
+                        self.note(or([not(&inside), vague]));
+                    } else if let (V::Fun(_), false) = (self.cell(f), vague.as_bool() == Some(false)) {
+                        let k = self.eval(&path[0], env)?;
+                        let inside = self.has_place(f, k)?;
                         self.note(and([inside, vague]));
                     } else {
                         self.note(vague);
@@ -1905,19 +1909,30 @@ impl Engine {
                 let (s, one) = (self.eval(s, env)?, self.int(1));
                 self.apply(s, one, &e.ty)?
             }
-            ("Sequences!Tail", [s]) => {
+            ("Sequences!Tail" | TAIL, [s]) => {
                 let s = self.eval(s, env)?;
                 let n = self.sequence(s)?.1;
-                self.guess(eq_int(&n, &Int::from_i64(0)));
+                let empty = eq_int(&n, &Int::from_i64(0));
+                if o == TAIL { self.note(empty) } else { self.guess(empty) }
                 self.slice(s, &Int::from_i64(1), &n)?
             }
-            ("Sequences!SubSeq", [s, x, y]) => {
+            (RANGE, [fine, s]) => {
+                let fine = self.holds(fine, env, false, false)?;
+                self.note(not(&fine));
+                self.eval(s, env)?
+            }
+            ("Sequences!SubSeq" | SLICE, [s, x, y]) => {
                 let (s, x, y) = (self.eval(s, env)?, self.integer(x, env)?, self.integer(y, env)?);
                 let x = self.arith("MINUS", &x, &Int::from_i64(1))?;
                 let n = self.sequence(s)?.1;
                 let outside = or([self.compare("LT", &x, &Int::from_i64(0)), self.compare("GT", &y, &n)]);
-                let some = self.compare("LT", &x, &y);
-                self.guess(and([some, outside]));
+                if o == SLICE {
+                    let reversed = self.compare("GT", &x, &y);
+                    self.note(or([reversed, outside]));
+                } else {
+                    let some = self.compare("LT", &x, &y);
+                    self.guess(and([some, outside]));
+                }
                 self.slice(s, &x, &y)?
             }
             ("Sequences!SelectSeq", [x, p, s]) => {
@@ -2205,6 +2220,67 @@ impl Engine {
         }
     }
 
+    /// Is `k` in the domain of a function or a sequence?
+    fn has_place(&mut self, f: Id, k: Id) -> Res<Bool> {
+        match (self.cell(f).clone(), self.cell(k).clone()) {
+            (V::Fun(ps), _) => {
+                let own = self.add_set(ps.into_iter().map(|p| (p.0, p.2)));
+                self.member(k, own)
+            }
+            (V::Seq(_, n), V::I(i)) => {
+                Ok(and([self.compare("GE", &i, &Int::from_i64(1)), self.compare("LE", &i, &n)]))
+            }
+            _ => input(format!("{} has no such place", self.kind(f))),
+        }
+    }
+
+    /// When does an `assert` in `e` fail, if the parts of `e` are evaluated in their order, as `quint run` does it? This only
+    /// looks where Boolean operators lead to the `assert`. For one inside of another value, `holds` has a note.
+    pub fn fails(&mut self, e: &E, env: &Env) -> Res<Bool> {
+        if !has_assert(e) {
+            return Ok(t(false));
+        }
+        let (o, a) = match &e.k {
+            K::Let(ds, b) => return self.fails(b, &bind_defs(env, ds)),
+            K::Op(o, a) => (&**o, &a[..]),
+            _ => return Ok(t(false)),
+        };
+        match (o, a) {
+            (ASSERT, [x]) => {
+                let inner = self.fails(x, env)?;
+                let bad = self.holds(x, env, true, false)?;
+                Ok(or([inner, bad]))
+            }
+            ("NOT", [x]) => self.fails(x, env),
+            ("AND" | "OR" | "IMPLIES", _) => {
+                let (mut all, mut before) = (vec![], t(true));
+                for (i, x) in a.iter().enumerate() {
+                    let f = self.fails(x, env)?;
+                    all.push(and([before.clone(), f]));
+                    // The next part counts if this one does not decide the result.
+                    let go_on = self.holds(x, env, o == "OR" || (o == "IMPLIES" && i > 0), false)?;
+                    before = and([before, go_on]);
+                }
+                Ok(or(all))
+            }
+            ("IF_THEN_ELSE", [c, x, y]) => {
+                let (f, g) = (self.fails(c, env)?, self.holds(c, env, false, false)?);
+                let (x, y) = (self.fails(x, env)?, self.fails(y, env)?);
+                Ok(or([f, and([g.clone(), x]), and([not(&g), y])]))
+            }
+            ("EXISTS3" | "FORALL3", [x, s, p]) => {
+                let s = self.eval(s, env)?;
+                let mut all = vec![];
+                for (c, g) in self.elems(s)? {
+                    let f = self.fails(p, &bind(env, x.as_name().unwrap(), c))?;
+                    all.push(and([g, f]));
+                }
+                Ok(or(all))
+            }
+            _ => Ok(t(false)),
+        }
+    }
+
     /// `[f EXCEPT ![path] = v]`
     fn update(&mut self, f: Id, path: &[E], v: Id, env: &Env) -> Res<Id> {
         let Some((i, rest)) = path.split_first() else { return Ok(v) };
@@ -2287,6 +2363,11 @@ impl Engine {
             ("OR", _) => return parts(self, false, &a.iter().map(|x| (x, false)).collect::<Vec<_>>()),
             ("IMPLIES", [x, y]) => return parts(self, false, &[(x, true), (y, false)]),
             ("NOT", [x]) => return self.holds(x, env, !neg, witness),
+            (ASSERT, [x]) => {
+                let b = self.holds(x, env, false, false)?;
+                self.note(not(&b));
+                b
+            }
             (ONE_ARM, guards) => {
                 self.arms(guards, true, env)?;
                 t(true)

@@ -71,6 +71,11 @@ pub enum Value {
     Name(&'static str),
 }
 
+/// The mistake in a spec whose ASSUMEs are false
+pub const NO_CONSTANTS: &str = "no values of the constants satisfy the ASSUMEs";
+/// How a violation starts that is not one of a property.
+const ASSERT_FAILS: &str = "an assert fails";
+
 struct Run<'a> {
     opt: &'a Options,
     /// The invariants are known to hold in the first state, because `init` is one of them.
@@ -88,6 +93,8 @@ struct Run<'a> {
     /// This temporal property says that something happens at some time, no execution of up to `length` steps comes back to one
     /// of its states, and in one of them it is still open whether it happens. So nothing could show a violation.
     no_loop: Option<String>,
+    /// When an `assert` fails in the transition that is being executed.
+    failed: Vec<Bool>,
     /// During a question about loops: when the last state is the same as each of the earlier ones.
     loops: Vec<Bool>,
 }
@@ -153,6 +160,7 @@ fn check_inductive(m: &Module, opt: &Options, name: &str) -> Res<Outcome> {
     let r = check_bounded(m, &Options { length: 0, deadlock: true, ..base.clone() }, false)?;
     match r {
         Outcome::NoError | Outcome::TooShort(_) => (),
+        Outcome::Violation(t, i) if i.starts_with(ASSERT_FAILS) => return Ok(Outcome::Violation(t, i)),
         Outcome::Violation(t, _) => return Ok(Outcome::Violation(t, "the inductive invariant does not hold at the start".into())),
         r => return Ok(r),
     }
@@ -168,6 +176,9 @@ fn check_inductive(m: &Module, opt: &Options, name: &str) -> Res<Outcome> {
     log("Does each step keep the inductive invariant?");
     match check_bounded(m, &Options { length: 1, ..start.clone() }, true).map_err(from)? {
         Outcome::NoError | Outcome::TooShort(_) => (),
+        Outcome::Violation(t, i) if i.starts_with(ASSERT_FAILS) => {
+            return Ok(Outcome::Violation(t, format!("{i}. Maybe no execution reaches this state")));
+        }
         Outcome::Violation(t, _) => {
             let why = "a step breaks the inductive invariant. Maybe no execution reaches the state before it";
             return Ok(Outcome::Violation(t, why.into()));
@@ -276,7 +287,7 @@ fn check_once(m: &Module, opt: &Options, assumed: bool, strict: bool) -> Res<(Ou
     solver.set_params(&p).map_err(|e| Error::Input(format!("Z3 refuses its parameters: {e:?}")))?;
     let mut r = Run {
         opt, assumed, e: Engine::default(), solver, path: vec![], vars: m.vars.clone(), consts: m.consts.clone(),
-        vague_states: None, vague_inv: None, undecided: None, no_loop: None, loops: vec![],
+        vague_states: None, vague_inv: None, undecided: None, no_loop: None, failed: vec![], loops: vec![],
     };
     r.e.variants = m.variants();
     r.e.strict = strict;
@@ -292,7 +303,9 @@ fn check_once(m: &Module, opt: &Options, assumed: bool, strict: bool) -> Res<(Ou
         Some(place) => unsupported(format!(
             "a set, a function or a sequence that TLA+ does not specify, if the result depends on it. \
              It is f[x] for an x outside of the domain, Head(<<>>), a CHOOSE without a witness, or a..b with such a number. \
-             It matters for {place}. A condition before it helps, such as x \\in DOMAIN f (in Quint: f.keys().contains(x))"
+             For Quint, it can also be a place that is not there, in set, setBy, replaceAt, slice, tail or range, or an assert that fails. \
+             It matters for {place}. A condition before it helps, such as x \\in DOMAIN f (in Quint: f.keys().contains(x)). \
+             To add a key to a map in Quint, use put"
         )),
         None => match (&result, r.undecided) {
             (Ok(Outcome::NoError | Outcome::TooShort(_)), Some(place)) => unsupported(format!(
@@ -369,7 +382,7 @@ impl Run<'_> {
         }
         match self.ask(&Bool::from_bool(true), None) {
             Query::Yes(_) => (),
-            Query::No => return input("no values of the constants satisfy the ASSUMEs"),
+            Query::No => return input(NO_CONSTANTS),
             Query::Unknown(w) => return Ok(Outcome::Unknown(w)),
         }
 
@@ -643,7 +656,20 @@ impl Run<'_> {
             self.e.next = State::new();
             self.e.vague_next.clear();
             let cuts = self.e.cut.len();
+            self.failed.clear();
             let (mut cond, mut vague) = self.watch_exec(tr, &None)?;
+            let whole = and(self.e.cut.iter().map(not));
+            let f = and([or(self.failed.drain(..)), whole]);
+            let place = if step == 0 { "at the start" } else { "in the step after the last state" };
+            match self.ask(&f, None) {
+                Query::No => (),
+                Query::Yes(t) if self.opt.observe.is_empty() => {
+                    return Ok(Err(Outcome::Violation(*t, format!("{ASSERT_FAILS} {place}"))));
+                }
+                // A search for an observation reports no mistakes. But then it cannot say that nothing reaches it.
+                Query::Yes(_) => drop(self.vague_states.get_or_insert(format!("step {step}, where {ASSERT_FAILS}"))),
+                Query::Unknown(w) => return Ok(Err(Outcome::Unknown(w))),
+            }
             if self.e.strict {
                 // So the states never depend on such a value.
                 cond = and([cond, not(&std::mem::replace(&mut vague, Bool::from_bool(false)))]);
@@ -766,7 +792,13 @@ impl Run<'_> {
     /// Executes a transition: sets the next values, and returns the condition under which it is possible.
     fn exec(&mut self, tr: &T, env: &Env) -> Res<Bool> {
         match tr {
-            T::Cond(e) => self.e.holds(e, env, false, true),
+            T::Cond(e) => {
+                let cuts = self.e.cut.len();
+                let (f, _) = self.e.watch(|x| x.fails(e, env))?;
+                let whole = and(self.e.cut.drain(cuts..).map(|c| not(&c)));
+                self.failed.push(and([f, whole]));
+                self.e.holds(e, env, false, true)
+            }
             T::Assign(v, x) => {
                 let (c, vague) = self.e.watch(|e| e.eval(x, env))?;
                 self.e.note(vague.clone());
@@ -785,7 +817,10 @@ impl Run<'_> {
             T::And(ts) => {
                 let (mut r, mut vague) = (vec![], vec![]);
                 for x in ts {
+                    let failed = self.failed.len();
                     let (b, v) = self.watch_exec(x, env)?;
+                    // Only if all before it holds, this part is evaluated.
+                    self.failed[failed..].iter_mut().for_each(|f| *f = and(r.iter().cloned().chain([f.clone()])));
                     vague.push((b.clone(), v));
                     if b.as_bool() == Some(false) {
                         self.e.note(vague_junction(true, &vague));
@@ -804,7 +839,9 @@ impl Run<'_> {
                     return Ok(g);
                 }
                 // A next value that comes from x is as vague as x.
+                let failed = self.failed.len();
                 let (b, v) = self.watch_exec(body, &bind_vague(env, x, c, vague))?;
+                self.failed[failed..].iter_mut().for_each(|f| *f = and([g.clone(), f.clone()]));
                 self.e.note(and([g.clone(), v]));
                 Ok(and([g, b]))
             }

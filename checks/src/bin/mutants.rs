@@ -759,6 +759,103 @@ const MUTANTS: &[Mutant] = &[
         old: "let (mut m, other) = (ir::read_module(json)?,",
         new: "let (mut m, other) = (ir::read_module(other)?,",
     },
+    Mutant {
+        name: "Quint: a place that is not there",
+        file: "engine",
+        old: "self.note(or([not(&inside), vague]));",
+        new: "self.note(vague); let _ = inside;",
+    },
+    Mutant {
+        name: "Quint: the tail of an empty list",
+        file: "engine",
+        old: "if o == TAIL { self.note(empty) } else { self.guess(empty) }",
+        new: "self.guess(empty);",
+    },
+    Mutant {
+        name: "Quint: a reversed slice",
+        file: "engine",
+        old: "self.note(or([reversed, outside]));",
+        new: "self.note(outside); let _ = reversed;",
+    },
+    Mutant {
+        name: "Quint: a slice outside of the list",
+        file: "engine",
+        old: "self.note(or([reversed, outside]));",
+        new: "self.note(reversed); let _ = outside;",
+    },
+    Mutant {
+        name: "Quint: a reversed range",
+        file: "engine",
+        old: "self.note(not(&fine));",
+        new: "let _ = fine;",
+    },
+    Mutant {
+        name: "Quint: an assert inside of a value",
+        file: "engine",
+        old: r#"self.note(not(&b));
+                b"#,
+        new: "b",
+    },
+    Mutant {
+        name: "Quint: an assert is only a condition",
+        file: "checker",
+        old: "self.failed.push(and([f, whole]));",
+        new: "let _ = (f, whole);",
+    },
+    Mutant {
+        name: "Quint: an assert after a part that decides the result",
+        file: "engine",
+        old: "all.push(and([before.clone(), f]));",
+        new: "all.push(f);",
+    },
+    Mutant {
+        name: "Quint: an assert after a condition that is false",
+        file: "checker",
+        old: "*f = and(r.iter().cloned().chain([f.clone()]))",
+        new: "*f = f.clone()",
+    },
+    Mutant {
+        name: "Quint: an assert for an element that is not in the set",
+        file: "checker",
+        old: "*f = and([g.clone(), f.clone()])",
+        new: "*f = f.clone()",
+    },
+    Mutant {
+        name: "Quint: an assert for no element",
+        file: "engine",
+        old: "all.push(and([g, f]));",
+        new: "all.push(f); let _ = g;",
+    },
+    Mutant {
+        name: "Quint: an assert that fails during the search for an observation",
+        file: "checker",
+        old: r#"Query::Yes(_) => drop(self.vague_states.get_or_insert(format!("step {step}, where {ASSERT_FAILS}"))),"#,
+        new: "Query::Yes(_) => (),",
+    },
+    Mutant {
+        name: "Quint: two variables with one name only in the main module",
+        file: "linked",
+        old: "todo.extend(self.declarations(m).iter()",
+        new: r#"todo.extend(self.declarations("").iter()"#,
+    },
+    Mutant {
+        name: "Quint: a constant in the context of its module",
+        file: "linked",
+        old: "(&v[1], *parent)",
+        new: "(&v[1], c)",
+    },
+    Mutant {
+        name: "Quint: an ASSUME that is not supported",
+        file: "modules",
+        old: "if unknown.is_some() =>",
+        new: "if false && unknown.is_some() =>",
+    },
+    Mutant {
+        name: "Quint: a constant without a value somewhere else",
+        file: "linked",
+        old: "Err(Stop::Open(own)) if own == c => (),",
+        new: "Err(Stop::Open(_)) => (),",
+    },
 ];
 
 const FAST: [&str; 5] = ["--release", "--config", "profile.release.debug=0", "--config", "profile.release.opt-level=1"];

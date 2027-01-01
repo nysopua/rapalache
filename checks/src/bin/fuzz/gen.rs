@@ -64,6 +64,8 @@ pub struct Gen {
     outside: Option<u64>,
     /// Make a temporal property.
     temporal: bool,
+    /// Also use `assert` in steps.
+    asserts: bool,
 }
 
 const BOOL: &Ty = &Ty::Bool;
@@ -72,7 +74,7 @@ const INT: &Ty = &Ty::Int;
 impl Gen {
     pub fn new(seed: u64, own: bool) -> Self {
         // What Apalache does with such values is not a reference.
-        Gen { r: Random(seed), names: 0, own, outside: (own && seed % 4 == 0).then_some(seed), temporal: seed % 3 == 0 }
+        Gen { r: Random(seed), names: 0, own, outside: (own && seed % 4 == 0).then_some(seed), temporal: seed % 3 == 0, asserts: own && seed % 3 != 0 }
     }
 
     fn fresh(&mut self) -> String {
@@ -303,6 +305,9 @@ impl Gen {
         if self.own {
             os.extend(["rapalache!Put"; 2]);
         }
+        if self.outside.is_some() {
+            os.extend(["rapalache!Replace"; 2]);
+        }
         let o = self.r.pick(&os);
         let a = match o {
             "FUN_CTOR" => {
@@ -319,7 +324,7 @@ impl Gen {
                     vec![op(&set(&p), "SET_MAP", vec![pair, name(k, &x), self.ex(&set(k), env, e)])]
                 }
             }
-            "EXCEPT" => {
+            "EXCEPT" | "rapalache!Replace" => {
                 let at = op(&Ty::Tup(vec![k.clone()]), "TUPLE", self.all(&[k], env, e));
                 vec![self.ex(t, env, e), at, self.ex(v, env, e)]
             }
@@ -330,17 +335,21 @@ impl Gen {
 
     fn sequence(&mut self, t: &Ty, u: &Ty, env: &Env, e: i32) -> Ex {
         let append = "Sequences!Append";
-        let o = self.r.pick(&[
+        let mut os = vec![
             "TUPLE", append, append, "Sequences!Concat", "Sequences!Tail", "Sequences!SubSeq", "EXCEPT",
             "Apalache!MkSeq", "Apalache!ApaFoldSeqLeft",
-        ]);
+        ];
+        if self.outside.is_some() {
+            os.extend(["rapalache!Tail", "rapalache!Slice", "rapalache!Replace"]);
+        }
+        let o = self.r.pick(&os);
         let a = match o {
             "TUPLE" => (0..self.r.range(1, 3)).map(|_| self.ex(u, env, e)).collect(),
             "Sequences!Append" => self.all(&[t, u], env, e),
             "Sequences!Concat" => self.all(&[t, t], env, e),
-            "Sequences!Tail" => self.all(&[t], env, e),
-            "Sequences!SubSeq" => vec![self.ex(t, env, e), self.ex(INT, env, e - 1), self.ex(INT, env, e - 1)],
-            "EXCEPT" => {
+            "Sequences!Tail" | "rapalache!Tail" => self.all(&[t], env, e),
+            "Sequences!SubSeq" | "rapalache!Slice" => vec![self.ex(t, env, e), self.ex(INT, env, e - 1), self.ex(INT, env, e - 1)],
+            "EXCEPT" | "rapalache!Replace" => {
                 let at = op(&Ty::Tup(vec![Ty::Int]), "TUPLE", self.all(&[INT], env, e));
                 vec![self.ex(t, env, e), at, self.ex(u, env, e)]
             }
@@ -470,10 +479,38 @@ impl Gen {
                 c.push(self.assign(prime(v), &env));
             }
         }
+        if self.asserts && self.r.chance(0.15) {
+            let i = self.r.range(0, c.len() as i64) as usize;
+            c.insert(i, self.assert(&env));
+        }
         let b = op(BOOL, "AND", c);
         match wrap {
             Some((x, s)) => op(BOOL, "EXISTS3", vec![x, s, b]),
             None => b,
+        }
+    }
+
+    /// A condition with an `assert`
+    fn assert(&mut self, env: &Env) -> Ex {
+        let assert = |g: &mut Self, env: &Env| {
+            let p = op(BOOL, "OR", g.all(&[BOOL, BOOL], env, 2));
+            op(BOOL, "rapalache!Assert", vec![p])
+        };
+        let o = self.r.pick(&["", "", "NOT", "AND", "OR", "OR", "IMPLIES", "IF_THEN_ELSE", "EXISTS3", "FORALL3"]);
+        if let "EXISTS3" | "FORALL3" = o {
+            let (u, x) = (self.ty(1), self.fresh());
+            let s = self.ex(&set(&u), env, 1);
+            return op(BOOL, o, vec![name(&u, &x), s, assert(self, &with(env, &[(&x, &u)]))]);
+        }
+        let x = assert(self, env);
+        match o {
+            "" => x,
+            "NOT" => op(BOOL, o, vec![x]),
+            _ => {
+                let mut a = self.all(if o == "IF_THEN_ELSE" { &[BOOL, BOOL] } else { &[BOOL] }, env, 2);
+                a.insert(self.r.range(0, a.len() as i64) as usize, x);
+                op(BOOL, o, a)
+            }
         }
     }
 
@@ -582,6 +619,7 @@ impl Gen {
     /// these specs have conditions that make some parts of it true.
     pub fn inductive(&mut self) -> Spec {
         self.temporal = false;
+        self.asserts = false;
         let mut s = self.spec();
         // Small sets, but not empty. Otherwise most of these specs have no first state.
         let sets: Vec<Ex> = s.vars.clone().iter().map(|(_, t)| {

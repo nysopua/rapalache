@@ -58,6 +58,15 @@ fn has_choice(e: &Ex) -> bool {
 /// `foldr` of Quint, which Apalache does not have: the operator takes the element first.
 pub const FOLD_RIGHT: &str = "rapalache!FoldRight";
 
+/// `assert(x)` of Quint. It has the value of x, and it is a mistake in the spec if this is false.
+pub const ASSERT: &str = "rapalache!Assert";
+/// Like `EXCEPT`, `SubSeq` and `Tail`, for the operators of Quint. There, it is a mistake if the place does not exist.
+pub const REPLACE: &str = "rapalache!Replace";
+pub const SLICE: &str = "rapalache!Slice";
+pub const TAIL: &str = "rapalache!Tail";
+/// `range(a, b)` of Quint: whether a <= b, and the sequence
+pub const RANGE: &str = "rapalache!Range";
+
 /// The body of a definition that could not be read. Its only argument says why.
 pub const UNREADABLE: &str = "rapalache!Unreadable";
 
@@ -68,6 +77,14 @@ pub fn mentions(e: &Ex, names: &HashSet<Rc<str>>) -> bool {
         K::Name(n) => names.contains(n),
         K::Op(_, a) => a.iter().any(|x| mentions(x, names)),
         K::Let(ds, b) => mentions(b, names) || ds.iter().any(|d| mentions(&d.body, names)),
+        _ => false,
+    }
+}
+
+pub fn has_assert(e: &Ex) -> bool {
+    match &e.k {
+        K::Op(o, a) => &**o == ASSERT || a.iter().any(|x| has_assert(x)),
+        K::Let(ds, b) => has_assert(b) || ds.iter().any(|d| has_assert(&d.body)),
         _ => false,
     }
 }

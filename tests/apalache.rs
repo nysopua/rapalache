@@ -62,8 +62,15 @@ fn always_is_an_invariant() {
             let declarations = j["modules"][0]["declarations"].as_array_mut().unwrap();
             let Some(mut d) = declarations.iter().find(|d| d["name"] == inv).cloned() else { continue };
             d["name"] = json!("Always");
-            d["body"] = json!({"type": "Bool", "kind": "OperEx", "oper": "GLOBALLY", "args": [d["body"].take()]});
-            declarations.push(d);
+            if d["expr"].is_null() {
+                d["body"] = json!({"type": "Bool", "kind": "OperEx", "oper": "GLOBALLY", "args": [d["body"].take()]});
+                declarations.push(d);
+            } else {
+                // From Quint
+                d["expr"] = json!({"id": "always", "kind": "app", "opcode": "always", "args": [d["expr"].take()]});
+                declarations.push(d);
+                j["types"][json!("always").to_string()] = json!({"type": {"kind": "bool"}});
+            }
             let file = tmp.join("spec.json");
             std::fs::write(&file, j.to_string()).unwrap();
             let options = words[2..].iter().filter(|w| !w.starts_with("--inv="));

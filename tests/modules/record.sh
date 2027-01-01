@@ -15,16 +15,19 @@ observe() { # file, module, observation...
   quint compile --target=json --main="$m" --init=init --step=step --invariant="not(($1))${2:+,not(($2))}" $f.qnt > "$r.json" 2> "$r.err" \
     && rm "$r.err" || rm "$r.json"
 }
-for f in several broken first named mistake long repeat observe partly induct instance; do
+for f in several broken first named mistake long repeat observe partly induct instance mixed assumes; do
   quint parse --out="recorded/$f.parse.json" --source-map="recorded/$f.map.json" "$f.qnt"
+  quint typecheck --out="recorded/$f.typecheck.json" "$f.qnt"
   sed -i.bak "s|$PWD|@HERE@|g" "recorded/$f.map.json" && rm recorded/*.bak
   for m in $f $(sed -n 's/^module \([a-z]*\) {/\1/p' $f.qnt | grep -vx $f || true); do
     for names in "init step" "Init Next"; do
+      case $f,$names in mixed,Init*|assumes,Init*) continue ;; esac
       try $f $m $names
       case $f in several) try $f $m $names small ;; first|broken) try $f $m $names zero ;; named) try $f $m $names safe ;;
         repeat) for p in comes stays,comes back; do try $f $m $names "" $p; done ;;
         induct) for i in small Even Any Three Nope; do try $f $m $names $i; done ;;
-        instance) for i in safe Good; do try $f $m $names $i; done ;; esac
+        instance) for i in safe Good; do try $f $m $names $i; done ;;
+        mixed) try $f $m $names apart ;; assumes) for i in zero one; do try $f $m $names $i; done ;; esac
     done
   done
 done
@@ -34,6 +37,7 @@ for m in still other stuck grows last; do
   observe observe $m high odd
   observe observe $m high nope
 done
+observe assumes unknown zero
 for m in partly second; do
   for o in low high; do observe partly $m $o; done
   observe partly $m low high
