@@ -46,13 +46,15 @@ module Places {
   action assertNamed = { val fine = assert(x < 2) any { same, all { fine, grow } } }
   // m.get(2) can be any number. So nothing is known about r, also where it is used a second time.
   action assertCut = { val k = m.get(2) val r = 1.to(k) all { assert(r.size() >= 0), x' = r.size() - k, m' = m, l' = l } }
+  action assertSize = { val k = m.get(2) val r = 1.to(k) all { assert(k < 1 or r.size() == k), same } }
+  action assertTwice = { val fine = assert(x < 2) any { all { fine, grow }, all { fine, x > 5, same } } }
   action count = all { x' = if (x < 1) x + 1 else 0, m' = m, l' = l }
   action stepBad = all { bad.size() == 1, count }
   action assertNever = { nondet i = 1.to(3).oneOf() all { x < 2, i > 3, assert(i == 3), grow } }
   action assertStart = all { assert(1 > 2), init }
 
   // `quint compile` leaves out what nothing uses.
-  action each = any { same, setThere, setMissing, setByMissing, putMissing, setUnused, replaceThere, replaceOutside, sliceAll, sliceNone, sliceOutside, sliceReversed, tailThere, tailEmpty, rangeThere, rangeReversed, grow, assertAfter, assertGuarded, assertOr, assertBefore, assertOne, assertEach, assertMembers, assertSome, assertAny, assertDeep, assertMatch, assertTail, assertNamed, assertCut, count, stepBad, assertNever, assertStart, all { sure, small, assertInside, assertNot, reached, positive, usesBad, typed, asserted, same } }
+  action each = any { same, setThere, setMissing, setByMissing, putMissing, setUnused, replaceThere, replaceOutside, sliceAll, sliceNone, sliceOutside, sliceReversed, tailThere, tailEmpty, rangeThere, rangeReversed, grow, assertAfter, assertGuarded, assertOr, assertBefore, assertOne, assertEach, assertMembers, assertSome, assertAny, assertDeep, assertMatch, assertTail, assertNamed, assertCut, assertSize, assertTwice, count, stepBad, assertNever, assertStart, all { sure, small, assertInside, assertNot, reached, positive, usesBad, typed, asserted, same } }
 
   val sure = true
   val small = x < 3

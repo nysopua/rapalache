@@ -9,7 +9,7 @@
 //! constrain the solver by accident.
 
 use crate::ir::*;
-use crate::prep::{ANY, ASSERT, FOLD_RIGHT, RANGE, REPLACE, SLICE, TAIL};
+use crate::prep::{has_assert, ANY, ASSERT, FOLD_RIGHT, RANGE, REPLACE, SLICE, TAIL};
 use crate::trans::ONE_ARM;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
@@ -77,16 +77,6 @@ pub fn bind_defs(env: &Env, defs: &[Rc<Def>]) -> Env {
         env = Some(Rc::new(Bind { name: d.name.clone(), slot, next: env }));
     }
     env
-}
-
-/// Can `e` have an `assert`, maybe in a definition that it uses? This can say yes too often.
-fn may_assert(e: &E, env: &Env) -> bool {
-    match &e.k {
-        K::Name(n) => definition(env, n).is_some_and(|(d, env)| may_assert(&d, &env)),
-        K::Op(o, a) => &**o == ASSERT || a.iter().any(|x| may_assert(x, env)),
-        K::Let(ds, b) => may_assert(b, env) || ds.iter().any(|d| may_assert(&d.body, env)),
-        _ => false,
-    }
 }
 
 /// The expression of a LET definition, and what it can see.
@@ -2251,15 +2241,12 @@ impl Engine {
     }
 
     /// When does an `assert` in `e` fail, if the parts of `e` are evaluated in their order, as `quint run` does it? This only
-    /// looks where Boolean operators lead to the `assert`. For one inside of another value, `holds` has a note.
+    /// looks where Boolean operators lead to the `assert` (`prep` leaves no names there). For one inside of another value,
+    /// `holds` has a note.
     pub fn fails(&mut self, e: &E, env: &Env) -> Res<Bool> {
         let (o, a) = match &e.k {
             K::Let(ds, b) => return self.fails(b, &bind_defs(env, ds)),
             K::Op(o, a) => (&**o, &a[..]),
-            K::Name(n) => match definition(env, n) {
-                Some((d, env)) => return self.fails(&d, &env),
-                None => return Ok(t(false)),
-            },
             _ => return Ok(t(false)),
         };
         match (o, a) {
@@ -2271,7 +2258,7 @@ impl Engine {
             ("NOT", [x]) => self.fails(x, env),
             // Each of them can be the first one.
             (ANY, _) => Ok(or(a.iter().map(|x| self.fails(x, env)).collect::<Res<Vec<_>>>()?)),
-            ("AND" | "OR" | "IMPLIES", _) if a.iter().any(|x| may_assert(x, env)) => {
+            ("AND" | "OR" | "IMPLIES", _) if a.iter().any(|x| has_assert(x)) => {
                 let (mut all, mut before) = (vec![], t(true));
                 for (i, x) in a.iter().enumerate() {
                     let f = self.fails(x, env)?;
@@ -2282,12 +2269,12 @@ impl Engine {
                 }
                 Ok(or(all))
             }
-            ("IF_THEN_ELSE", [c, x, y]) if may_assert(e, env) => {
+            ("IF_THEN_ELSE", [c, x, y]) if has_assert(e) => {
                 let (f, g) = (self.fails(c, env)?, self.holds(c, env, false, false)?);
                 let (x, y) = (self.fails(x, env)?, self.fails(y, env)?);
                 Ok(or([f, and([g.clone(), x]), and([not(&g), y])]))
             }
-            ("EXISTS3" | "FORALL3", [x, s, p]) if may_assert(p, env) => {
+            ("EXISTS3" | "FORALL3", [x, s, p]) if has_assert(p) => {
                 let s = self.eval(s, env)?;
                 let mut all = vec![];
                 for (c, g) in self.elems(s)? {

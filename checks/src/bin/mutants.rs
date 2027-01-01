@@ -706,8 +706,8 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "only the first step has to keep the inductive invariant",
         file: "checker",
-        old: "init: name.to_string(), ..base",
-        new: "..base",
+        old: "init: name.to_string(), inductive: Some(name.to_string()), ..base",
+        new: "inductive: Some(name.to_string()), ..base",
     },
     Mutant {
         name: "no step has to keep the inductive invariant",
@@ -854,12 +854,6 @@ const MUTANTS: &[Mutant] = &[
         file: "checker",
         old: "self.note(&or(m.vague), true,",
         new: "self.note(&Bool::from_bool(false), true,",
-    },
-    Mutant {
-        name: "Quint: an assert in a definition",
-        file: "engine",
-        old: "Some((d, env)) => return self.fails(&d, &env),",
-        new: "Some(_) => return Ok(t(false)),",
     },
     Mutant {
         name: "Quint: an assert in an inductive invariant at the start",

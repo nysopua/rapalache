@@ -393,6 +393,9 @@
 0 Places --no-deadlock --next=assertNamed --length=2 --inv=sure
 12 Places --no-deadlock --next=assertNamed --length=3 --inv=sure
 75 Places --no-deadlock --next=assertCut --length=1 --inv=positive
+75 Places --no-deadlock --next=assertSize --length=1 --inv=sure
+0 Places --no-deadlock --next=assertTwice --length=2 --inv=sure
+12 Places --no-deadlock --next=assertTwice --length=3 --inv=sure
 0 Places --no-deadlock --next=assertGuarded --length=3 --inv=sure
 0 Places --no-deadlock --next=assertOr --length=3 --inv=sure
 0 Places --no-deadlock --next=assertNever --length=3 --inv=sure

@@ -53,12 +53,19 @@ module wrapped {
   val now = x
 }
 
+module relay {
+  import wrapped.*
+  action begun(n) = first(n)
+  action further = again
+  val current = now
+}
+
 module uses {
   const N: int
-  import wrapped.*
-  action begin = first(N)
-  action stay = again
-  val value = now
+  import relay.*
+  action begin = begun(N)
+  action stay = further
+  val value = current
 }
 
 module far {
