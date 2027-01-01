@@ -934,10 +934,16 @@ const MUTANTS: &[Mutant] = &[
         new: "",
     },
     Mutant {
-        name: "Quint, folded: 7 / 2 of two numbers below 0, as Apalache has it before",
+        name: "Quint, folded: a violation by a rest that only Apalache has",
         file: "engine",
-        old: "Rounding::Apalache if folds => and([differ, b_neg.clone()]),",
-        new: "",
+        old: "if possible(&both) {",
+        new: "if false {",
+    },
+    Mutant {
+        name: "Quint, folded: a quotient of the same keeps its variable",
+        file: "engine",
+        old: "(QUOTIENT, [x, y]) => steady(x) && number(y, env).is_some_and(|i| i != 0),",
+        new: "(QUOTIENT, [x, _]) => steady(x),",
     },
     Mutant {
         name: "Quint, folded: a product with 0 keeps its variable",

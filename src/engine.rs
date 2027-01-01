@@ -1649,15 +1649,18 @@ impl Engine {
         let inexact = not(&eq_int(&rest, &Int::from_i64(0)));
         let possible = |x: &Bool| x.as_bool() != Some(false);
         let differ = and([inexact.clone(), a_neg.clone()]);
-        let mut folds = false;
         if possible(&differ) {
             self.other_rounding.insert(Rounding::ToZero);
             // Apalache computes some of these before its search, and then it rounds to 0. A guess which ones would miss mistakes.
             // It can also compute one copy of a definition and not the other. So the value is vague instead of one of the two.
-            folds = self.rounding == Rounding::Apalache && !steady(self);
-            if folds {
+            if self.rounding == Rounding::Apalache && !steady(self) {
                 self.folds = true;
                 self.note(differ.clone());
+                // -7 / -2 is 4 only for Apalache, and only if it does not compute it before. So this is no reason for a violation.
+                let both = and([differ.clone(), b_neg.clone()]);
+                if possible(&both) {
+                    self.cut.push(both);
+                }
             }
         }
         if possible(&b_neg) && (!quotient || possible(&inexact)) {
@@ -1665,8 +1668,6 @@ impl Engine {
         }
         let other = match self.rounding {
             Rounding::ToZero => differ,
-            // -7 / -2 is 4 for Apalache if it does not compute it before, and 3 for all others.
-            Rounding::Apalache if folds => and([differ, b_neg.clone()]),
             Rounding::Down => and([inexact, b_neg.clone()]),
             Rounding::Apalache => return Ok(r),
         };

@@ -539,6 +539,9 @@
 75 Differ --no-deadlock --next=fromMapped --length=1 --inv=staysSmall
 75 Differ --next=same --length=1 --observation=zeroTimes
 75 Differ --no-deadlock --next=same --length=1 --inv=onlyNumbers
+75 Differ --no-deadlock --next=same --length=1 --inv=quotientOne
+75 Differ --no-deadlock --next=same --length=1 --inv=byMinusTwo
+75 Differ --no-deadlock --next=same --length=1 --inv=restMinusTwo
 75 Differ --no-deadlock --next=same --length=1 --inv=twoCopies
 75 Differ --next=stuck --length=1 --inv=staysSmall
 75 DifferAssume --inv=fine
@@ -547,6 +550,7 @@
 0 DifferParts --cinit=seven --inv=sizes
 0 DifferParts --cinit=seven --inv=branches
 0 DifferParts --cinit=seven --inv=nested
+0 DifferParts --cinit=seven --inv=twoFields
 75 DifferParts --cinit=seven --inv=sameKeys
 75 DifferParts --cinit=seven --inv=constant
 0 Differ --no-deadlock --next=same --length=1 --inv=minusOther

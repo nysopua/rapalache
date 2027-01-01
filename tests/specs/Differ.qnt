@@ -52,6 +52,10 @@ module Differ {
   val halves = Set(1, 2).map(k => -7).map(i => i / 2)
   val twoCopies = halves.exists(h => h == -4) iff halves.contains(-4)
   action stuck = all { -7 / 2 == x / 2, same }
+  val quotientOne = (x / x - 8) / 2 == x / 2
+  // 7 / 2 rounds up only for variables that are negative. So this is no violation for any checker.
+  val byMinusTwo = Set(x).forall(i => i / -2 == x / -2)
+  val restMinusTwo = Set(x).forall(i => i % -2 == x % -2)
   // Apalache does not do that here, but rapalache does not know it.
   val onlyIf1 = (if (x < y) -7 else 7) / 2 == x / 2
   val sameSign = (if (Set(y).contains(x)) 10 else -7) / 2 < 9
