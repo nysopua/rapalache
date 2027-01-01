@@ -44,7 +44,7 @@ pub struct Prep<'a> {
     depth: usize,
     /// The definitions without parameters whose value is the same in all states.
     constant: HashMap<Rc<str>, E>,
-    /// Keep the outermost `[A]_v` and `<A>_v`, see `KEEP_OR`.
+    /// Mark `[A]_v` and `<A>_v`, see `KEEP_OR`.
     brackets: bool,
 }
 
@@ -84,6 +84,22 @@ pub fn has_prime(e: &Ex) -> bool {
         K::Op(o, a) => matches!(&**o, "PRIME" | "UNCHANGED" | "STUTTER" | "NO_STUTTER") || a.iter().any(|x| has_prime(x)),
         K::Let(ds, b) => has_prime(b) || ds.iter().any(|d| has_prime(&d.body)),
         _ => false,
+    }
+}
+
+/// `e` without the marks of `KEEP_OR` and `MUST_CHANGE`.
+fn without_brackets(e: &E) -> E {
+    if !has_prime(e) {
+        return e.clone();
+    }
+    match &e.k {
+        K::Op(o, a) if matches!(&**o, KEEP_OR | MUST_CHANGE) => without_brackets(&a[0]),
+        K::Op(o, a) => mk(e.ty.clone(), K::Op(o.clone(), a.iter().map(without_brackets).collect())),
+        K::Let(ds, b) => {
+            let ds = ds.iter().map(|d| Rc::new(Def { body: without_brackets(&d.body), ..(**d).clone() })).collect();
+            mk(e.ty.clone(), K::Let(ds, without_brackets(b)))
+        }
+        _ => e.clone(),
     }
 }
 
@@ -401,17 +417,16 @@ impl<'a> Prep<'a> {
                     self.unchanged(&x)
                 }
                 KEEP_OR | MUST_CHANGE => {
-                    let keep = std::mem::take(&mut self.brackets);
-                    let act = self.go(&a[0], env);
-                    self.brackets = keep;
+                    // It can have others inside, also from a LET definition or an argument.
+                    let act = without_brackets(&self.go(&a[0], env)?);
                     let v = self.go(&a[1], env)?;
                     let same = self.unchanged(&v)?;
                     let e = if &**o == KEEP_OR {
-                        op(Ty::Bool, "OR", vec![act?, same])
+                        op(Ty::Bool, "OR", vec![act, same])
                     } else {
-                        op(Ty::Bool, "AND", vec![act?, op(Ty::Bool, "NOT", vec![same])])
+                        op(Ty::Bool, "AND", vec![act, op(Ty::Bool, "NOT", vec![same])])
                     };
-                    Ok(if keep { op(Ty::Bool, o, vec![e]) } else { e })
+                    Ok(if self.brackets { op(Ty::Bool, o, vec![e]) } else { e })
                 }
                 _ => {
                     let args = a.iter().map(|x| self.go(x, env)).collect::<Res<_>>()?;

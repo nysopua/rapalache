@@ -531,6 +531,13 @@ impl Gen {
         }
     }
 
+    /// `[act]_v` or `<act>_v`, for one of the variables or all of them
+    fn bracket(&mut self, form: &'static str, act: Ex, vars: &Env) -> Ex {
+        let some = if self.r.chance(0.5) { vec![self.r.pick(vars)] } else { vars.clone() };
+        let t = Ty::Tup(some.iter().map(|v| v.1.clone()).collect());
+        op(BOOL, form, vec![act, op(&t, "TUPLE", some.iter().map(|v| name(&v.1, &v.0)).collect())])
+    }
+
     /// A temporal property. It has conditions about a step only in `[][A]_v` and `<><<A>>_v`, since TLA+ allows no others.
     fn property(&mut self, vars: &Env, env: &Env, d: i32) -> Ex {
         if d <= 0 {
@@ -544,13 +551,19 @@ impl Gen {
         ]);
         let n = match o {
             "GLOBALLY" | "EVENTUALLY" if self.r.chance(if d == 1 { 0.5 } else { 0.25 }) => {
-                let act = self.step(vars, env);
-                let some = self.r.pick(vars);
-                let some = if self.r.chance(0.5) { vec![some] } else { vars.clone() };
-                let t = Ty::Tup(some.iter().map(|v| v.1.clone()).collect());
-                let some = op(&t, "TUPLE", some.iter().map(|v| name(&v.1, &v.0)).collect());
-                let form = if o == always { "STUTTER" } else { "NO_STUTTER" };
-                return op(BOOL, o, vec![op(BOOL, form, vec![act, some])]);
+                let mut act = self.step(vars, env);
+                // Another one inside, where it stands or with a name
+                if self.r.chance(0.3) {
+                    let form = self.r.pick(&["STUTTER", "NO_STUTTER"]);
+                    let (inner, x) = (self.bracket(form, act, vars), self.fresh());
+                    let (named, rest) = (self.r.chance(0.5), self.ex(BOOL, env, 1));
+                    let b = if named { name(BOOL, &x) } else { inner.clone() };
+                    act = op(BOOL, self.r.pick(&["AND", "OR", "IMPLIES"]), vec![rest, b]);
+                    if named {
+                        act = Ex { ty: Ty::Bool, k: K::Let(x, Box::new(inner), Box::new(act)) };
+                    }
+                }
+                return op(BOOL, o, vec![self.bracket(if o == always { "STUTTER" } else { "NO_STUTTER" }, act, vars)]);
             }
             "GLOBALLY" | "EVENTUALLY" | "NOT" => 1,
             "IF_THEN_ELSE" => 3,

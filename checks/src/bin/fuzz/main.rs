@@ -228,6 +228,10 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
         }
         result = format!("{kind} for one meaning: {got}");
     } else if got == "unsupported" || got == "unknown" {
+        // All forms of a property that the random specs have are supported.
+        if got == "unsupported" && spec.prop.is_some() && want != Answer::Undecided {
+            bad = Some(format!("explicit search says {want:?}, rapalache refuses it: {}", tail(&q.stderr)));
+        }
         result = match want {
             Answer::Undecided => "undecided (temporal)".into(),
             // More caution than needed, but not wrong

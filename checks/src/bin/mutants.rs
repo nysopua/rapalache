@@ -439,6 +439,12 @@ const MUTANTS: &[Mutant] = &[
         new: "eventually(part(x, if bracket(x, KEEP_OR).is_some() { KEEP_OR } else { MUST_CHANGE })?)",
     },
     Mutant {
+        name: "an orKeep or mustChange inside of another one is not known",
+        file: "prep",
+        old: "without_brackets(&self.go(&a[0], env)?)",
+        new: "self.go(&a[0], env)?",
+    },
+    Mutant {
         name: "orKeep is the same as mustChange",
         file: "prep",
         old: "let e = if &**o == KEEP_OR {",

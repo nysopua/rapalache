@@ -164,7 +164,7 @@ The original is the referee: expected results come from Apalache, never from rap
 `quint verify --observation` also checks the invariants, and stops at a violation. rapalache answers one question at a time, so it refuses `--observation` with `--inv` or `--temporal`.
 
 Some results differ from **Apalache 0.62.3**, which is wrong there. The random specs found the first and the last, and the explicit search
-agrees with rapalache. The one about `f[x]` follows from the meaning of TLA+. The others are findings of the authors of Apalache and its users,
+agrees with rapalache there. The one about `f[x]` follows from the meaning of TLA+. The others are findings of the authors of Apalache and its users,
 and `tests/specs/Unspecified.tla` checks them:
 
 - `VariantFilter` can make the constraints contradictory, so that violations are missed. It happens if the value of a variant is the constant
@@ -176,8 +176,6 @@ and `tests/specs/Unspecified.tla` checks them:
 - If `f[x]` outside of the domain is a set or a function, it has only about as many elements as the values of `f`, so that violations are missed,
   and a deadlock can be reported where a step is possible. rapalache finds or refuses these (`tests/specs/Outside.tla`).
   On the other hand, Apalache finds violations that need a longer sequence or a longer `1..f[x]` there, where rapalache only refuses.
-- If a temporal property has an action outside of all `[]` and `<>`, such as `x' = x + 1` alone, Apalache reads `x'` as `x` at the start.
-  So it reports violations that are none (`FirstStep` in `tests/specs/Temporal.tla`, and `Progress` in Quint's `BinSearch.qnt`).
 - It computes `(-2) % (-3)` as -2, but `x % (-3)` for x = -2 as 1. The source of its development version gives 1 for both, as rapalache does.
 
 ## How it works
