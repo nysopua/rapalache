@@ -71,6 +71,10 @@ module Differ {
   val twoWays = debt.get(1) / 2 == -7 / 2
   pure def half(a) = a / 2
   val twoHalves = half(-7) == half(debt.get(1))
+  val large = { val a = -170141183460469231731687303715884105727 a / 2 == -170141183460469231731687303715884105727 / 2 }
+  val largeExact = -170141183460469231731687303715884105728 / 2 < 0
+  // All say 3, but for names in place of the numbers, Apalache says 4.
+  val bothNegative = -7 / -2 == 3
   val twoNamed = { val a = -7 a / 2 == -7 / 2 }
   val down = x / 4 == -2
   val up0 = x / 4 == -1

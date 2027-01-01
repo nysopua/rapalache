@@ -864,8 +864,8 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "Quint: / and % of constants round like variables",
         file: "engine",
-        old: "self.note(differ.clone());",
-        new: "",
+        old: "if constant() &&",
+        new: "if false && constant() &&",
     },
     Mutant {
         name: "Quint: % with a negative divisor in TLC",

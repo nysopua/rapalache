@@ -1572,9 +1572,9 @@ impl Engine {
         let differ = and([inexact.clone(), a_neg.clone()]);
         if possible(&differ) {
             self.other_rounding.insert(Rounding::ToZero);
-            if literal(a).is_some() && literal(b).is_some() && constant() {
-                // Apalache computes some of these before its search, and then it rounds to 0.
-                self.note(differ.clone());
+            if constant() && differ.simplify().as_bool() != Some(false) {
+                // Apalache computes some of these before its search, and then it rounds to 0. A guess which ones would miss mistakes.
+                return unsupported(format!("{a} divided by {b}, which Apalache rounds in two ways. Write the result as a number"));
             }
         }
         if possible(&b_neg) && (!quotient || possible(&inexact)) {

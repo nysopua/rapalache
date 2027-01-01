@@ -390,7 +390,7 @@ fn check_once(m: &Spec, opt: &Options, assumed: bool, strict: bool) -> Res<(Outc
         Some(place) => unsupported(format!(
             "a set, a function or a sequence that TLA+ does not specify, if the result depends on it. \
              It is f[x] for an x outside of the domain, Head(<<>>), a CHOOSE without a witness, or a..b with such a number. \
-             For Quint, it can also be a place that is not there, in set, setBy, replaceAt, slice, tail or range, an assert that fails, or / or % of two constants if one is negative. \
+             For Quint, it can also be a place that is not there, in set, setBy, replaceAt, slice, tail or range, or an assert that fails. \
              It matters for {place}. A condition before it helps, such as x \\in DOMAIN f (in Quint: f.keys().contains(x)). \
              To add a key to a map in Quint, use put"
         )),
