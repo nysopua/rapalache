@@ -4,8 +4,9 @@
 use crate::engine::*;
 use crate::ir::*;
 use crate::prep::{has_prime, Prep};
-use crate::temporal::{is_temporal, Property, Search, Which};
-use crate::trans::{transitions, T};
+use crate::temporal::{can_fail, is_temporal, Property, Search, Which};
+use crate::trans::{possible, transitions, T};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use z3::ast::{Bool, Int};
@@ -95,6 +96,18 @@ impl Mistakes {
     }
 }
 
+#[derive(Default)]
+struct Ways {
+    now: Rounding,
+    others: HashSet<Rounding>,
+}
+
+/// A module, how its `/` and `%` round, and which other ways could give another result
+struct Spec<'a> {
+    module: &'a Module,
+    ways: &'a RefCell<Ways>,
+}
+
 struct Run<'a> {
     opt: &'a Options,
     /// The invariants are known to hold in the first state, because `init` is one of them.
@@ -110,6 +123,10 @@ struct Run<'a> {
     /// This temporal property says that something happens at some time, no execution of up to `length` steps comes back to one
     /// of its states, and in one of them it is still open whether it happens. So nothing could show a violation.
     no_loop: Option<String>,
+    /// Is there an execution that comes back to an earlier state? Only known to be false after `find_open`.
+    way_back: bool,
+    /// See `check_once`.
+    ends: bool,
     /// For a transition with an `assert`, which comes from Quint: when it fails, and when a part that is evaluated needs something
     /// that is not specified. Then `quint run` stops, even if a later part makes the transition impossible.
     mistakes: Option<Mistakes>,
@@ -138,7 +155,56 @@ enum Query {
     Unknown(String),
 }
 
+/// Checks the spec for each way to round that can change a value in it. Then "no error" holds for all of them.
 pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
+    let ways = RefCell::default();
+    let spec = Spec { module: m, ways: &ways };
+    let first = match check_one(&spec, opt) {
+        Err(Error::Input(e)) if !ways.borrow().others.is_empty() => {
+            return input(format!("{e}\nMaybe this is about / or % with a negative number, which not all checkers round as Apalache does"));
+        }
+        r => r?,
+    };
+    if matches!(first, Outcome::Violation(..) | Outcome::Deadlock(_) | Outcome::Unknown(_)) {
+        if !ways.borrow().others.is_empty() && !matches!(first, Outcome::Unknown(_)) {
+            eprintln!("Maybe this is only for Apalache. It has / or % with a negative number, which quint run and TLC round differently");
+        }
+        return Ok(first);
+    }
+    let mut left = vec![
+        (Rounding::ToZero, "quint run, -7 / 2 is -3"),
+        (Rounding::Down, "TLC, -7 / 2 and 7 / -2 are -4"),
+    ];
+    // Each of them can also reach divisions that the earlier ones did not.
+    while let Some(i) = left.iter().position(|x| ways.borrow().others.contains(&x.0)) {
+        let (way, name) = left.remove(i);
+        if !opt.quiet {
+            println!("Once more, because of / or % with a negative number. In {name}");
+        }
+        ways.borrow_mut().now = way;
+        let r = check_one(&spec, opt);
+        match (r, &first) {
+            (Ok(Outcome::Violation(t, what)), _) => return Ok(Outcome::Violation(t, format!("{what}. In {name}"))),
+            (Ok(Outcome::Observed(_, i)), Outcome::Observed(_, j)) if i == *j => (),
+            (Ok(Outcome::NoError | Outcome::TooShort(_) | Outcome::Inductive), x) if !matches!(x, Outcome::Observed(..)) => (),
+            (Ok(r @ (Outcome::Deadlock(_) | Outcome::Unknown(_))), _) => {
+                eprintln!("This is about / or % with a negative number. In {name}");
+                return Ok(r);
+            }
+            (Ok(_), _) => {
+                return unsupported(format!(
+                    "an observation that is only reached for some ways to round, or another one for each of them. In {name}, and others round differently. \
+                     A condition that both numbers of / or % are positive helps"
+                ));
+            }
+            (Err(Error::Unsupported(e)), _) => return unsupported(format!("{e}\nThis is about / or % with a negative number. In {name}")),
+            (Err(Error::Input(e)), _) => return input(format!("{e}\nThis is about / or % with a negative number. In {name}")),
+        }
+    }
+    Ok(first)
+}
+
+fn check_one(m: &Spec, opt: &Options) -> Res<Outcome> {
     if !opt.observe.is_empty() && !(opt.inv.is_empty() && opt.temporal.is_empty() && opt.inductive.is_none()) {
         return input("a search for an observation checks no invariants and no temporal properties");
     }
@@ -150,7 +216,9 @@ pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
 }
 
 /// The three questions of `quint verify --inductive-invariant`. Together, they are a proof by induction.
-fn check_inductive(m: &Module, opt: &Options, name: &str) -> Res<Outcome> {
+fn check_inductive(m: &Spec, opt: &Options, name: &str) -> Res<Outcome> {
+    let spec = m;
+    let m = m.module;
     if !opt.temporal.is_empty() {
         // One answer for both would say that a temporal property holds in any number of steps.
         return input("an inductive invariant says nothing about a temporal property. Check them one after the other");
@@ -175,7 +243,7 @@ fn check_inductive(m: &Module, opt: &Options, name: &str) -> Res<Outcome> {
 
     log("Does the inductive invariant hold at the start?");
     // With `deadlock`, it is a mistake if there is no first state. Otherwise everything would hold.
-    let r = check_bounded(m, &Options { length: 0, deadlock: true, ..base.clone() }, false)?;
+    let r = check_bounded(spec, &Options { length: 0, deadlock: true, ..base.clone() }, false)?;
     match r {
         Outcome::NoError | Outcome::TooShort(_) => (),
         Outcome::Violation(t, i) if i.starts_with(ASSERT_FAILS) => return Ok(Outcome::Violation(t, i)),
@@ -193,7 +261,7 @@ fn check_inductive(m: &Module, opt: &Options, name: &str) -> Res<Outcome> {
     // `inductive` only says here that `init` is the invariant.
     let start = Options { init: name.to_string(), inductive: Some(name.to_string()), ..base };
     log("Does each step keep the inductive invariant?");
-    match check_bounded(m, &Options { length: 1, ..start.clone() }, true).map_err(from)? {
+    match check_bounded(spec, &Options { length: 1, ..start.clone() }, true).map_err(from)? {
         Outcome::NoError | Outcome::TooShort(_) => (),
         Outcome::Violation(t, i) if i.starts_with(ASSERT_FAILS) => {
             return Ok(Outcome::Violation(t, format!("{i}. Maybe no execution reaches this state")));
@@ -208,7 +276,7 @@ fn check_inductive(m: &Module, opt: &Options, name: &str) -> Res<Outcome> {
     if !opt.inv.is_empty() {
         log("Does the inductive invariant imply the others?");
         let start = Options { inv: opt.inv.clone(), length: action as usize, ..start };
-        match check_bounded(m, &start, false).map_err(from)? {
+        match check_bounded(spec, &start, false).map_err(from)? {
             Outcome::NoError | Outcome::TooShort(_) => (),
             Outcome::Violation(t, i) => {
                 let why = format!("{i}, and does not follow from the inductive invariant. Maybe no execution reaches this state");
@@ -221,20 +289,20 @@ fn check_inductive(m: &Module, opt: &Options, name: &str) -> Res<Outcome> {
 }
 
 /// Checks all executions of up to `length` steps.
-fn check_bounded(m: &Module, opt: &Options, assumed: bool) -> Res<Outcome> {
-    Ok(check_once(m, opt, assumed, false)?.0)
+fn check_bounded(m: &Spec, opt: &Options, assumed: bool) -> Res<Outcome> {
+    Ok(check_once(m, opt, assumed, false, false)?.0)
 }
 
 /// Searches for an observation.
-fn check_observe(m: &Module, opt: &Options) -> Res<Outcome> {
-    let (r, guessed) = check_once(m, opt, false, false)?;
+fn check_observe(m: &Spec, opt: &Options) -> Res<Outcome> {
+    let (r, guessed) = check_once(m, opt, false, false, false)?;
     let Outcome::Observed(..) = r else { return Ok(r) };
     if !guessed {
         return Ok(r);
     }
     // Any value where TLA+ specifies none is right for a violation, since it can only find too many. But here it would claim
     // that a state is reached. So there has to be an execution that needs none of these values.
-    match check_once(m, opt, false, true) {
+    match check_once(m, opt, false, true, false) {
         Ok((r @ (Outcome::Observed(..) | Outcome::Unknown(_)), _)) => Ok(r),
         _ => unsupported(
             "an observation that is only reached with a value that TLA+ does not specify. It is f[x] for an x outside of the domain, \
@@ -245,8 +313,10 @@ fn check_observe(m: &Module, opt: &Options) -> Res<Outcome> {
 }
 
 /// With `strict`, an observation only counts if it does not depend on values that TLA+ does not specify, and any other outcome
-/// says nothing. Also returns whether there are such values.
-fn check_once(m: &Module, opt: &Options, assumed: bool, strict: bool) -> Res<(Outcome, bool)> {
+/// says nothing. With `ends`, this only looks for an execution that ends and leaves a temporal property open, and that the search before
+/// has not seen since others went on. Also returns whether there are such values.
+fn check_once(m: &Spec, opt: &Options, assumed: bool, strict: bool, ends: bool) -> Res<(Outcome, bool)> {
+    let (spec, m) = (m, m.module);
     let mut prep = Prep::new(m);
     let cinit = match &opt.cinit {
         Some(c) => {
@@ -306,13 +376,15 @@ fn check_once(m: &Module, opt: &Options, assumed: bool, strict: bool) -> Res<(Ou
     solver.set_params(&p).map_err(|e| Error::Input(format!("Z3 refuses its parameters: {e:?}")))?;
     let mut r = Run {
         opt, assumed, e: Engine::default(), solver, path: vec![], vars: m.vars.clone(), consts: m.consts.clone(),
-        vague_states: None, vague_inv: None, no_loop: None, mistakes: None, loops: vec![],
+        vague_states: None, vague_inv: None, no_loop: None, mistakes: None, way_back: true, ends, loops: vec![],
     };
     r.e.variants = m.variants();
     r.e.strict = strict;
     (r.e.asserted, r.e.eager) = (prep.asserted, prep.eager);
+    r.e.rounding = spec.ways.borrow().now;
 
     let result = r.search(cinit, &assumes, &init, &next, &invs, &props);
+    spec.ways.borrow_mut().others.extend(&r.e.other_rounding);
     // A violation is real (see `Engine::cut`), but without one, there can be others that need the values that are missing.
     let vague = match &result {
         Ok(Outcome::Violation(..) | Outcome::Observed(..) | Outcome::Unknown(_)) | Err(Error::Unsupported(_)) => None,
@@ -333,6 +405,14 @@ fn check_once(m: &Module, opt: &Options, assumed: bool, strict: bool) -> Res<(Ou
                  So {name} was not checked. A larger --length can help, or fewer values for the variables",
                 opt.length
             )),
+            None if !ends && !r.way_back && result.is_ok() => {
+                // Only the longest executions were asked so far whether they leave a property open.
+                let opt = Options { inv: vec![], quiet: true, ..opt.clone() };
+                match check_once(spec, &opt, assumed, strict, true)? {
+                    (Outcome::Unknown(w), guessed) => Ok((Outcome::Unknown(w), guessed)),
+                    _ => result.map(|x| (x, r.e.guessed)),
+                }
+            }
             None => result.map(|x| (x, r.e.guessed)),
         },
     }
@@ -401,6 +481,7 @@ impl Run<'_> {
 
         let mut props = props.iter().map(|p| p.open(&mut self.e)).collect::<Res<Vec<_>>>()?;
 
+        let possible = self.ends.then(|| possible(next));
         for step in 0..=self.opt.length {
             let ts = if step == 0 { init } else { next };
             self.e.next = State::new();
@@ -434,9 +515,19 @@ impl Run<'_> {
             self.e.cur = s.clone();
             self.path.push(s);
             for p in &mut props {
-                if let Err(o) = self.check_temporal(p)? {
+                if let Some(possible) = &possible {
+                    p.extend(&mut self.e, &self.path)?;
+                    match self.find_end(p, possible)? {
+                        Query::No => (),
+                        Query::Yes(_) => self.no_loop = Some(p.name.clone()),
+                        Query::Unknown(w) => return Ok(Outcome::Unknown(w)),
+                    }
+                } else if let Err(o) = self.check_temporal(p)? {
                     return Ok(o);
                 }
+            }
+            if self.ends && (self.no_loop.is_some() || step + 1 >= self.opt.length) {
+                return Ok(Outcome::NoError);
             }
         }
         if props.iter().any(|p| p.needs_loop()) {
@@ -451,9 +542,30 @@ impl Run<'_> {
         Ok(Outcome::NoError)
     }
 
+    /// Is there an execution that ends here and leaves the property open? Others may go on.
+    fn find_end(&mut self, p: &Search, possible: &E) -> Res<Query> {
+        let open = p.open(self.path.len() - 1);
+        if !p.needs_loop() || open.as_bool() == Some(false) {
+            return Ok(Query::No);
+        }
+        // Most often, this is enough, and it is much cheaper.
+        match self.ask(&open, None) {
+            Query::Yes(_) => (),
+            r => return Ok(r),
+        }
+        match can_fail(&mut self.e, possible, self.path.last().expect("there is a state")) {
+            Ok(end) => Ok(self.ask(&and([open, end]), None)),
+            Err(Error::Unsupported(e)) => {
+                unsupported(format!("the question whether an execution ends and leaves {} open, if none comes back to one of its states: {e}", p.name))
+            }
+            Err(e) => Err(e),
+        }
+    }
+
     /// Where no execution has a loop: remembers a property that needs one, and that an execution leaves open. The result is only for
     /// a solver that gives up.
     fn find_open(&mut self, props: &[Search]) -> Res<Option<Outcome>> {
+        self.way_back = false;
         for p in props.iter().filter(|p| p.needs_loop()) {
             match self.ask(&p.open(self.path.len() - 1), None) {
                 Query::No => (),

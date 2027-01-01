@@ -207,14 +207,18 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
         // The search takes one of the meanings that TLA+ allows, and rapalache has to allow for all of them. So it can find
         // more errors, and earlier ones, but never fewer.
         let steps = || trace(&spec, &itf).0.len() - 1;
+        // rapalache checks each way to round by itself. So the trace, or the deadlock, can be from another way than the one here.
+        let rounds = json.contains("rapalache!Quotient") || json.contains("rapalache!Remainder");
         let missed = match (got, want) {
             ("unsupported" | "unknown", _) | ("empty", Answer::Empty) => false,
+            // `Init` can allow no state for only one of the ways to round.
+            ("empty", _) if String::from_utf8_lossy(&q.stderr).contains("with a negative number") => false,
             // An observation has to be reached for each meaning.
             ("violation", w) if obs.is_some() => match (w, search::replay(&spec, &trace(&spec, &itf).0, None, true, false)) {
                 (Answer::Violation(n), Ok(None)) => steps() < n,
                 (Answer::Fails(n), Ok(None)) => steps() <= n,
                 (_, Ok(None)) => true,
-                (_, wrong) => wrong.is_ok(),
+                (_, wrong) => wrong.is_ok() && !rounds,
             },
             ("violation" | "not at the start" | "not kept" | "not implied", _) => false,
             ("ok", Answer::Violation(_) | Answer::Fails(_) | Answer::Undecided) | ("empty" | "failed", _) => true,
@@ -222,7 +226,7 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
             ("deadlock", Answer::Deadlock(n)) => steps() < n,
             // It may only be sure of the deadlock, and not of an earlier violation.
             ("deadlock", Answer::Violation(n) | Answer::Fails(n)) => steps() < n,
-            ("deadlock", Answer::Ok | Answer::Undecided) => true,
+            ("deadlock", Answer::Ok | Answer::Undecided) => !rounds,
             _ => false,
         };
         if missed {
@@ -235,7 +239,7 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
             bad = Some(format!("explicit search says {want:?}, rapalache refuses it: {}", tail(&q.stderr)));
         }
         result = match want {
-            Answer::Undecided => "undecided (temporal)".into(),
+            Answer::Undecided if got == "unsupported" => "undecided (temporal)".into(),
             // More caution than needed, but not wrong
             _ if spec.prop.is_some() => format!("{got} but {kind} (temporal)"),
             _ => got.into(),

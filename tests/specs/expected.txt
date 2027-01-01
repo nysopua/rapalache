@@ -357,6 +357,50 @@
 # One answer for both would claim too much for the temporal property.
 255 Temporal --inductive-invariant=First --temporal=Again
 255 Temporal --observation=First --temporal=Again
+# Some executions end while others go on, and none comes back to an earlier state. Apalache gives 0 for all of these, and a deadlock where
+# all executions end. But the execution that stays at x = 0 never gets to 6 or 7, so nothing says that these hold.
+75 Ends --no-deadlock --length=4 --temporal=Gets6
+0 Ends --no-deadlock --length=4 --temporal=Gets6OrNone
+0 Ends --no-deadlock --length=4 --init=Only5 --temporal=Gets6
+12 Ends --length=4 --temporal=Gets6
+75 Ends --length=4 --next=Count --temporal=Gets6
+0 Ends --length=4 --next=Count --temporal=Gets6OrNone
+0 Ends --length=4 --init=Only5 --next=Count --temporal=Gets6
+75 Ends --no-deadlock --length=4 --next=Jump --temporal=Gets7
+0 Ends --no-deadlock --length=4 --init=Only5 --next=Jump --temporal=Gets7
+75 Ends --no-deadlock --length=4 --next=JumpIn --temporal=Gets7
+0 Ends --no-deadlock --length=4 --init=Only5 --next=JumpIn --temporal=Gets7
+75 Ends --no-deadlock --length=4 --next=None --temporal=Gets7
+0 Ends --no-deadlock --length=4 --init=Only5 --next=None --temporal=Gets7
+0 Ends --no-deadlock --length=4 --init=Only5 --next=Second --temporal=Gets6
+# With a way back, there is an execution that could show a violation.
+0 Ends --length=4 --next=Back --temporal=Gets6
+0 Ends --no-deadlock --length=4 --init=Only5 --next=Free --temporal=Moves
+0 Ends --no-deadlock --length=4 --init=Only5 --next=Pick --temporal=Moves
+75 Ends --no-deadlock --length=4 --next=Pick --temporal=Moves
+0 Ends --no-deadlock --length=4 --init=Only5 --next=PickNamed --temporal=Moves
+75 Ends --no-deadlock --length=4 --next=PickNamed --temporal=Moves
+0 Ends --no-deadlock --length=4 --init=Only5 --next=PickNone --temporal=Moves
+75 Ends --no-deadlock --length=4 --next=PickNone --temporal=Moves
+0 Ends --no-deadlock --length=4 --init=Only5 --next=PickUnion --temporal=Gets7
+75 Ends --no-deadlock --length=4 --next=PickUnion --temporal=Gets7
+0 Ends --no-deadlock --length=4 --init=Only5 --next=PickFun --temporal=Gets7
+75 Ends --no-deadlock --length=4 --next=PickFun --temporal=Gets7
+0 Ends --no-deadlock --length=4 --init=Only5 --next=PickEmpty --temporal=Gets7
+75 Ends --no-deadlock --length=4 --next=PickEmpty --temporal=Gets7
+0 Ends --no-deadlock --length=4 --init=Only5 --next=PickRange --temporal=Gets7
+75 Ends --no-deadlock --length=4 --next=PickRange --temporal=Gets7
+# These hold, but whether a step is possible is not known here.
+75 Ends --no-deadlock --length=4 --init=Near5 --next=Work --temporal=Moves
+75 Ends --no-deadlock --length=4 --init=Near5 --next=Many --temporal=Moves
+75 Ends --no-deadlock --length=4 --init=Only5 --next=Any --temporal=Moves
+# Here, a step has an `assert`, too. From x = 0, nothing is possible. From x = 5, x = 6 comes next.
+75 Stops --length=4 --temporal=gets6
+0 Stops --length=4 --init=initFive --temporal=gets6
+75 Stops --length=4 --next=pick --temporal=gets6
+0 Stops --length=4 --init=initFive --next=pick --temporal=gets6
+12 Stops --length=4 --next=bad --temporal=gets6
+0 Stops --length=4 --init=initFive --next=bad --temporal=gets6
 # Here, the results are those of `quint run` 0.35.1: 12 for an `assert` that fails, and 75 for another mistake, such as a place that is not there.
 # It knows no mistake in range(5, 2), but it takes another list for it than Apalache and TLC do.
 0 Places --no-deadlock --next=setThere --length=4 --inv=sure
@@ -459,3 +503,95 @@
 75 Places --no-deadlock --next=count --inductive-invariant=needsBad --inv=small
 0 Places --no-deadlock --next=count --inductive-invariant=asserted --inv=small
 0 Places --no-deadlock --next=assertGuarded --inductive-invariant=typed --inv=small
+# For / and %, 12 means that one of `quint run`, Apalache and TLC finds something wrong, and 0 that none of them does.
+# TLC stops at `%` with a negative divisor. If nothing else is wrong, it is 75 then.
+12 Differ --no-deadlock --next=same --length=1 --inv=halfDown
+12 Differ --no-deadlock --next=same --length=1 --inv=halfUp
+12 Differ --no-deadlock --next=same --length=1 --inv=restUp
+12 Differ --no-deadlock --next=same --length=1 --inv=restDown
+12 Differ --no-deadlock --next=same --length=1 --inv=byNegative
+12 Differ --no-deadlock --next=same --length=1 --inv=restNegative
+75 Differ --no-deadlock --next=same --length=1 --inv=constant
+75 Differ --no-deadlock --next=same --length=1 --inv=constantRest
+75 Differ --no-deadlock --next=same --length=1 --inv=constantNamed
+75 Differ --no-deadlock --next=same --length=1 --inv=constantUp
+75 Differ --no-deadlock --next=same --length=1 --inv=constantOnly
+75 Differ --no-deadlock --next=same --length=1 --inv=restExact
+0 Differ --no-deadlock --next=same --length=1 --inv=restUnused
+0 Differ --no-deadlock --next=same --length=1 --inv=power
+0 Differ --no-deadlock --next=same --length=1 --inv=hidden
+12 Differ --no-deadlock --next=same --length=1 --inv=zero
+0 Differ --no-deadlock --next=same --length=1 --inv=exact
+0 Differ --no-deadlock --next=same --length=1 --inv=exactNegative
+0 Differ --no-deadlock --next=same --length=1 --inv=guarded
+0 Differ --no-deadlock --next=same --length=1 --inv=either
+0 Differ --no-deadlock --next=same --length=1 --inv=eitherNegative
+0 Differ --no-deadlock --next=same --length=1 --inv=together
+0 Differ --no-deadlock --next=same --length=1 --inv=notMixed
+0 Differ --no-deadlock --next=same --length=1 --inv=sameWay
+0 Differ --no-deadlock --next=same --length=1 --inv=oneWay
+0 Differ --no-deadlock --next=same --length=1 --inv=never
+0 Differ --no-deadlock --next=same --length=1 --inv=some
+75 Differ --no-deadlock --next=same --length=1 --inv=lucky
+75 Differ --no-deadlock --next=same --length=1 --inv=luckyBelow
+75 Differ --no-deadlock --next=same --length=1 --inv=picked
+75 Differ --no-deadlock --next=same --length=1 --inv=notPicked
+75 Differ --no-deadlock --next=same --length=1 --inv=pickedBelow
+75 Differ --next=same --length=1 --inv=twoWays
+75 Differ --next=same --length=1 --inv=twoNamed
+75 Differ --next=same --length=1 --inv=large
+0 Differ --next=same --length=1 --inv=largeExact
+75 Differ --next=same --length=1 --inv=bothNegative
+75 Differ --next=same --length=1 --inv=twoHalves
+75 Differ --next=same --length=1 --observation=halfUp
+75 Differ --next=same --length=1 --observation=restUp
+0 Differ --next=same --length=1 --observation=either
+1 Differ --next=same --length=1 --observation=reachedByNone
+75 Differ --next=same --length=1 --observation=down --observation=up0
+12 Differ --next=only3 --length=1 --inv=some
+# No state at the start for TLC, and for the others
+255 Differ --init=start3 --next=same --length=1 --inv=some
+255 Differ --init=start4 --next=same --length=1 --inv=some
+12 Differ --next=only4 --length=1 --inv=some
+0 Differ --no-deadlock --next=each --length=2 --inv=some
+0 Differ --no-deadlock --next=nested --length=2 --inv=some
+0 Differ --no-deadlock --next=inIf --length=2 --inv=some
+0 Differ --no-deadlock --next=guard --length=2 --inv=some
+0 Differ --no-deadlock --next=inAction --length=2 --inv=some
+0 Differ --no-deadlock --next=passed --length=2 --inv=some
+0 Differ --no-deadlock --next=passedLambda --length=2 --inv=some
+0 Differ --no-deadlock --next=passedStep --length=2 --inv=some
+0 Differ --no-deadlock --next=passedCondition --length=2 --inv=some
+0 Differ --no-deadlock --next=shadow --length=2 --inv=some
+0 Differ --no-deadlock --next=passedLocal --length=2 --inv=some
+75 Differ --no-deadlock --next=passedLocalNot --length=2 --inv=some
+0 Differ --no-deadlock --next=steady --length=2 --inv=some
+75 Differ --no-deadlock --next=refusing --length=2 --inv=some
+0 Differ --no-deadlock --next=twice --length=2 --inv=some
+75 Differ --no-deadlock --next=partNot --length=2 --inv=some
+75 Differ --no-deadlock --next=passedNot --length=2 --inv=some
+75 Differ --no-deadlock --next=unlucky --length=2 --inv=some
+75 Differ --no-deadlock --next=condition --length=2 --inv=some
+75 Differ --no-deadlock --next=local --length=2 --inv=some
+75 Differ --no-deadlock --next=equal --length=2 --inv=some
+75 Differ --no-deadlock --next=given --length=2 --inv=some
+75 Differ --no-deadlock --next=swap --length=3 --temporal=keepSet
+75 Differ --no-deadlock --next=swap --length=3 --temporal=keepSum
+75 Differ --no-deadlock --next=swap --length=3 --temporal=changeSet
+75 Differ --no-deadlock --next=swap --length=3 --temporal=keepPart
+75 Differ --no-deadlock --next=swap --length=3 --temporal=keepLocalSum
+75 Differ --no-deadlock --next=swap --length=3 --temporal=chance
+12 Differ --no-deadlock --next=swap --length=3 --temporal=keepTuple
+12 Differ --no-deadlock --next=swap --length=3 --temporal=keepNested
+12 Differ --no-deadlock --next=swap --length=3 --temporal=keepOne
+12 Differ --no-deadlock --next=swap --length=3 --temporal=keepNamed
+12 Differ --no-deadlock --next=swap --length=3 --temporal=keepRecord
+75 Differ --no-deadlock --next=swap --length=3 --temporal=keepRecordSum
+12 Differ --no-deadlock --next=swap --length=3 --temporal=keepLocal
+12 Differ --no-deadlock --next=swap --length=3 --temporal=steps
+0 Differ --no-deadlock --next=each --length=2 --temporal=steps
+0 Differ --no-deadlock --next=each --length=2 --temporal=stepInside
+0 Differ --no-deadlock --next=each --length=2 --temporal=stepLocal
+12 Differ --no-deadlock --next=swap --length=2 --temporal=stepInside
+# For TLC, the ASSUME is false.
+255 Rounded --length=1 --inv=always7

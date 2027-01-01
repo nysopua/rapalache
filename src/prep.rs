@@ -44,6 +44,8 @@ pub struct Prep<'a> {
     pub asserted: HashSet<Rc<str>>,
     /// The same, for what `quint run` evaluates before the body of the LET, also if nothing uses it
     pub eager: HashSet<Rc<str>>,
+    /// The values of the names from `share`
+    shared: HashMap<Rc<str>, E>,
     fresh: usize,
     depth: usize,
     /// The definitions without parameters whose value is the same in all states.
@@ -70,6 +72,9 @@ pub const ANY: &str = "rapalache!Any";
 pub const ASSERT: &str = "rapalache!Assert";
 /// Like `EXCEPT`, `SubSeq` and `Tail`, for the operators of Quint. There, it is a mistake if the place does not exist.
 pub const REPLACE: &str = "rapalache!Replace";
+/// Like `DIV` and `MOD`, for `/` and `%` of Quint. Its checkers do not agree on them if a number is negative.
+pub const QUOTIENT: &str = "rapalache!Quotient";
+pub const REMAINDER: &str = "rapalache!Remainder";
 pub const SLICE: &str = "rapalache!Slice";
 pub const TAIL: &str = "rapalache!Tail";
 /// `range(a, b)` of Quint: whether a <= b, and the sequence
@@ -137,6 +142,7 @@ impl<'a> Prep<'a> {
             stateful: module.vars.iter().cloned().collect(),
             asserted: HashSet::new(),
             eager: HashSet::new(),
+            shared: HashMap::new(),
             fresh: 0,
             depth: 0,
             constant: HashMap::new(),
@@ -322,6 +328,7 @@ impl<'a> Prep<'a> {
             if first { &mut self.eager } else { &mut self.asserted }.insert(n.clone());
         }
         let r = name(value.ty.clone(), &n);
+        self.shared.insert(n.clone(), value.clone());
         defs.push(Rc::new(Def { name: n, params: vec![], body: value, recursive: false }));
         r
     }
@@ -459,7 +466,16 @@ impl<'a> Prep<'a> {
                 KEEP_OR | MUST_CHANGE => {
                     // It can have others inside, also from a LET definition or an argument.
                     let act = without_brackets(&self.go(&a[0], env)?);
-                    let v = self.go(&a[1], env)?;
+                    let mut v = self.go(&a[1], env)?;
+                    if let Some(e) = self.only_variables(&v) {
+                        v = e;
+                    } else if self.module.quint {
+                        let o = if &**o == KEEP_OR { "orKeep" } else { "mustChange" };
+                        return unsupported(format!(
+                            "{o} with something else than variables. Other values can stay the same although a variable changes, \
+                             so write a variable or a tuple of them, as in `{o}((x, y))`"
+                        ));
+                    }
                     let same = self.unchanged(&v)?;
                     let e = if &**o == KEEP_OR {
                         op(Ty::Bool, "OR", vec![act, same])
@@ -474,6 +490,22 @@ impl<'a> Prep<'a> {
                 }
             },
             _ => Ok(e.clone()),
+        }
+    }
+
+    /// `e` without other names, if it is a variable or a tuple or a record of them. For one variable, `Set(x)` and `[x]` say the same.
+    fn only_variables(&self, e: &E) -> Option<E> {
+        match &e.k {
+            K::Name(n) if self.module.vars.contains(n) => Some(e.clone()),
+            K::Name(n) => self.only_variables(self.shared.get(n)?),
+            K::Op(o, a) if &**o == "SET_ENUM" && a.len() == 1 => self.only_variables(&a[0]),
+            K::Op(o, a) if matches!(&**o, "TUPLE" | "RECORD") => {
+                let is_name = |i: usize| &**o == "RECORD" && i % 2 == 0;
+                let part = |(i, x): (usize, &E)| if is_name(i) { Some(x.clone()) } else { self.only_variables(x) };
+                let parts = a.iter().enumerate().map(part).collect::<Option<Vec<_>>>()?;
+                Some(mk(e.ty.clone(), K::Op(o.clone(), parts)))
+            }
+            _ => None,
         }
     }
 

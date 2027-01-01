@@ -96,6 +96,20 @@ such a value. A condition such as `x \in DOMAIN f` before `f[x]` avoids this.
 - `set` and `setBy` for a key that the map does not have, `replaceAt` and `slice` for a place that the list does not have, `tail` of an empty list, and
   `range(5, 2)`: if the result can depend on one of them, rapalache refuses the spec. To add a key to a map, use `put`.
 
+### What the checkers for Quint do not agree on
+
+- **`/` and `%` with a negative number.** `-7 / 2` is -3 in `quint run` and -4 in TLC. `7 / -2` is -4 in TLC and -3 in the others. Apalache says -4 for
+  `x / 2` with x = -7. If a spec can have such a division, rapalache checks it once for each way to round. So "no error" holds for all of them. If only one
+  way gives a violation, the result says which one. An observation has to be reached for each of them.
+  `7 % -2`, where TLC stops, is refused if the result depends on it. A division of two constants such as `-7 / 2` is always refused, since Apalache rounds
+  only some of them to 0. Write the result as a number. Apalache also takes some expressions with a variable for a constant, such as `(x * 0 - 7) / 2`. This is not covered.
+  In TLA+, `\div` and `%` are only as in Apalache, see below.
+- **`nondet` in a value**, such as an invariant or the condition of an `if`. `quint run` picks one element, and Apalache and TLC ask if there is one
+  that makes the value true. So "no error" could hide that the other elements break it. This is refused. Use `nondet` in an action, where each element
+  is a step of its own, or write `S.exists(x => ...)`.
+- **`orKeep` and `mustChange` with other values than variables.** `Set(x, y)` and `x + y` stay the same if x and y swap their values, and then
+  `always(A.orKeep(Set(x, y)))` allows a step that `A` does not. This is refused. Write a tuple, as in `orKeep((x, y))`.
+
 ### Quint modules
 
 `quint compile` 0.35.1 loses two things when one module uses another one. rapalache asks `quint typecheck` for them:
@@ -124,6 +138,8 @@ earlier state, so that the steps between them can repeat forever. Six things to 
 - An `eventually` needs such a way back to be violated: without one, it could still happen later. If no execution of up to `--length` steps
   comes back to an earlier state, and something still has to happen in one of them, the result is "unsupported". Apalache says "no error" there.
   A larger `--length` can help. A counter that only grows is a common reason, and then there is no way back at all.
+  This also counts executions that end before the others do. To find them, rapalache goes through all choices of a step. If there are more than
+  50000, fewer if each of them needs much work, or if they come from an infinite set and a condition reads them, the result is "unsupported", too.
   If at least one execution comes back, "no error" only says that none of those violates the property. That the others are still open is
   part of any search up to some number of steps.
 - A condition about a step, such as `next(x) > x`, can only be in `always(A.orKeep(e))` or `eventually(A.mustChange(e))`, which are `[][A]_e` and

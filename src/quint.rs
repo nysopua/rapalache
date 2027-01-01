@@ -2,9 +2,9 @@
 //! The translation is the one of Apalache (`Quint.scala`).
 
 use crate::ir::*;
-use crate::prep::{ANY, ASSERT, FOLD_RIGHT, MATCHED, RANGE, REPLACE, SLICE, TAIL, UNREADABLE};
+use crate::prep::{ANY, ASSERT, FOLD_RIGHT, MATCHED, QUOTIENT, RANGE, REMAINDER, REPLACE, SLICE, TAIL, UNREADABLE};
 use serde_json::Value as J;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 struct Reader<'a> {
@@ -83,8 +83,8 @@ fn same(o: &str) -> Option<&'static str> {
         "iadd" => "PLUS",
         "isub" => "MINUS",
         "imul" => "MULT",
-        "idiv" => "DIV",
-        "imod" => "MOD",
+        "idiv" => QUOTIENT,
+        "imod" => REMAINDER,
         "ipow" => "POW",
         "ilt" => "LT",
         "igt" => "GT",
@@ -430,6 +430,164 @@ fn names(j: &J, out: &mut HashSet<String>) {
     }
 }
 
+/// The value of `nondet x = S.oneOf()` is one that `quint run` picks at random. In an action, this is a step for each of them.
+/// But in a value, such as an invariant, checkers that do not pick take it as `S.exists(x => ...)`, and find nothing wrong.
+struct Choices<'a> {
+    defs: HashMap<&'a str, &'a J>,
+    /// What each place can see: the actions with a `nondet`, also by using another one
+    top: Names<'a>,
+}
+
+/// What the names at some place mean
+#[derive(Clone, Default)]
+struct Names<'a> {
+    /// They stand for an action with a `nondet`.
+    steps: HashSet<&'a str>,
+    /// For the names that are not from the module: an action with what it can see, or `None` for anything else
+    local: HashMap<&'a str, Option<Rc<(&'a J, Names<'a>)>>>,
+}
+
+fn args(j: &J) -> &[J] {
+    j["args"].as_array().map_or(&[], |a| a)
+}
+fn params(j: &J) -> impl Iterator<Item = &str> {
+    j["params"].as_array().into_iter().flatten().filter_map(|p| p["name"].as_str())
+}
+
+/// `names` inside of a definition or a lambda with these parameters
+fn without<'a>(names: &Names<'a>, hidden: impl Iterator<Item = &'a str>) -> Names<'a> {
+    let mut r = names.clone();
+    for x in hidden {
+        r.steps.remove(x);
+        r.local.insert(x, None);
+    }
+    r
+}
+
+impl<'a> Choices<'a> {
+    fn new(ds: &'a [J]) -> Self {
+        let defs: HashMap<&str, &J> = ds.iter().filter(|d| d["kind"] == "def").map(|d| (d["name"].as_str().unwrap_or(""), d)).collect();
+        let mut r = Choices { defs, top: Names::default() };
+        loop {
+            let more = r.defs.iter().filter(|(n, d)| d["qualifier"] == "action" && !r.top.steps.contains(*n));
+            let more: Vec<&str> = more.filter(|(_, d)| r.has(&d["expr"], &r.top)).map(|x| *x.0).collect();
+            if more.is_empty() {
+                return r;
+            }
+            r.top.steps.extend(more);
+        }
+    }
+
+    /// What `d`, a definition inside of an expression, adds to or hides from the names.
+    fn with(&self, d: &'a J, names: &Names<'a>) -> Names<'a> {
+        let (mut r, n) = (names.clone(), d["name"].as_str().unwrap_or(""));
+        let action = d["qualifier"] == "action";
+        if action && self.has(&d["expr"], names) { r.steps.insert(n) } else { r.steps.remove(n) };
+        r.local.insert(n, action.then(|| Rc::new((d, names.clone()))));
+        r
+    }
+
+    /// Does the value of `j` need a `nondet`?
+    fn has(&self, j: &'a J, names: &Names<'a>) -> bool {
+        match j["kind"].as_str() {
+            Some("name") => names.steps.contains(j["name"].as_str().unwrap_or("")),
+            Some("lambda") => {
+                let names = without(names, params(j));
+                self.has(&j["expr"], &names)
+            }
+            Some("let") => {
+                let d = &j["opdef"];
+                d["qualifier"] == "nondet"
+                    || (d["qualifier"] != "action" && self.has(&d["expr"], names))
+                    || self.has(&j["expr"], &self.with(d, names))
+            }
+            Some("app") => names.steps.contains(j["opcode"].as_str().unwrap_or("")) || args(j).iter().any(|x| self.has(x, names)),
+            _ => false,
+        }
+    }
+
+    /// Is there a `nondet` only where it is a step of its own? `j` itself is at such a place.
+    fn check(&self, j: &'a J, names: &Names<'a>) -> Res<()> {
+        let all = |a: &'a [J]| a.iter().try_for_each(|x| self.check(x, names));
+        match (j["kind"].as_str().unwrap_or(""), j["opcode"].as_str().unwrap_or("")) {
+            ("lambda", _) => {
+                let names = without(names, params(j));
+                self.check(&j["expr"], &names)
+            }
+            ("let", _) => {
+                let d = &j["opdef"];
+                if d["qualifier"] == "action" { self.check(&d["expr"], names)? } else { self.value(&d["expr"], names)? };
+                self.check(&j["expr"], &self.with(d, names))
+            }
+            ("app", "actionAll" | "actionAny" | "and" | "or") => all(args(j)),
+            ("app", "ite" | "matchVariant") => {
+                self.value(&args(j)[0], names)?;
+                all(&args(j)[1..])
+            }
+            ("app", o) => {
+                for (i, x) in args(j).iter().enumerate() {
+                    if self.has(x, names) && self.is_step(o, i, names) { self.check(x, names)? } else { self.value(x, names)? };
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Is this parameter of an action only used where a `nondet` is a step of its own?
+    fn is_step(&self, action: &str, param: usize, names: &Names<'a>) -> bool {
+        let (d, sees) = match names.local.get(action) {
+            Some(Some(x)) => (x.0, &x.1),
+            Some(None) => return false,
+            None => match self.defs.get(action) {
+                Some(d) if d["qualifier"] == "action" => (*d, &self.top),
+                _ => return false,
+            },
+        };
+        let Some(name) = params(&d["expr"]).nth(param) else { return false };
+        let mut names = without(sees, params(&d["expr"]));
+        names.steps.insert(name);
+        self.check(&d["expr"]["expr"], &names).is_ok()
+    }
+
+    /// In a temporal property, the first argument of `orKeep` and `mustChange` is an action.
+    fn property(&self, j: &'a J, names: &Names<'a>) -> Res<()> {
+        match (j["kind"].as_str().unwrap_or(""), j["opcode"].as_str().unwrap_or("")) {
+            ("app", "orKeep" | "mustChange") => {
+                self.check(&args(j)[0], names)?;
+                self.value(&args(j)[1], names)
+            }
+            ("app", o) if !names.steps.contains(o) => args(j).iter().try_for_each(|x| self.property(x, names)),
+            ("lambda", _) => self.property(&j["expr"], &without(names, params(j))),
+            ("let", _) if j["opdef"]["qualifier"] != "nondet" => {
+                let d = &j["opdef"];
+                if d["qualifier"] == "action" { self.check(&d["expr"], names)? } else { self.property(&d["expr"], names)? };
+                self.property(&j["expr"], &self.with(d, names))
+            }
+            _ => self.value(j, names),
+        }
+    }
+
+    fn value(&self, j: &'a J, names: &Names<'a>) -> Res<()> {
+        if self.has(j, names) {
+            return unsupported(
+                "nondet in a value. quint run picks one element, and others try all of them. \
+                 Use nondet only in an action, or write `S.exists(x => ...)`",
+            );
+        }
+        Ok(())
+    }
+
+    fn definition(&self, d: &'a J) -> Res<()> {
+        match d["qualifier"].as_str() {
+            Some("action") => self.check(&d["expr"], &self.top),
+            // A property can be about the steps of an action.
+            Some("temporal") => self.property(&d["expr"], &Names::default()),
+            _ => self.value(&d["expr"], &self.top),
+        }
+    }
+}
+
 pub fn module(j: &J) -> Res<Module> {
     if j["errors"].as_array().is_some_and(|e| !e.is_empty()) {
         return input("Quint found mistakes in the spec");
@@ -441,18 +599,26 @@ pub fn module(j: &J) -> Res<Module> {
     let mut known = HashSet::new();
     names(&m["declarations"], &mut known);
     let r = Reader { types: &j["types"], known };
+    let choices = Choices::new(list(m, "declarations")?);
+    let read = |d: &J| {
+        choices.definition(d)?;
+        r.def(d)
+    };
     let mut out = Module { quint: true, ..Module::default() };
     for d in list(m, "declarations")? {
         match text(d, "kind")? {
             "var" => out.vars.push(text(d, "name")?.into()),
             "const" => out.consts.push(text(d, "name")?.into()),
             "def" if d["qualifier"] == "run" => (),
-            "def" => out.defs.push(match r.def(d) {
+            "def" => out.defs.push(match read(d) {
                 Ok(x) => x,
                 // Only a definition that is used has to be readable.
                 Err(e) => def(text(d, "name")?, vec![], op(Ty::Bool, UNREADABLE, vec![string(&e.to_string())])),
             }),
-            "assume" => out.assumes.push(r.ex(&d["assumption"])?),
+            "assume" => {
+                choices.value(&d["assumption"], &choices.top)?;
+                out.assumes.push(r.ex(&d["assumption"])?)
+            }
             "typedef" => (),
             o => return unsupported(format!("Quint declarations of kind {o}")),
         }

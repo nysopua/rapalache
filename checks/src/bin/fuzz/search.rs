@@ -50,6 +50,15 @@ impl<'a> Scope<'a> {
         }
     }
 
+    /// A number for the meaning that `Spec::outside` takes. The same spec always has the same one.
+    fn meaning(&self) -> Res<u64> {
+        match *self {
+            Scope::Bind(.., up) => up.meaning(),
+            // The last bits of the seed already decide which kind of spec it is.
+            Scope::State(_, outside) => outside.map(|n| n / 60).ok_or(Stop::Outside),
+        }
+    }
+
     /// The value of `what`, which TLA+ does not specify. Each number `outside` stands for one of the many meanings that TLA+
     /// allows: some value of the type, and always the same for the same `what`. What is wrong for one of them is wrong.
     fn unspecified(&self, t: &Ty, what: &[&Val]) -> Res<Val> {
@@ -213,6 +222,17 @@ pub fn eval(e: &Ex, env: &Scope, next: Option<&State>) -> Res<Val> {
         // Euclidean, as in SMT-LIB and Apalache
         "DIV" => number(n(0)?.checked_div_euclid(n(1)?))?,
         "MOD" => number(n(0)?.checked_rem_euclid(n(1)?))?,
+        // `/` and `%` of Quint, as `quint run`, TLC or Apalache does them
+        "rapalache!Quotient" | "rapalache!Remainder" => {
+            let (a, b) = (n(0)?, n(1)?);
+            let (trunc, euclid) = ((a / b, a % b), (a.div_euclid(b), a.rem_euclid(b)));
+            let floor = if a % b != 0 && (a < 0) != (b < 0) { (a / b - 1, a % b + b) } else { trunc };
+            let all = [trunc, floor, euclid];
+            // TLC stops at `%` with a negative divisor.
+            let same = all.iter().all(|x| *x == trunc) && (b > 0 || o == "rapalache!Quotient");
+            let r = if same { trunc } else { all[env.meaning()? as usize % 3] };
+            Val::Int(if o == "rapalache!Quotient" { r.0 } else { r.1 })
+        }
         "SET_IN" => Val::Bool(set(1)?.contains(&v(0)?)),
         "SET_NOT_IN" => Val::Bool(!set(1)?.contains(&v(0)?)),
         "SET_SUBSET_EQ" => Val::Bool(set(0)?.is_subset(&set(1)?)),
@@ -876,6 +896,8 @@ fn search_paths(spec: &Spec, prop: &Ex, length: usize) -> Res<Answer> {
     if paths.is_empty() {
         return Ok(Answer::Empty);
     }
+    // Executions that stop, while others may go on
+    let mut ended = vec![];
     let mut open = false;
     for step in 0..=length {
         if paths.len() > MAX_PATHS {
@@ -887,19 +909,26 @@ fn search_paths(spec: &Spec, prop: &Ex, length: usize) -> Res<Answer> {
             }
         }
         if step == length {
-            open = open || pending(spec, prop, &paths)?;
+            ended.extend(paths);
+            open = pending(spec, prop, &ended)?;
             break;
         }
         let mut longer = vec![];
         for p in &paths {
-            let next: BTreeSet<State> = successors(spec, &p[step])?.into_iter().collect();
+            let next: BTreeSet<State> = match successors(spec, &p[step]) {
+                Err(Stop::Assert) => return Ok(Answer::Fails(step)),
+                more => more?.into_iter().collect(),
+            };
+            if next.is_empty() {
+                ended.push(p.clone());
+            }
             longer.extend(next.into_iter().map(|s| [&p[..], &[s]].concat()));
         }
         if longer.is_empty() {
             if spec.deadlock {
                 return Ok(Answer::Deadlock(step));
             }
-            open = open || pending(spec, prop, &paths)?;
+            open = pending(spec, prop, &ended)?;
             break;
         }
         paths = longer;
@@ -1028,13 +1057,13 @@ pub fn replay(spec: &Spec, trace: &[State], back: Option<usize>, violation: bool
     if back.is_some_and(|i| trace[i] != *last) {
         return Ok(Some("the last state is not the one that the loop starts with".into()));
     }
-    if let (true, Some(p)) = (violation, &spec.prop) {
-        let ok = Run::new(spec, trace, back).violates(p)?;
-        return Ok((!ok).then(|| "the trace does not violate the temporal property".into()));
-    }
     if assert {
         let right = successors(spec, last) == Err(Stop::Assert);
         return Ok((!right).then(|| "no assert fails after the last state".into()));
+    }
+    if let (true, Some(p)) = (violation, &spec.prop) {
+        let ok = Run::new(spec, trace, back).violates(p)?;
+        return Ok((!ok).then(|| "the trace does not violate the temporal property".into()));
     }
     if violation && holds(spec, last)? {
         return Ok(Some("the last state satisfies the invariant".into()));

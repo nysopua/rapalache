@@ -47,6 +47,8 @@ fn read_fuzz(line: &str, code: Option<i32>, count: u64) -> Result<(u64, u64), St
     let answers = ["ok", "empty", "violation", "deadlock", "reached", "not reached", "not at the start", "not kept", "not implied"];
     // Those for a temporal property or an inductive invariant say so.
     let kind = |w: &str| answers.contains(&w.split(" (temporal)").next().unwrap_or(w).trim_end_matches(" by induction"));
+    // For these, each other answer is a difference, too: an assert that fails, and a temporal property that nothing can show.
+    let kind = |w: &str| kind(w) || ["violation of an assert", "undecided (temporal)"].contains(&w);
     let compared = numbers(line).iter().filter(|(_, w)| kind(w)).map(|(n, _)| n).sum();
     if compared == 0 || compared * 10 < count * 9 {
         return Err(format!("only {compared} of {count} specs were compared: {line}"));
@@ -252,6 +254,8 @@ mod tests {
         assert!(read_fuzz("1 unspecified, 299 unsupported; 0 differences", Some(0), 300).is_err());
         let temporal = "100 ok, 150 ok (temporal), 50 violation (temporal) with a loop; 0 differences";
         assert_eq!(read_fuzz(temporal, Some(0), 300), Ok((0, 300)));
+        let both = "200 ok, 60 violation of an assert, 30 undecided (temporal), 10 unknown but undecided (temporal); 0 differences";
+        assert_eq!(read_fuzz(both, Some(0), 300), Ok((0, 290)));
         assert!(read_fuzz("200 ok, 100 timeout; 0 differences", Some(0), 300).is_err());
         assert!(read_fuzz("; 0 differences", Some(0), 0).is_err());
         assert!(read_fuzz("seed 5: x", Some(101), 300).is_err());
