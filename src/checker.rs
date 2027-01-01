@@ -100,8 +100,6 @@ impl Mistakes {
 struct Ways {
     now: Rounding,
     others: HashSet<Rounding>,
-    /// See `Engine::constant_divisions`
-    constant: HashSet<u64>,
 }
 
 /// A module, how its `/` and `%` round, and which other ways could give another result
@@ -172,7 +170,6 @@ pub fn check(m: &Module, opt: &Options) -> Res<Outcome> {
     let mut left = vec![
         (Rounding::ToZero, "quint run, -7 / 2 is -3"),
         (Rounding::Down, "TLC, -7 / 2 and 7 / -2 are -4"),
-        (Rounding::Rest, "Apalache, x / 2 is -4 for x = -7"),
     ];
     // Each of them can also reach divisions that the earlier ones did not.
     while let Some(i) = left.iter().position(|x| ways.borrow().others.contains(&x.0)) {
@@ -380,14 +377,9 @@ fn check_once(m: &Spec, opt: &Options, assumed: bool, strict: bool) -> Res<(Outc
     r.e.strict = strict;
     (r.e.asserted, r.e.eager) = (prep.asserted, prep.eager);
     r.e.rounding = spec.ways.borrow().now;
-    r.e.constant_divisions = spec.ways.borrow().constant.clone();
 
     let result = r.search(cinit, &assumes, &init, &next, &invs, &props);
-    {
-        let mut ways = spec.ways.borrow_mut();
-        ways.others.extend(&r.e.other_rounding);
-        ways.constant = std::mem::take(&mut r.e.constant_divisions);
-    }
+    spec.ways.borrow_mut().others.extend(&r.e.other_rounding);
     // A violation is real (see `Engine::cut`), but without one, there can be others that need the values that are missing.
     let vague = match &result {
         Ok(Outcome::Violation(..) | Outcome::Observed(..) | Outcome::Unknown(_)) | Err(Error::Unsupported(_)) => None,
@@ -398,7 +390,7 @@ fn check_once(m: &Spec, opt: &Options, assumed: bool, strict: bool) -> Res<(Outc
         Some(place) => unsupported(format!(
             "a set, a function or a sequence that TLA+ does not specify, if the result depends on it. \
              It is f[x] for an x outside of the domain, Head(<<>>), a CHOOSE without a witness, or a..b with such a number. \
-             For Quint, it can also be a place that is not there, in set, setBy, replaceAt, slice, tail or range, or an assert that fails. \
+             For Quint, it can also be a place that is not there, in set, setBy, replaceAt, slice, tail or range, an assert that fails, or / or % of two constants if one is negative. \
              It matters for {place}. A condition before it helps, such as x \\in DOMAIN f (in Quint: f.keys().contains(x)). \
              To add a key to a map in Quint, use put"
         )),

@@ -467,11 +467,11 @@
 12 Differ --no-deadlock --next=same --length=1 --inv=restDown
 12 Differ --no-deadlock --next=same --length=1 --inv=byNegative
 12 Differ --no-deadlock --next=same --length=1 --inv=restNegative
-12 Differ --no-deadlock --next=same --length=1 --inv=constant
-12 Differ --no-deadlock --next=same --length=1 --inv=constantRest
-12 Differ --no-deadlock --next=same --length=1 --inv=constantNamed
+75 Differ --no-deadlock --next=same --length=1 --inv=constant
+75 Differ --no-deadlock --next=same --length=1 --inv=constantRest
+75 Differ --no-deadlock --next=same --length=1 --inv=constantNamed
 12 Differ --no-deadlock --next=same --length=1 --inv=constantUp
-0 Differ --no-deadlock --next=same --length=1 --inv=constantOnly
+75 Differ --no-deadlock --next=same --length=1 --inv=constantOnly
 75 Differ --no-deadlock --next=same --length=1 --inv=restExact
 0 Differ --no-deadlock --next=same --length=1 --inv=restUnused
 0 Differ --no-deadlock --next=same --length=1 --inv=power
@@ -494,9 +494,8 @@
 75 Differ --no-deadlock --next=same --length=1 --inv=notPicked
 75 Differ --no-deadlock --next=same --length=1 --inv=pickedBelow
 75 Differ --next=same --length=1 --inv=twoWays
+75 Differ --next=same --length=1 --inv=twoNamed
 75 Differ --next=same --length=1 --inv=twoHalves
-0 Differ --next=same --length=1 --inv=oneHalf
-0 Differ --next=same --length=1 --inv=twoTimes
 75 Differ --next=same --length=1 --observation=halfUp
 75 Differ --next=same --length=1 --observation=restUp
 0 Differ --next=same --length=1 --observation=either

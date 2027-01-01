@@ -12,9 +12,7 @@ use crate::ir::*;
 use crate::prep::{has_assert, mentions, ANY, ASSERT, FOLD_RIGHT, QUOTIENT, RANGE, REMAINDER, REPLACE, SLICE, TAIL};
 use crate::trans::ONE_ARM;
 use std::cell::OnceCell;
-use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
-use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use z3::ast::{Ast, AstKind, Bool, Int};
 use z3::DeclKind;
@@ -56,8 +54,8 @@ enum Slot {
     Cell(Id, Bool),
     /// A LET definition, which is translated when it is first used.
     /// With the result goes the condition under which it is vague (see `Engine::vague`). The others are for `Engine::fails` and
-    /// `constant`.
-    Lazy(E, Env, OnceCell<(Id, Bool)>, OnceCell<Bool>, OnceCell<Option<u64>>),
+    /// `is_constant`.
+    Lazy(E, Env, OnceCell<(Id, Bool)>, OnceCell<Bool>, OnceCell<bool>),
 }
 pub struct Bind {
     name: Rc<str>,
@@ -102,35 +100,25 @@ fn definition(env: &Env, name: &str) -> Option<(E, Env)> {
     }
 }
 
-/// Is the value known without the variables, and without the element that a quantifier is about? Then this is a number for the
-/// expression, with what each name in it stands for.
-fn constant(e: &E, env: &Env) -> Option<u64> {
-    let mut h = DefaultHasher::new();
+/// Is the value known without the variables, and without the element that a quantifier is about?
+fn is_constant(e: &E, env: &Env) -> bool {
     match &e.k {
         K::Name(n) => match slot(env, n) {
-            Some(Slot::Lazy(e, env, .., known)) => return *known.get_or_init(|| constant(e, env)),
-            _ => return None,
+            Some(Slot::Lazy(e, env, .., known)) => *known.get_or_init(|| is_constant(e, env)),
+            _ => false,
         },
-        K::Let(ds, b) => return constant(b, &bind_defs(env, ds)),
-        K::Op(o, a) => {
-            o.hash(&mut h);
-            for x in a {
-                constant(x, env)?.hash(&mut h);
-            }
-        }
-        k => format!("{k:?}").hash(&mut h),
+        K::Op(_, a) => a.iter().all(|x| is_constant(x, env)),
+        K::Let(ds, b) => is_constant(b, &bind_defs(env, ds)),
+        _ => true,
     }
-    Some(h.finish())
 }
 
 /// How `/` and `%` of Quint round if a number is negative. Its checkers do not agree on it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Rounding {
-    /// So that the rest is not negative. But to 0 if both numbers are constants, which Apalache computes in another place.
+    /// So that the rest is not negative.
     #[default]
     Apalache,
-    /// Like `Apalache`, but also for constants. Apalache does not find all of them.
-    Rest,
     /// As in `quint run`
     ToZero,
     /// As in TLC, where `%` with a negative divisor is an error
@@ -202,8 +190,6 @@ pub struct Engine {
     pub rounding: Rounding,
     /// The other ways to round that can change a value in this spec
     pub other_rounding: HashSet<Rounding>,
-    /// The divisions of two constants that Apalache can round in another way than the rest, see `Engine::divide`
-    pub constant_divisions: HashSet<u64>,
     /// Takes an `assert` for the condition in it.
     pub trust: bool,
     /// Whether there was such a value that can matter.
@@ -1568,8 +1554,8 @@ impl Engine {
         Ok(if big { r.simplify() } else { r })
     }
 
-    /// `/` or `%` of Quint. `constant` says that a and b read no variable, and gives a number for the division.
-    fn divide(&mut self, quotient: bool, a: &Int, b: &Int, constant: impl Fn() -> Option<u64>) -> Res<Int> {
+    /// `/` or `%` of Quint. `constant` says that a and b read no variable.
+    fn divide(&mut self, quotient: bool, a: &Int, b: &Int, constant: impl Fn() -> bool) -> Res<Int> {
         let rest = self.arith("MOD", a, b)?;
         let r = if quotient { self.arith("DIV", a, b)? } else { rest.clone() };
         let mut negative = |x: &Int| match self.limits(x) {
@@ -1584,25 +1570,20 @@ impl Engine {
         let inexact = not(&eq_int(&rest, &Int::from_i64(0)));
         let possible = |x: &Bool| x.as_bool() != Some(false);
         let differ = and([inexact.clone(), a_neg.clone()]);
-        let constant = (possible(&differ) && literal(a).is_some() && literal(b).is_some()).then(constant).flatten();
-        if let Some(division) = constant {
-            self.constant_divisions.insert(division);
-            if self.rounding == Rounding::Rest && self.constant_divisions.len() > 1 {
-                // Apalache can round one of them to 0 and the other one down.
+        if possible(&differ) {
+            self.other_rounding.insert(Rounding::ToZero);
+            if literal(a).is_some() && literal(b).is_some() && constant() {
+                // Apalache computes some of these before its search, and then it rounds to 0.
                 self.note(differ.clone());
             }
-            self.other_rounding.extend([Rounding::Down, Rounding::Rest]);
-        } else if possible(&differ) {
-            self.other_rounding.insert(Rounding::ToZero);
         }
         if possible(&b_neg) && (!quotient || possible(&inexact)) {
             self.other_rounding.insert(Rounding::Down);
         }
         let other = match self.rounding {
-            Rounding::Apalache if constant.is_some() => differ,
             Rounding::ToZero => differ,
             Rounding::Down => and([inexact, b_neg.clone()]),
-            Rounding::Apalache | Rounding::Rest => return Ok(r),
+            Rounding::Apalache => return Ok(r),
         };
         let one = Int::from_i64(1);
         let (plus, minus) = if quotient {
@@ -1860,7 +1841,7 @@ impl Engine {
             }
             (QUOTIENT | REMAINDER, [x, y]) => {
                 let (x, y) = (self.integer(x, env)?, self.integer(y, env)?);
-                let r = self.divide(o == QUOTIENT, &x, &y, || constant(e, env))?;
+                let r = self.divide(o == QUOTIENT, &x, &y, || is_constant(e, env))?;
                 self.add(V::I(r))
             }
             ("UNARY_MINUS", [x]) => {

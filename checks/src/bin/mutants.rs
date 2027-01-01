@@ -862,16 +862,10 @@ const MUTANTS: &[Mutant] = &[
         new: "if false && (!quotient",
     },
     Mutant {
-        name: "Quint: / and % of constants only as in Apalache",
+        name: "Quint: / and % of constants round like variables",
         file: "engine",
-        old: "self.other_rounding.extend([Rounding::Down, Rounding::Rest]);",
+        old: "self.note(differ.clone());",
         new: "",
-    },
-    Mutant {
-        name: "Quint: constants round like variables",
-        file: "engine",
-        old: "Rounding::Apalache if constant => differ,",
-        new: "Rounding::Apalache if false => differ,",
     },
     Mutant {
         name: "Quint: % with a negative divisor in TLC",
@@ -882,7 +876,7 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "Quint: an observation for one way to round",
         file: "checker",
-        old: "(Ok(Outcome::Observed(..)), Outcome::Observed(..)) => (),",
+        old: "(Ok(Outcome::Observed(_, i)), Outcome::Observed(_, j)) if i == *j => (),",
         new: "(Ok(_), Outcome::Observed(..)) => (),",
     },
     Mutant {
@@ -962,18 +956,6 @@ const MUTANTS: &[Mutant] = &[
         file: "quint",
         old: "self.check(&d[\"expr\"][\"expr\"], &names).is_ok()",
         new: "self.defs.get(action).is_none() || self.check(&d[\"expr\"][\"expr\"], &names).is_ok()",
-    },
-    Mutant {
-        name: "Quint: two divisions of constants that Apalache rounds in two ways",
-        file: "engine",
-        old: "self.constant_divisions.len() > 1",
-        new: "false",
-    },
-    Mutant {
-        name: "Quint: two divisions of constants in the same definition",
-        file: "engine",
-        old: "return *known.get_or_init(|| constant(e, env)),",
-        new: "return known.get_or_init(|| constant(e, env)).map(|_| 0),",
     },
     Mutant {
         name: "Quint: another observation for each way to round",

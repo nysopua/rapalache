@@ -22,7 +22,7 @@ module Differ {
   val guarded = x >= 0 implies x / 2 >= 0
   val either = x / 2 <= -3
   val eitherNegative = -x / -y == -3 or -x / -y == -4
-  // Apalache rounds a division of two constants to 0, and one with a variable so that the rest is not negative.
+  // Apalache rounds some divisions of two constants to 0, and others so that the rest is not negative.
   val constant = -7 / 2 == x / 2
   val constantRest = -7 % 2 == x % 2
   val constantNamed = { val a = -7 / 2 a == x / 2 }
@@ -66,17 +66,16 @@ module Differ {
   def apply(f) = f(2)
   action given = all { apply(n => { nondet i = 1.to(9).oneOf() i < n }), same }
 
-  // In one spec, Apalache rounds -7 / 2 to -3, and debt.get(1) / 2 to -4.
+  // Apalache finds a violation of each: -7 / 2 is -3, but debt.get(1) / 2 and a / 2 are -4.
   pure val debt = Map(1 -> -7)
   val twoWays = debt.get(1) / 2 == -7 / 2
   pure def half(a) = a / 2
   val twoHalves = half(-7) == half(debt.get(1))
-  val oneHalf = half(-7) < 0 and half(-7) < 1
-  val twoTimes = { val a = -7 a / 2 < 0 } and { val a = -7 a / 2 < 0 }
-  val down = -9 / 4 == -3
-  val up0 = -9 / 4 == -2
-  action start3 = all { init, -9 / 4 == -2 }
-  action start4 = all { init, -9 / 4 == -3 }
+  val twoNamed = { val a = -7 a / 2 == -7 / 2 }
+  val down = x / 4 == -2
+  val up0 = x / 4 == -1
+  action start3 = { nondet i = Set(-9).oneOf() all { init, i / 4 == -2 } }
+  action start4 = { nondet i = Set(-9).oneOf() all { init, i / 4 == -3 } }
   // Apalache has no step here, and the others have one.
   action only3 = all { x / 2 == -3, same }
   action only4 = all { x / 2 == -4, same }
