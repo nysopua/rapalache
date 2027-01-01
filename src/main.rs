@@ -188,15 +188,6 @@ fn report(result: Result<Outcome, ir::Error>, opt: &Options, inv: bool, out: Opt
             println!("The outcome is: NoError (no execution has more than {n} steps)");
             0
         }
-        Ok(Outcome::NoLoop(name)) => {
-            println!("The outcome is: NoError (up to {} steps)", opt.length);
-            println!(
-                "But no execution of up to {} steps comes back to one of its states. So whether something happens at some time, \
-                 as {name} says, was not checked. A larger --length can help, or fewer values for the variables.",
-                opt.length
-            );
-            0
-        }
         Ok(Outcome::Inductive) => {
             let name = opt.inductive.as_deref().unwrap_or_default();
             println!("The outcome is: NoError (in any number of steps, since {name} is an inductive invariant)");

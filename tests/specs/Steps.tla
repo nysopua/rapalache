@@ -48,6 +48,9 @@ N23 == x' % 2 # x % 2
 N24 == x' > x + 0 /\ Cardinality(s') > Cardinality(s)
 N25 == (x = 1) => (x' = 2 /\ s' = {0, 1})
 N26 == DOMAIN f' = DOMAIN f
+\* q is <<0, 1, ...>>, and its first place is 1.
+N27 == Len(q) = 2 => [q EXCEPT ![1] = 7] = <<7, 1>>
+N28 == Len(q) = 2 => [q EXCEPT ![1] = 7] = <<0, 7>>
 
 \* With Late and Dead: broken by the state x = 2 whatever comes after it, but this is hard to see. Never "no error".
 K1 == ~(x = 2) \/ x' # x'

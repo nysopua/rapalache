@@ -35,9 +35,6 @@ pub enum Outcome {
     NoError,
     /// Like NoError, but no execution has `length` steps. The number is that of the longest one.
     TooShort(usize),
-    /// Like NoError, but this temporal property says that something happens at some time, and no execution of up to `length`
-    /// steps comes back to one of its states. So there was nothing that could violate it.
-    NoLoop(String),
     /// `Options::inductive` is an inductive invariant, and implies all of `inv`. So they hold in any number of steps.
     Inductive,
     /// The text says what is violated.
@@ -88,6 +85,9 @@ struct Run<'a> {
     vague_inv: Option<String>,
     /// Where a temporal property may be violated whatever the next state is, but this is not known.
     undecided: Option<String>,
+    /// This temporal property says that something happens at some time, no execution of up to `length` steps comes back to one
+    /// of its states, and in one of them it is still open whether it happens. So nothing could show a violation.
+    no_loop: Option<String>,
     /// During a question about loops: when the last state is the same as each of the earlier ones.
     loops: Vec<Bool>,
 }
@@ -276,7 +276,7 @@ fn check_once(m: &Module, opt: &Options, assumed: bool, strict: bool) -> Res<(Ou
     solver.set_params(&p).map_err(|e| Error::Input(format!("Z3 refuses its parameters: {e:?}")))?;
     let mut r = Run {
         opt, assumed, e: Engine::default(), solver, path: vec![], vars: m.vars.clone(), consts: m.consts.clone(),
-        vague_states: None, vague_inv: None, undecided: None, loops: vec![],
+        vague_states: None, vague_inv: None, undecided: None, no_loop: None, loops: vec![],
     };
     r.e.variants = m.variants();
     r.e.strict = strict;
@@ -286,7 +286,7 @@ fn check_once(m: &Module, opt: &Options, assumed: bool, strict: bool) -> Res<(Ou
     let vague = match &result {
         Ok(Outcome::Violation(..) | Outcome::Observed(..) | Outcome::Unknown(_)) | Err(Error::Unsupported(_)) => None,
         Ok(Outcome::Deadlock(_)) | Err(_) => r.vague_states,
-        Ok(Outcome::NoError | Outcome::TooShort(_) | Outcome::NoLoop(_) | Outcome::Inductive) => r.vague_states.or(r.vague_inv),
+        Ok(Outcome::NoError | Outcome::TooShort(_) | Outcome::Inductive) => r.vague_states.or(r.vague_inv),
     };
     match vague {
         Some(place) => unsupported(format!(
@@ -295,12 +295,19 @@ fn check_once(m: &Module, opt: &Options, assumed: bool, strict: bool) -> Res<(Ou
              It matters for {place}. A condition before it helps, such as x \\in DOMAIN f (in Quint: f.keys().contains(x))"
         )),
         None => match (&result, r.undecided) {
-            (Ok(Outcome::NoError | Outcome::TooShort(_) | Outcome::NoLoop(_)), Some(place)) => unsupported(format!(
+            (Ok(Outcome::NoError | Outcome::TooShort(_)), Some(place)) => unsupported(format!(
                 "a temporal property that may be wrong in the last state whatever comes next, where this cannot be worked out. \
                  It matters for {place}. It helps to move conditions about the current state out of values, sets and guards, \
                  as in `x < 3 /\\ x' > x`"
             )),
-            _ => result.map(|x| (x, r.e.guessed)),
+            _ => match r.no_loop {
+                Some(name) => unsupported(format!(
+                    "a property that something happens at some time, if no execution of up to {} steps comes back to one of its states. \
+                     So {name} was not checked. A larger --length can help, or fewer values for the variables",
+                    opt.length
+                )),
+                None => result.map(|x| (x, r.e.guessed)),
+            },
         },
     }
 }
@@ -367,7 +374,6 @@ impl Run<'_> {
         }
 
         let mut props = props.iter().map(|p| p.open(&mut self.e)).collect::<Res<Vec<_>>>()?;
-        let needs_loop = props.iter().find(|p| p.needs_loop()).map(|p| p.name.clone());
 
         for step in 0..=self.opt.length {
             let ts = if step == 0 { init } else { next };
@@ -380,13 +386,17 @@ impl Run<'_> {
             self.log(|| format!("Step {step}: {} of {} transition(s) enabled", on.len(), ts.len()));
             if on.is_empty() {
                 let observe = !self.opt.observe.is_empty();
-                if step == 0 && (self.opt.deadlock || observe) {
-                    return input(format!("{} allows no state", self.opt.init));
+                if step == 0 {
+                    return if self.opt.deadlock || observe {
+                        input(format!("{} allows no state", self.opt.init))
+                    } else {
+                        Ok(Outcome::TooShort(0))
+                    };
                 }
                 // After a deadlock, there is nothing more to observe.
                 if !self.opt.deadlock || observe {
                     // With a loop, there would be longer executions.
-                    return Ok(needs_loop.map_or(Outcome::TooShort(step.saturating_sub(1)), Outcome::NoLoop));
+                    return Ok(self.find_open(&props)?.unwrap_or(Outcome::TooShort(step - 1)));
                 }
                 return match self.ask(&Bool::from_bool(true), None) {
                     Query::Yes(t) => Ok(Outcome::Deadlock(*t)),
@@ -403,16 +413,32 @@ impl Run<'_> {
                 }
             }
         }
-        if let Some(name) = needs_loop {
+        if props.iter().any(|p| p.needs_loop()) {
             // An execution with a loop can go around it until the last step, so it is enough to ask there.
             let (_, back) = self.loops()?;
             match self.ask(&back, None) {
                 Query::Yes(_) => (),
-                Query::No => return Ok(Outcome::NoLoop(name)),
+                Query::No => return Ok(self.find_open(&props)?.unwrap_or(Outcome::NoError)),
                 Query::Unknown(w) => return Ok(Outcome::Unknown(w)),
             }
         }
         Ok(Outcome::NoError)
+    }
+
+    /// Where no execution has a loop: remembers a property that needs one, and that an execution leaves open. The result is only for
+    /// a solver that gives up.
+    fn find_open(&mut self, props: &[Search]) -> Res<Option<Outcome>> {
+        for p in props.iter().filter(|p| p.needs_loop()) {
+            match self.ask(&p.open(self.path.len() - 1), None) {
+                Query::No => (),
+                Query::Yes(_) => {
+                    self.no_loop = Some(p.name.clone());
+                    break;
+                }
+                Query::Unknown(w) => return Ok(Some(Outcome::Unknown(w))),
+            }
+        }
+        Ok(None)
     }
 
     /// One formula for each state before the last one, exactly one of which holds. The other result says that the last state is

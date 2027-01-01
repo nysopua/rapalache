@@ -4,6 +4,9 @@
 //! - Its last state is the same as an earlier one. Then the steps between them can repeat forever.
 //! - It violates the property whatever comes after it, as a state that breaks `[]P` does.
 //!
+//! If no execution goes back to an earlier state, and what comes later could still violate the property, nothing is known about
+//! an `<>P`. Then the result is not "no error" (see `Search::open`).
+//!
 //! Apalache looks only for the first case, and with other formulas: it adds variables for the parts of the property to
 //! the spec (`TableauEncoder`). Here, the value of each part in each state is a term over the states of the execution, so
 //! nothing has to be guessed. This follows Biere et al., "Linear Encodings of Bounded LTL Model Checking" (2006).
@@ -41,8 +44,13 @@ pub fn is_temporal(e: &Ex) -> bool {
 
 /// The negation of a property, or a part of it.
 enum F {
-    /// About one state or one step. With `true`, its negation.
-    Atom(E, bool),
+    /// About one state or one step
+    Atom {
+        body: E,
+        neg: bool,
+        /// It reads no variable, so it says the same about all states.
+        constant: bool,
+    },
     And(Vec<F>),
     Or(Vec<F>),
     Always(Box<F>),
@@ -65,6 +73,7 @@ enum N {
         body: E,
         env: Env,
         neg: bool,
+        constant: bool,
         /// For each state. If the atom is about a step, the last state has none.
         at: Vec<Part>,
         /// If the atom is about a step: what is enough for it, whatever the next state is (see `already`).
@@ -127,10 +136,30 @@ fn close(e: &E, lets: &[Rc<Def>]) -> E {
     if used.is_empty() { e.clone() } else { mk(e.ty.clone(), K::Let(used, e.clone())) }
 }
 
+/// Does `e` read one of these variables, or the next state? A definition that is not used does not count.
+fn reads_state(e: &E, vars: &HashSet<Rc<str>>) -> bool {
+    match &e.k {
+        K::Name(n) => vars.contains(n),
+        K::Let(ds, b) => {
+            let mut vars = vars.clone();
+            for d in ds {
+                if reads_state(&d.body, &vars) {
+                    vars.insert(d.name.clone());
+                }
+            }
+            reads_state(b, &vars)
+        }
+        K::Op(o, a) => matches!(&**o, "PRIME" | "UNCHANGED" | "STUTTER" | "NO_STUTTER") || a.iter().any(|x| reads_state(x, vars)),
+        _ => false,
+    }
+}
+
 /// `e`, or its negation.
 fn build(e: &E, neg: bool, lets: &[Rc<Def>], vars: &HashSet<Rc<str>>) -> Res<F> {
     if !is_temporal(e) {
-        return Ok(F::Atom(close(e, lets), neg));
+        let body = close(e, lets);
+        let constant = !reads_state(&body, vars);
+        return Ok(F::Atom { body, neg, constant });
     }
     let go = |x: &E, n: bool| build(x, n != neg, lets, vars);
     let one = |x: F, y: F| if neg { F::And(vec![x, y]) } else { F::Or(vec![x, y]) };
@@ -240,9 +269,9 @@ fn already(e: &E, neg: bool) -> E {
 fn open(f: &F, env: &Env, e: &mut Engine) -> Res<N> {
     let mut all = |fs: &[F]| fs.iter().map(|f| open(f, env, e)).collect::<Res<Vec<_>>>();
     Ok(match f {
-        F::Atom(body, neg) => {
+        F::Atom { body, neg, constant } => {
             let now = has_prime(body).then(|| already(body, *neg));
-            N::Atom { body: body.clone(), env: env.clone(), neg: *neg, at: vec![], now, last: None, tried: vec![] }
+            N::Atom { body: body.clone(), env: env.clone(), neg: *neg, constant: *constant, at: vec![], now, last: None, tried: vec![] }
         }
         F::And(fs) => N::And(all(fs)?),
         F::Or(fs) => N::Or(all(fs)?),
@@ -274,7 +303,7 @@ impl N {
             N::Fixed(_) => (),
             N::And(ns) | N::Or(ns) => ns.iter_mut().try_for_each(|n| n.extend(e, path))?,
             N::Always(n) | N::Eventually(n) => n.extend(e, path)?,
-            N::Atom { body, env, neg, at, now, last, tried } => {
+            N::Atom { body, env, neg, at, now, last, tried, .. } => {
                 tried.clear();
                 while at.len() + (now.is_some() as usize) < path.len() {
                     let i = at.len();
@@ -326,6 +355,42 @@ impl N {
             }
     }
 
+    /// Does this say the same about all states, so that it does not matter what comes after the last one?
+    fn constant(&self) -> bool {
+        match self {
+            N::Fixed(_) => true,
+            N::Atom { constant, .. } => *constant,
+            // One part can be enough, as for an element that is not in the set of a quantifier.
+            N::And(ns) | N::Or(ns) => {
+                let enough = Some(matches!(self, N::Or(_)));
+                ns.iter().all(|n| n.constant()) || ns.iter().any(|n| matches!(n, N::Fixed(b) if b.as_bool() == enough))
+            }
+            N::Always(n) | N::Eventually(n) => n.constant(),
+        }
+    }
+
+    /// When each of the states from 0 to `last` leaves this open. `later` says whether that counts which only what comes after `last`
+    /// can bring about:
+    /// - Outside of an `Always`, it does not. This is a part of an `[]P` that has not been violated so far, and up to some number of steps,
+    ///   we can never say more about `[]P`.
+    /// - Inside of one, it does. There, something has to happen for `<>P`, and nothing so far says that it will.
+    fn pending(&self, last: usize, later: bool) -> Vec<Bool> {
+        let b = Bool::from_bool;
+        match self {
+            N::Fixed(b) => vec![b.clone(); last + 1],
+            N::Atom { at, last: end, .. } => {
+                // The last state may already be enough for an atom about the step after it.
+                let end = end.iter().map(|p| if later { b(true) } else { p.get(Which::Maybe) });
+                at.iter().map(|p| p.get(Which::Maybe)).chain(end).collect()
+            }
+            N::And(ns) => columns(ns.iter().map(|n| n.pending(last, later)).collect(), last + 1, and),
+            N::Or(ns) => columns(ns.iter().map(|n| n.pending(last, later)).collect(), last + 1, or),
+            N::Always(n) => until_end(n.pending(last, true), b(true), |a, b| and([a, b])),
+            N::Eventually(n) if later && !n.constant() => vec![b(true); last + 1],
+            N::Eventually(n) => until_end(n.pending(last, later), b(false), |a, b| or([a, b])),
+        }
+    }
+
     /// When this holds in each of the states from 0 to `last`, whatever comes after `last`.
     fn before(&self, last: usize, w: Which) -> Vec<Bool> {
         match self {
@@ -337,6 +402,7 @@ impl N {
             }
             N::And(ns) => columns(ns.iter().map(|n| n.before(last, w)).collect(), last + 1, and),
             N::Or(ns) => columns(ns.iter().map(|n| n.before(last, w)).collect(), last + 1, or),
+            N::Always(n) if n.constant() => n.before(last, w),
             N::Always(_) => vec![Bool::from_bool(false); last + 1],
             N::Eventually(n) => until_end(n.before(last, w), Bool::from_bool(false), |a, b| or([a, b])),
         }
@@ -568,12 +634,17 @@ impl Search {
 
     /// Does the property say that something happens at some time? Only an infinite execution can violate this.
     pub fn needs_loop(&self) -> bool {
-        self.negation.has(false, &|n, _| matches!(n, N::Always(_)))
+        self.negation.has(false, &|n, _| matches!(n, N::Always(x) if !x.constant()))
     }
 
     /// Can a loop show a violation before `now` shows it? If not, all that a violation needs is in the steps so far.
     pub fn uses_loop(&self) -> bool {
         self.needs_loop() || self.negation.has(false, &|n, inside| inside && matches!(n, N::Eventually(_)))
+    }
+
+    /// Does something still have to happen after `last` steps, as for an `<>P` without P so far? Only a loop could show that it never does.
+    pub fn open(&self, last: usize) -> Bool {
+        self.negation.pending(last, false).swap_remove(0)
     }
 
     /// The property is violated in `last` steps, whatever comes after them.
