@@ -66,6 +66,13 @@ module Places {
   // `quint run` evaluates an argument before the definition, which does not need it here.
   pure def second(a, b) = b
   action assertUnused = all { second(assert(x < 2), true), grow }
+  action assertFolded = all { second(1.to(2).filter(i => assert(i < 4 - x)), true), grow }
+  // The value of a `match` is evaluated, also if no case uses it.
+  def look(k) = if (assert(k < 2)) Some(k) else None
+  action assertMatched = all { (match look(x) { | _ => 1 }) == 1, grow }
+  action assertChoice = match look(x) { | _ => grow }
+  action assertCase = match look(x) { | Some(v) => all { x' = v + 1, m' = m, l' = l } | None => same }
+  action assertOnly = all { 1.to(2).filter(i => i == 1 and assert(x < 2)).getOnlyElement() == 1, grow }
   action assertFold = all { 1.to(2).fold(true, (ok, i) => ok and assert(i < 4 - x)) or x < 100, grow }
   action assertFoldStart = all { 1.to(2).fold(assert(x < 2), (ok, i) => true) or x < 100, grow }
   action assertBad = all { bad.size() == 7 or x < 100, same }
@@ -77,7 +84,7 @@ module Places {
   action assertStart = all { assert(1 > 2), init }
 
   // `quint compile` leaves out what nothing uses.
-  action each = any { same, setThere, setMissing, setByMissing, putMissing, setUnused, replaceThere, replaceOutside, sliceAll, sliceNone, sliceOutside, sliceReversed, tailThere, tailEmpty, rangeThere, rangeReversed, grow, assertAfter, assertGuarded, assertOr, assertBefore, assertOne, assertEach, assertMembers, assertSome, assertAny, assertDeep, assertMatch, assertTail, assertNamed, assertCut, assertSize, assertTwice, count, stepBad, assertDecided, assertFilter, assertKept, assertMap, assertGet, assertElement, assertIff, assertIf, assertElse, assertAssigned, assertChosen, assertDrawn, assertUnused, assertFold, assertFoldStart, assertBad, assertContains, assertRest, assertLast, assertNoGuard, assertNever, assertStart, all { sure, small, assertInside, assertNot, reached, positive, usesBad, needsBad, typed, asserted, same } }
+  action each = any { same, setThere, setMissing, setByMissing, putMissing, setUnused, replaceThere, replaceOutside, sliceAll, sliceNone, sliceOutside, sliceReversed, tailThere, tailEmpty, rangeThere, rangeReversed, grow, assertAfter, assertGuarded, assertOr, assertBefore, assertOne, assertEach, assertMembers, assertSome, assertAny, assertDeep, assertMatch, assertTail, assertNamed, assertCut, assertSize, assertTwice, count, stepBad, assertDecided, assertFilter, assertKept, assertMap, assertGet, assertElement, assertIff, assertIf, assertElse, assertAssigned, assertChosen, assertDrawn, assertUnused, assertFolded, assertMatched, assertChoice, assertCase, assertOnly, assertFold, assertFoldStart, assertBad, assertContains, assertRest, assertLast, assertNoGuard, assertNever, assertStart, all { sure, small, assertInside, assertNot, reached, positive, usesBad, needsBad, typed, asserted, same } }
 
   val sure = true
   val small = x < 3

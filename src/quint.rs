@@ -2,7 +2,7 @@
 //! The translation is the one of Apalache (`Quint.scala`).
 
 use crate::ir::*;
-use crate::prep::{ANY, ASSERT, FOLD_RIGHT, RANGE, REPLACE, SLICE, TAIL, UNREADABLE};
+use crate::prep::{ANY, ASSERT, FOLD_RIGHT, MATCHED, RANGE, REPLACE, SLICE, TAIL, UNREADABLE};
 use serde_json::Value as J;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -309,7 +309,7 @@ impl Reader<'_> {
             }
             ("matchVariant", [v, cases @ ..]) => {
                 let v = self.ex(v)?;
-                let n = format!("match_{}", Self::id(j));
+                let n = format!("{MATCHED}{}", Self::id(j));
                 let x = name(v.ty.clone(), &n);
                 let (mut arms, mut other) = (vec![], None);
                 for c in cases.chunks(2) {

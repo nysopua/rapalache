@@ -91,7 +91,7 @@ such a value. A condition such as `x \in DOMAIN f` before `f[x]` avoids this.
 - An `assert` that is false in a step is a violation. The trace ends with the state before this step. The parts of an action count in their order,
   as in `quint run`: in `all { x > 0, assert(x < 9) }`, the `assert` only matters for x > 0.
   In `any`, each part can be the first one. All parts of a value count, as in `(assert(x < 9) == true) or x < 100`.
-  An `assert` inside of a fold, of `select`, or of an argument of a definition is refused.
+  An `assert` inside of a fold or of `select` is refused.
   In an invariant, the spec is refused if the result depends on such an `assert`.
 - `set` and `setBy` for a key that the map does not have, `replaceAt` and `slice` for a place that the list does not have, `tail` of an empty list, and
   `range(5, 2)`: if the result can depend on one of them, rapalache refuses the spec. To add a key to a map, use `put`.

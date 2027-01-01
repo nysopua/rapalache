@@ -816,8 +816,8 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "Quint: an assert that fails during the search for an observation",
         file: "checker",
-        old: r#"Query::Yes(_) => drop(self.vague_states.get_or_insert(format!("step {step}, where {ASSERT_FAILS}"))),"#,
-        new: "Query::Yes(_) => (),",
+        old: r#"self.vague_states.get_or_insert(format!("step {step}, where {ASSERT_FAILS}"));"#,
+        new: "",
     },
     Mutant {
         name: "Quint: two variables with one name only in the main module",
@@ -846,8 +846,8 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "Quint: any in the order of its parts",
         file: "engine",
-        old: "return self.fails(b, &bind_defs(env, ds)),\n            K::Op(o, a) => (&**o, &a[..]),",
-        new: "return self.fails(b, &bind_defs(env, ds)),\n            K::Op(o, a) => (if &**o == ANY { \"OR\" } else { &**o }, &a[..]),",
+        old: "return Ok(or([first, b]));\n            }\n            K::Op(o, a) => (&**o, &a[..]),",
+        new: "return Ok(or([first, b]));\n            }\n            K::Op(o, a) => (if &**o == ANY { \"OR\" } else { &**o }, &a[..]),",
     },
     Mutant {
         name: "Quint: an assert in a value before a condition that is false",
@@ -882,14 +882,14 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "Quint: an assert in a next value",
         file: "checker",
-        old: r#"self.mistake(x, env)?;
+        old: r#"self.mistake(|e| e.fails(x, env))?;
                 let (c, vague) = self.part(|e| e.eval(x"#,
         new: r#"let (c, vague) = self.part(|e| e.eval(x"#,
     },
     Mutant {
         name: "Quint: an assert in the set of a next value",
         file: "checker",
-        old: r#"self.mistake(s, env)?;
+        old: r#"self.mistake(|e| e.fails(s, env))?;
                 let (c, vague) = self.part(|e| e.pick(s, env))?;
                 let Some((c, g)) = c else { return Ok(Bool::from_bool(false)) };
                 self.e.next"#,
@@ -900,7 +900,7 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "Quint: an assert in the set of a nondet",
         file: "checker",
-        old: r#"self.mistake(s, env)?;
+        old: r#"self.mistake(|e| e.fails(s, env))?;
                 let (c, vague) = self.part(|e| e.pick(s, env))?;
                 let Some((c, g)) = c else { return Ok(Bool::from_bool(false)) };
                 if"#,
@@ -925,8 +925,8 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "Quint: an assert in a definition of an action",
         file: "engine",
-        old: r#"Some((d, env)) => return self.fails(&d, &env),"#,
-        new: r#"Some(_) => return Ok(t(false)),"#,
+        old: "let _ = known.set(self.fails(d, env)?);",
+        new: "let _ = (d, env); let _ = known.set(t(false));",
     },
     Mutant {
         name: "Quint: an assert in a constant",
@@ -961,10 +961,26 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "Quint: an assert in an argument",
         file: "prep",
-        old: r#"if self.may_assert(&a) {
-                    // `quint"#,
-        new: r#"if false {
-                    // `quint"#,
+        old: "let first = self.may_assert(&a);",
+        new: "let first = false && self.may_assert(&a);",
+    },
+    Mutant {
+        name: "Quint: an assert in the value of a match",
+        file: "prep",
+        old: "let first = d.name.starts_with(MATCHED) && self.may_assert(&v);",
+        new: "let first = false;",
+    },
+    Mutant {
+        name: "Quint: an assert in the value of a match of actions",
+        file: "checker",
+        old: "self.mistake(|e| e.fails_first(ds, &env))?;",
+        new: "",
+    },
+    Mutant {
+        name: "Quint: an observation after an assert that fails",
+        file: "checker",
+        old: "cond = and([cond, not(&failed)]);",
+        new: "",
     },
     Mutant {
         name: "Quint: an assert inside of a fold",

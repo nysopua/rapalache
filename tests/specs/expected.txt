@@ -420,7 +420,18 @@
 0 Places --no-deadlock --next=assertElse --length=3 --inv=sure
 0 Places --no-deadlock --next=assertRest --length=3 --inv=sure
 0 Places --no-deadlock --next=assertLast --length=3 --inv=sure
-75 Places --no-deadlock --next=assertUnused --length=3 --inv=sure
+0 Places --no-deadlock --next=assertUnused --length=2 --inv=sure
+12 Places --no-deadlock --next=assertUnused --length=3 --inv=sure
+0 Places --no-deadlock --next=assertFolded --length=2 --inv=sure
+12 Places --no-deadlock --next=assertFolded --length=3 --inv=sure
+0 Places --no-deadlock --next=assertMatched --length=2 --inv=sure
+12 Places --no-deadlock --next=assertMatched --length=3 --inv=sure
+0 Places --no-deadlock --next=assertChoice --length=2 --inv=sure
+12 Places --no-deadlock --next=assertChoice --length=3 --inv=sure
+0 Places --no-deadlock --next=assertCase --length=2 --inv=sure
+12 Places --no-deadlock --next=assertCase --length=3 --inv=sure
+0 Places --no-deadlock --next=assertOnly --length=2 --inv=sure
+12 Places --no-deadlock --next=assertOnly --length=3 --inv=sure
 75 Places --no-deadlock --next=assertFold --length=3 --inv=sure
 0 Places --no-deadlock --next=assertNamed --length=2 --inv=sure
 12 Places --no-deadlock --next=assertNamed --length=3 --inv=sure
@@ -438,6 +449,7 @@
 12 Places --no-deadlock --next=grow --length=3 --inv=small
 # An `assert` that fails is no observation. But without it, more could be reached.
 75 Places --next=assertOne --length=3 --observation=reached
+75 Places --next=assertDecided --length=3 --observation=reached
 1 Places --next=assertOne --length=2 --observation=reached
 75 Places --next=assertBefore --length=3 --observation=reached
 # From x = 2, the `assert` fails, although no step leaves the inductive invariant.

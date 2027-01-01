@@ -53,8 +53,8 @@ enum Slot {
     /// With the condition under which it is vague
     Cell(Id, Bool),
     /// A LET definition, which is translated when it is first used.
-    /// With the result goes the condition under which it is vague (see `Engine::vague`).
-    Lazy(E, Env, OnceCell<(Id, Bool)>),
+    /// With the result goes the condition under which it is vague (see `Engine::vague`). The last one is for `Engine::fails`.
+    Lazy(E, Env, OnceCell<(Id, Bool)>, OnceCell<Bool>),
 }
 pub struct Bind {
     name: Rc<str>,
@@ -73,25 +73,30 @@ pub fn bind_vague(env: &Env, name: &Rc<str>, id: Id, vague: Bool) -> Env {
 pub fn bind_defs(env: &Env, defs: &[Rc<Def>]) -> Env {
     let mut env = env.clone();
     for d in defs {
-        let slot = Slot::Lazy(d.body.clone(), env.clone(), OnceCell::new());
+        let slot = Slot::Lazy(d.body.clone(), env.clone(), OnceCell::new(), OnceCell::new());
         env = Some(Rc::new(Bind { name: d.name.clone(), slot, next: env }));
     }
     env
 }
 
-/// The expression of a LET definition, and what it can see.
-fn definition(env: &Env, name: &str) -> Option<(E, Env)> {
+/// The place of a LET definition.
+fn slot<'a>(env: &'a Env, name: &str) -> Option<&'a Slot> {
     let mut e = env;
     while let Some(b) = e {
         if &*b.name == name {
-            return match &b.slot {
-                Slot::Lazy(x, env, _) => Some((x.clone(), env.clone())),
-                Slot::Cell(..) => None,
-            };
+            return Some(&b.slot);
         }
         e = &b.next;
     }
     None
+}
+
+/// The expression of a LET definition, and what it can see.
+fn definition(env: &Env, name: &str) -> Option<(E, Env)> {
+    match slot(env, name)? {
+        Slot::Lazy(x, env, ..) => Some((x.clone(), env.clone())),
+        Slot::Cell(..) => None,
+    }
 }
 
 /// How many elements of `Engine::pool` there are for each type. More of them find more violations, but take more time.
@@ -154,6 +159,8 @@ pub struct Engine {
     pub strict: bool,
     /// The definitions with an `assert`, see `Prep::asserted`
     pub asserted: HashSet<Rc<str>>,
+    /// See `Prep::eager`
+    pub eager: HashSet<Rc<str>>,
     /// Takes an `assert` for the condition in it.
     pub trust: bool,
     /// Whether there was such a value that can matter.
@@ -1692,7 +1699,7 @@ impl Engine {
                         self.note(v.clone());
                         Ok(*id)
                     }
-                    Slot::Lazy(x, env, cache) => {
+                    Slot::Lazy(x, env, cache, _) => {
                         if cache.get().is_none() {
                             let r = self.watch(|e| e.eval(x, env))?;
                             let _ = cache.set(r);
@@ -2248,12 +2255,21 @@ impl Engine {
             return Ok(t(false));
         }
         let (o, a) = match &e.k {
-            K::Let(ds, b) => return self.fails(b, &bind_defs(env, ds)),
+            K::Let(ds, b) => {
+                let env = bind_defs(env, ds);
+                let (first, b) = (self.fails_first(ds, &env)?, self.fails(b, &env)?);
+                return Ok(or([first, b]));
+            }
             K::Op(o, a) => (&**o, &a[..]),
             // A definition is evaluated where it is used.
-            K::Name(n) => match definition(env, n) {
-                Some((d, env)) => return self.fails(&d, &env),
-                None => return Ok(t(false)),
+            K::Name(n) => match slot(env, n) {
+                Some(Slot::Lazy(d, env, _, known)) => {
+                    if known.get().is_none() {
+                        let _ = known.set(self.fails(d, env)?);
+                    }
+                    return Ok(known.get().unwrap().clone());
+                }
+                _ => return Ok(t(false)),
             },
             _ => return Ok(t(false)),
         };
@@ -2294,7 +2310,7 @@ impl Engine {
                 Ok(or(all))
             }
             ("constant", [x]) => self.fails(x, &None),
-            ("EXISTS3" | "FORALL3" | "SET_FILTER", [x, s, p]) => self.fails_for(&[x, s], p, env),
+            ("EXISTS3" | "FORALL3" | "SET_FILTER" | "CHOOSE3", [x, s, p]) => self.fails_for(&[x, s], p, env),
             ("SET_MAP" | "FUN_CTOR", [p, sets @ ..]) => self.fails_for(&sets.iter().collect::<Vec<_>>(), p, env),
             ("Apalache!ApaFoldSet" | "Apalache!ApaFoldSeqLeft" | FOLD_RIGHT | "Apalache!Repeat", [_, _, body, rest @ ..])
             | ("Apalache!MkSeq" | "Sequences!SelectSeq", [_, body, rest @ ..]) => {
@@ -2303,10 +2319,19 @@ impl Engine {
                 }
                 Ok(or(rest.iter().map(|x| self.fails(x, env)).collect::<Res<Vec<_>>>()?))
             }
-            ("CHOOSE3", _) => unsupported("an assert inside of CHOOSE"),
             // All arguments are evaluated. For `any`, each of them can be the first one.
             _ => Ok(or(a.iter().map(|x| self.fails(x, env)).collect::<Res<Vec<_>>>()?)),
         }
+    }
+
+    /// `fails` for the definitions that `quint run` evaluates before the body of the LET. They are in `env` already.
+    pub fn fails_first(&mut self, defs: &[Rc<Def>], env: &Env) -> Res<Bool> {
+        let first: Vec<_> = defs.iter().filter(|d| self.eager.contains(&d.name)).collect();
+        let all = first.iter().map(|d| match slot(env, &d.name) {
+            Some(Slot::Lazy(x, env, ..)) => self.fails(x, env),
+            _ => unreachable!("a definition of this LET"),
+        });
+        Ok(or(all.collect::<Res<Vec<_>>>()?))
     }
 
     /// `fails` for a body that is evaluated for each element. `sets` has the name and the set for each of them.

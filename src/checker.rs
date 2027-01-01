@@ -310,7 +310,7 @@ fn check_once(m: &Module, opt: &Options, assumed: bool, strict: bool) -> Res<(Ou
     };
     r.e.variants = m.variants();
     r.e.strict = strict;
-    r.e.asserted = prep.asserted;
+    (r.e.asserted, r.e.eager) = (prep.asserted, prep.eager);
 
     let result = r.search(cinit, &assumes, &init, &next, &invs, &props);
     // A violation is real (see `Engine::cut`), but without one, there can be others that need the values that are missing.
@@ -668,14 +668,19 @@ impl Run<'_> {
             }
             let (mut cond, mut vague) = executed?;
             if let Some(m) = self.mistakes.take() {
-                match self.ask(&or(m.failed), None) {
+                let failed = or(m.failed);
+                match self.ask(&failed, None) {
                     Query::No => (),
                     Query::Yes(t) if self.opt.observe.is_empty() => {
                         let place = if step == 0 { "at the start" } else { "in the step after the last state" };
                         return Ok(Err(Outcome::Violation(*t, format!("{ASSERT_FAILS} {place}"))));
                     }
-                    // A search for an observation reports no mistakes. But then it cannot say that nothing reaches it.
-                    Query::Yes(_) => drop(self.vague_states.get_or_insert(format!("step {step}, where {ASSERT_FAILS}"))),
+                    // A search for an observation reports no mistakes. It goes on where no `assert` fails, and then it cannot
+                    // say that nothing reaches the observation.
+                    Query::Yes(_) => {
+                        cond = and([cond, not(&failed)]);
+                        self.vague_states.get_or_insert(format!("step {step}, where {ASSERT_FAILS}"));
+                    }
                     Query::Unknown(w) => return Ok(Err(Outcome::Unknown(w))),
                 }
                 if let Err(o) = self.note(&or(m.vague), true, || format!("step {step}, next to an assert")) {
@@ -812,9 +817,9 @@ impl Run<'_> {
     }
 
     /// Remembers when an `assert` in a part of a transition fails.
-    fn mistake(&mut self, x: &E, env: &Env) -> Res<()> {
+    fn mistake(&mut self, fails: impl FnOnce(&mut Engine) -> Res<Bool>) -> Res<()> {
         if self.mistakes.is_some() {
-            let (f, _) = self.e.watch(|e| e.fails(x, env))?;
+            let (f, _) = self.e.watch(fails)?;
             // Without the elements that are missing, this may not be real.
             let whole = and(self.e.cut.iter().map(not));
             self.mistakes.as_mut().unwrap().failed.push(and([f, whole]));
@@ -826,18 +831,18 @@ impl Run<'_> {
     fn exec(&mut self, tr: &T, env: &Env) -> Res<Bool> {
         match tr {
             T::Cond(e) => {
-                self.mistake(e, env)?;
+                self.mistake(|f| f.fails(e, env))?;
                 Ok(self.part(|x| x.holds(e, env, false, true))?.0)
             }
             T::Assign(v, x) => {
-                self.mistake(x, env)?;
+                self.mistake(|e| e.fails(x, env))?;
                 let (c, vague) = self.part(|e| e.eval(x, env))?;
                 self.e.next.insert(v.clone(), c);
                 self.e.vague_next.insert(v.clone(), vague);
                 Ok(Bool::from_bool(true))
             }
             T::AssignIn(v, s) => {
-                self.mistake(s, env)?;
+                self.mistake(|e| e.fails(s, env))?;
                 let (c, vague) = self.part(|e| e.pick(s, env))?;
                 let Some((c, g)) = c else { return Ok(Bool::from_bool(false)) };
                 self.e.next.insert(v.clone(), c);
@@ -863,7 +868,7 @@ impl Run<'_> {
                 Ok(and(r))
             }
             T::Exists(x, s, body) => {
-                self.mistake(s, env)?;
+                self.mistake(|e| e.fails(s, env))?;
                 let (c, vague) = self.part(|e| e.pick(s, env))?;
                 let Some((c, g)) = c else { return Ok(Bool::from_bool(false)) };
                 if g.as_bool() == Some(false) {
@@ -878,7 +883,11 @@ impl Run<'_> {
                 self.e.note(and([g.clone(), v]));
                 Ok(and([g, b]))
             }
-            T::Let(ds, body) => self.exec(body, &bind_defs(env, ds)),
+            T::Let(ds, body) => {
+                let env = bind_defs(env, ds);
+                self.mistake(|e| e.fails_first(ds, &env))?;
+                self.exec(body, &env)
+            }
         }
     }
 }

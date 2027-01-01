@@ -40,8 +40,10 @@ pub struct Prep<'a> {
     defs: HashMap<Rc<str>, Rc<Def>>,
     /// Names whose value can differ between two states: variables, and LET definitions that mention one.
     stateful: HashSet<Rc<str>>,
-    /// The names from `share` whose value has an `assert`
+    /// The names of definitions with an `assert`. It fails where the name is used.
     pub asserted: HashSet<Rc<str>>,
+    /// The same, for what `quint run` evaluates before the body of the LET, also if nothing uses it
+    pub eager: HashSet<Rc<str>>,
     fresh: usize,
     depth: usize,
     /// The definitions without parameters whose value is the same in all states.
@@ -81,6 +83,9 @@ pub const KEEP_OR: &str = "STUTTER";
 pub const MUST_CHANGE: &str = "NO_STUTTER";
 
 const MAX_DEPTH: usize = 2_000;
+
+/// The name of the value of a `match` starts with this.
+pub const MATCHED: &str = "match!";
 
 pub fn mentions(e: &Ex, names: &HashSet<Rc<str>>) -> bool {
     match &e.k {
@@ -131,6 +136,7 @@ impl<'a> Prep<'a> {
             defs: module.defs.iter().map(|d| (d.name.clone(), d.clone())).collect(),
             stateful: module.vars.iter().cloned().collect(),
             asserted: HashSet::new(),
+            eager: HashSet::new(),
             fresh: 0,
             depth: 0,
             constant: HashMap::new(),
@@ -288,17 +294,17 @@ impl<'a> Prep<'a> {
                 self.as_operator(a, env)?
             } else {
                 let a = self.go(a, env)?;
-                if self.may_assert(&a) {
-                    // `quint run` evaluates it before the call, also if the operator does not use it or uses it late.
-                    return unsupported(format!("an assert in an argument of {}. Write it outside of the argument", d.name));
+                let first = self.may_assert(&a);
+                if first && has_prime(&a) {
+                    return unsupported(format!("an action with an assert as an argument of {}", d.name));
                 }
                 // A large argument is computed once. A Boolean one stays in place, since it can be an action.
                 let atom = !matches!(a.k, K::Op(..) | K::Let(..));
-                if atom || a.ty == Ty::Bool || has_prime(&a) {
+                if !first && (atom || a.ty == Ty::Bool || has_prime(&a)) {
                     Sub::Ex(a)
                 } else {
                     let n = self.fresh(p);
-                    Sub::Ex(self.share(n, a, &mut shared))
+                    Sub::Ex(self.share(n, a, first, &mut shared))
                 }
             };
             inner = bind(&inner, p.clone(), sub);
@@ -307,13 +313,13 @@ impl<'a> Prep<'a> {
         Ok(if shared.is_empty() { body } else { mk(ty.clone(), K::Let(shared, body)) })
     }
 
-    /// Gives `value` a name in `defs`, and returns the name.
-    fn share(&mut self, n: Rc<str>, value: E, defs: &mut Vec<Rc<Def>>) -> E {
+    /// Gives `value` a name in `defs`, and returns the name. `first`: does `quint run` evaluate it before the body?
+    fn share(&mut self, n: Rc<str>, value: E, first: bool, defs: &mut Vec<Rc<Def>>) -> E {
         if self.mentions_state(&value) {
             self.stateful.insert(n.clone());
         }
         if self.may_assert(&value) {
-            self.asserted.insert(n.clone());
+            if first { &mut self.eager } else { &mut self.asserted }.insert(n.clone());
         }
         let r = name(value.ty.clone(), &n);
         defs.push(Rc::new(Def { name: n, params: vec![], body: value, recursive: false }));
@@ -366,11 +372,12 @@ impl<'a> Prep<'a> {
                         let v = self.apply_def(d, &env)?;
                         // Boolean definitions stay in place: they can be actions, or have quantifiers that need a witness.
                         let atom = !matches!(v.k, K::Op(..) | K::Let(..));
-                        if atom || v.ty == Ty::Bool || has_prime(&v) {
+                        let first = d.name.starts_with(MATCHED) && self.may_assert(&v);
+                        if !first && (atom || v.ty == Ty::Bool || has_prime(&v)) {
                             Sub::Ex(v)
                         } else {
                             let n = self.fresh(&d.name);
-                            Sub::Ex(self.share(n, v, &mut kept))
+                            Sub::Ex(self.share(n, v, first, &mut kept))
                         }
                     } else {
                         Sub::Op(d.clone(), env.clone())
