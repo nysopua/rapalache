@@ -335,7 +335,7 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "a deadlock is certain even if the states are vague",
         file: "checker",
-        old: r#"Ok(Outcome::Deadlock(_)) | Err(_) => r.vague_states,"#,
+        old: r#"Ok(Outcome::Deadlock(_)) | Err(_) => self.vague_states.take(),"#,
         new: r#"Ok(Outcome::Deadlock(_)) | Err(_) => None,"#,
     },
     Mutant {
@@ -359,8 +359,8 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "vague states are forgotten",
         file: "checker",
-        old: r#"r.vague_states.or(r.vague_inv)"#,
-        new: r#"r.vague_inv"#,
+        old: r#"self.vague_states.take().or(self.vague_inv.take())"#,
+        new: r#"self.vague_inv.take()"#,
     },
     Mutant {
         name: "f[x] has another value for each way to write its type",
@@ -544,14 +544,14 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "an execution that ends before the others is forgotten",
         file: "checker",
-        old: "None if !ends && !r.way_back && result.is_ok() => {",
-        new: "None if false && !ends && !r.way_back && result.is_ok() => {",
+        old: "if !ends && !r.way_back {",
+        new: "if false {",
     },
     Mutant {
         name: "an execution that ends before the others is forgotten if a step has an assert",
         file: "checker",
-        old: "None if !ends && !r.way_back && result.is_ok() => {",
-        new: "None if !ends && !r.way_back && result.is_ok() && !next.iter().any(T::has_assert) => {",
+        old: "if !ends && !r.way_back {",
+        new: "if !ends && !r.way_back && !next.iter().any(T::has_assert) {",
     },
     Mutant {
         name: "a step is possible even if there is no next value to choose",
@@ -1330,8 +1330,8 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "a history without the last state",
         file: "checker",
-        old: r#"self.path.iter().chain([next])"#,
-        new: r#"self.path.iter().chain((step == 0).then_some(next))"#,
+        old: r#"let states: Vec<&State> = self.path.iter().chain([next]).collect();"#,
+        new: r#"let states: Vec<&State> = self.path.iter().chain((step == 0).then_some(next)).collect();"#,
     },
     Mutant {
         name: "a history from the end to the start",
@@ -1648,4 +1648,17 @@ fn main() {
     let missed = missed.into_inner();
     println!("{} mutants, {missed} not noticed", chosen.len());
     exit((missed > 0) as i32);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Trying all mutants takes long, so this says at once which ones a change of the code left behind.
+    #[test]
+    fn mutants_fit_the_code() {
+        let code = |file: &str| std::fs::read_to_string(format!("{}/../src/{file}.rs", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let outdated: Vec<&str> = MUTANTS.iter().filter(|m| !code(m.file).contains(m.old)).map(|m| m.name).collect();
+        assert!(outdated.is_empty(), "no such code: {outdated:?}");
+    }
 }

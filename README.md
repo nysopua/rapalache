@@ -187,7 +187,7 @@ The original is the referee: expected results come from Apalache, never from rap
 - `tests/specs` has specs for mistakes that the random ones did not notice when we put them into the code on purpose.
 - `checks/src/bin/mutants.rs` puts mistakes into a copy of the code, and checks that the tests or the random specs notice each of them.
 
-`scripts/verify.sh` runs the tests and 3000 random specs, and with `--mutants` also the mutants. A pull request also runs the mutants on GitHub, in 8 parts.
+`scripts/verify.sh` runs the tests and 3000 random specs, and with `--mutants` also the mutants. A pull request also runs the mutants on GitHub, in 16 parts.
 
 `goals.json` says how we see that rapalache succeeds, such as how many official examples of Quint give an answer. `scripts/verify.sh --goals` measures it.
 
