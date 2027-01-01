@@ -366,6 +366,19 @@ impl N {
     }
 }
 
+/// With this many, the question takes some seconds for each step.
+const MOST_CHOICES: usize = 50_000;
+
+/// Can `body` be false in the state `cur`? It is about this state only.
+///
+/// A quantifier goes through all elements here, and not only through one that the solver chooses. So there is a limit for all of them.
+pub fn can_fail(e: &mut Engine, body: &E, cur: &State) -> Res<Bool> {
+    e.budget = Some(MOST_CHOICES * CHOICE);
+    let r = Part::new(e, body, &None, true, cur, State::new());
+    e.budget = None;
+    Ok(r?.maybe)
+}
+
 impl Part {
     /// What `body`, or its negation, says about the state `cur` and the step to `next`.
     fn new(e: &mut Engine, body: &E, env: &Env, neg: bool, cur: &State, next: State) -> Res<Part> {

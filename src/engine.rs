@@ -104,6 +104,8 @@ const POOL: usize = 2;
 const MAX_POWERSET: usize = 12;
 const MAX_FUNCTIONS: usize = 5_000;
 const MAX_PRODUCT: usize = 200_000;
+/// What an element of a quantifier costs, if the work has a limit. The solver gets a formula for each.
+pub const CHOICE: usize = 20;
 
 /// Why an integer constant of the solver has its value.
 #[derive(Clone)]
@@ -169,6 +171,8 @@ pub struct Engine {
     /// the values that are possible, so a violation does not count then. It does not say whether that matters, as `vague` does.
     /// The checker takes those out that cannot matter any more.
     pub cut: Vec<Bool>,
+    /// How much work is left, if there is a limit. See `spend`.
+    pub budget: Option<usize>,
     pub consts: State,
     pub cur: State,
     pub next: State,
@@ -683,7 +687,19 @@ impl Engine {
     pub fn elems(&mut self, set: Id) -> Res<Vec<(Id, Bool)>> {
         let s = self.expand(set)?;
         let V::Set(es) = self.cell(s).clone() else { unreachable!() };
+        self.spend(es.len())?;
         Ok(es)
+    }
+
+    /// An element of a set costs 1, and one that a quantifier goes through costs `CHOICE` more.
+    fn spend(&mut self, work: usize) -> Res<()> {
+        if let Some(n) = &mut self.budget {
+            *n = match n.checked_sub(work) {
+                Some(n) => n,
+                None => return unsupported("too many choices in one step"),
+            };
+        }
+        Ok(())
     }
 
     // -------------------------------------------- functions, sequences and variants
@@ -2476,6 +2492,7 @@ impl Engine {
                 let s = self.eval(s, env)?;
                 let (mut r, mut vague) = (vec![], vec![]);
                 for (c, g) in self.elems(s)? {
+                    self.spend(CHOICE)?;
                     let (b, v) = self.watch(|e| e.holds(p, &bind(env, x, c), neg_body, witness))?;
                     let v = and([g.clone(), v]);
                     let b = if exists { and([g, b]) } else { or([not(&g), b]) };
