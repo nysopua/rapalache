@@ -449,7 +449,8 @@
 12 Places --no-deadlock --next=grow --length=3 --inv=small
 # An `assert` that fails is no observation. But without it, more could be reached.
 75 Places --next=assertOne --length=3 --observation=reached
-75 Places --next=assertDecided --length=3 --observation=reached
+75 Places --next=assertDecided --length=3 --observation=behind
+0 Places --next=grow --length=3 --observation=behind
 1 Places --next=assertOne --length=2 --observation=reached
 75 Places --next=assertBefore --length=3 --observation=reached
 # From x = 2, the `assert` fails, although no step leaves the inductive invariant.

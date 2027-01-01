@@ -84,7 +84,7 @@ module Places {
   action assertStart = all { assert(1 > 2), init }
 
   // `quint compile` leaves out what nothing uses.
-  action each = any { same, setThere, setMissing, setByMissing, putMissing, setUnused, replaceThere, replaceOutside, sliceAll, sliceNone, sliceOutside, sliceReversed, tailThere, tailEmpty, rangeThere, rangeReversed, grow, assertAfter, assertGuarded, assertOr, assertBefore, assertOne, assertEach, assertMembers, assertSome, assertAny, assertDeep, assertMatch, assertTail, assertNamed, assertCut, assertSize, assertTwice, count, stepBad, assertDecided, assertFilter, assertKept, assertMap, assertGet, assertElement, assertIff, assertIf, assertElse, assertAssigned, assertChosen, assertDrawn, assertUnused, assertFolded, assertMatched, assertChoice, assertCase, assertOnly, assertFold, assertFoldStart, assertBad, assertContains, assertRest, assertLast, assertNoGuard, assertNever, assertStart, all { sure, small, assertInside, assertNot, reached, positive, usesBad, needsBad, typed, asserted, same } }
+  action each = any { same, setThere, setMissing, setByMissing, putMissing, setUnused, replaceThere, replaceOutside, sliceAll, sliceNone, sliceOutside, sliceReversed, tailThere, tailEmpty, rangeThere, rangeReversed, grow, assertAfter, assertGuarded, assertOr, assertBefore, assertOne, assertEach, assertMembers, assertSome, assertAny, assertDeep, assertMatch, assertTail, assertNamed, assertCut, assertSize, assertTwice, count, stepBad, assertDecided, assertFilter, assertKept, assertMap, assertGet, assertElement, assertIff, assertIf, assertElse, assertAssigned, assertChosen, assertDrawn, assertUnused, assertFolded, assertMatched, assertChoice, assertCase, assertOnly, assertFold, assertFoldStart, assertBad, assertContains, assertRest, assertLast, assertNoGuard, assertNever, assertStart, all { sure, small, assertInside, assertNot, reached, behind, positive, usesBad, needsBad, typed, asserted, same } }
 
   val sure = true
   val small = x < 3
@@ -92,6 +92,8 @@ module Places {
   val assertInside = x == 0 or assert(x == 9)
   val assertNot = not(assert(x == 0)) or x == 0
   val reached = x == 9
+  // Only behind the `assert` that fails for x = 2
+  val behind = x == 3
   // A constant with an `assert` that fails: a condition in the invariant, but not in the step
   pure val bad = Set(1, 2).filter(i => assert(i < 2))
   val needsBad = typed and (x == 0 or bad.size() == 1)
