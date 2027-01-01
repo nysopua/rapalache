@@ -675,8 +675,8 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "an observation with a value that is not specified",
         file: "checker",
-        old: "check_once(m, opt, false, true)",
-        new: "check_once(m, opt, false, false)",
+        old: "check_once(m, opt, false, true, false)",
+        new: "check_once(m, opt, false, false, false)",
     },
     Mutant {
         name: "an observation after a step that is not specified",
