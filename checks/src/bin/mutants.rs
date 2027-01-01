@@ -1546,6 +1546,7 @@ const MUTANTS: &[Mutant] = &[
         old: "let known = (std::mem::take(&mut self.constants), std::mem::take(&mut self.apps), std::mem::take(&mut self.as_fun));",
         new: "let known = (self.constants.clone(), self.apps.clone(), self.as_fun.clone());",
     },
+    Mutant {
         name: "the invariants of a file of options are dropped",
         file: "settings",
         old: r#"all.extend(names(k, v)?.iter().map(|n| format!("--{k}={n}")));"#,
