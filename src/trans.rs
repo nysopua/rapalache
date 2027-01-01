@@ -177,12 +177,13 @@ fn possible_then(ts: &[&T]) -> E {
     let Some((t, rest)) = ts.split_first() else { return boolean(true) };
     let then = |first: &[&T]| possible_then(&[first, rest].concat());
     let some = |x: &Rc<str>, s: &E, body: E| {
-        let Ty::Set(ty) = &s.ty else { unreachable!("a quantifier needs a set") };
+        // The elements of {} can have a type that is not known.
+        let ty = if let Ty::Set(ty) = &s.ty { (**ty).clone() } else { s.ty.clone() };
         // Without a need for the value, this does not go through all elements.
         if nonempty(s) && !mentions(&body, &HashSet::from([x.clone()])) {
             return body;
         }
-        op(Ty::Bool, "EXISTS3", vec![name((**ty).clone(), x), name_next(s), body])
+        op(Ty::Bool, "EXISTS3", vec![name(ty, x), name_next(s), body])
     };
     match t {
         T::Cond(e) => and(vec![name_next(e), then(&[])]),

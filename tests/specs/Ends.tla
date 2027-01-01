@@ -29,6 +29,11 @@ Sets == SUBSET (1..20)
 PickNamed == x = 5 /\ x' = 6 /\ \E s \in Sets: n' = IF 1 \in s THEN n ELSE n + 1
 \* Possible from 5. From 0, there is nothing to choose, and nothing reads the value.
 PickNone == x' = 7 /\ \E k \in {i \in {7}: i = x + 2}: n' = n + 1
+\* The same with sets that look as if they always had an element
+PickFun == n' = n + 1 /\ \E f \in [1..2 -> 1..x]: x' = 7
+PickUnion == n' = n + 1 /\ \E k \in (1..x) \cup {}: x' = 7
+PickEmpty == n' = n + 1 /\ ((x = 5 /\ x' = 7) \/ (\E k \in {}: x' = 7) \/ (x = 7 /\ x' = 7))
+PickRange == n' = n + 1 /\ ((x = 5 /\ x' = 7) \/ (\E k \in 1..0: x' = 7) \/ (x = 7 /\ x' = 7))
 \* Too many choices to try all of them
 Many == x < 6 /\ x' = 6 /\ \E i, j \in 1..300: i + j = x /\ n' = i
 \* Not many choices, but much work for each

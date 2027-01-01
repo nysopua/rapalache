@@ -382,6 +382,14 @@
 75 Ends --no-deadlock --length=4 --next=PickNamed --temporal=Moves
 0 Ends --no-deadlock --length=4 --init=Only5 --next=PickNone --temporal=Moves
 75 Ends --no-deadlock --length=4 --next=PickNone --temporal=Moves
+0 Ends --no-deadlock --length=4 --init=Only5 --next=PickUnion --temporal=Gets7
+75 Ends --no-deadlock --length=4 --next=PickUnion --temporal=Gets7
+0 Ends --no-deadlock --length=4 --init=Only5 --next=PickFun --temporal=Gets7
+75 Ends --no-deadlock --length=4 --next=PickFun --temporal=Gets7
+0 Ends --no-deadlock --length=4 --init=Only5 --next=PickEmpty --temporal=Gets7
+75 Ends --no-deadlock --length=4 --next=PickEmpty --temporal=Gets7
+0 Ends --no-deadlock --length=4 --init=Only5 --next=PickRange --temporal=Gets7
+75 Ends --no-deadlock --length=4 --next=PickRange --temporal=Gets7
 # These hold, but whether a step is possible is not known here.
 75 Ends --no-deadlock --length=4 --init=Near5 --next=Work --temporal=Moves
 75 Ends --no-deadlock --length=4 --init=Near5 --next=Many --temporal=Moves

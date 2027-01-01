@@ -553,6 +553,30 @@ const MUTANTS: &[Mutant] = &[
         new: "if !mentions(",
     },
     Mutant {
+        name: "a union has an element even if all its parts are empty",
+        file: "trans",
+        old: "\"SET_UNION2\" => a.iter().any(nonempty),",
+        new: "\"SET_UNION2\" => true,",
+    },
+    Mutant {
+        name: "there is a function even if it has no value to take",
+        file: "trans",
+        old: "\"FUN_SET\" => nonempty(&a[1]),",
+        new: "\"FUN_SET\" => true,",
+    },
+    Mutant {
+        name: "{} has an element",
+        file: "trans",
+        old: "\"SET_ENUM\" => !a.is_empty(),",
+        new: "\"SET_ENUM\" => true,",
+    },
+    Mutant {
+        name: "a..b has an element even if b is less than a",
+        file: "trans",
+        old: "(Ok(a), Ok(b)) if a <= b)",
+        new: "(Ok(a), Ok(b)) if a - 9 <= b)",
+    },
+    Mutant {
         name: "a step is possible whatever its conditions say",
         file: "trans",
         old: "T::Cond(e) => and(vec![name_next(e), then(&[])]),",
