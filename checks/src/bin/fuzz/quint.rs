@@ -1137,17 +1137,17 @@ impl Gen {
     fn placed(&mut self) -> Q {
         let x = Q::Name(self.r.pick(&["x", "x", "y"]).into());
         let (l, m, n) = (|| Q::Name("l".into()), || Q::Name("m".into()), Q::Int(self.r.range(0, 3)));
-        let list = match self.r.range(0, 3) {
-            0 => op("range", vec![x, n]),
-            1 => op("slice", vec![l(), Q::Int(self.r.range(0, 1)), x]),
-            2 => op("replaceAt", vec![l(), x, n]),
+        let list = match self.r.range(0, 4) {
+            0 | 1 => op("range", vec![op("iadd", vec![x, Q::Int(self.r.range(0, 2))]), n]),
+            2 => op("slice", vec![l(), Q::Int(self.r.range(0, 1)), x]),
+            3 => op("replaceAt", vec![l(), x, n]),
             _ => op("tail", vec![op("slice", vec![l(), Q::Int(0), x])]),
         };
         let new = op("set", vec![m(), Q::Name("x".into()), Q::Int(1)]);
         let (a, n) = match self.r.range(0, 4) {
             0 => (op("size", vec![op("keys", vec![new])]), 2),
             1 => (op("get", vec![m(), Q::Name("x".into())]), 2),
-            _ => (op("length", vec![list]), self.r.range(1, 4)),
+            _ => (op("length", vec![list]), self.r.range(1, 3)),
         };
         op(self.r.pick(&["ilt", "ilte"]), vec![a, Q::Int(n)])
     }
@@ -1291,7 +1291,7 @@ impl Gen {
             // A simple step, so that nothing else hides what is wrong with a small invariant
             let small = g.r.chance(0.3);
             if small {
-                let kind = g.r.pick(&[0, 0, 0, 0, 1, 1, 1, 2, 2]);
+                let kind = g.r.pick(&[0, 0, 0, 0, 1, 1, 1, 2, 2, 2]);
                 g.now = Flags { division: kind == 0, asserts: kind == 1, places: kind == 2, ..Flags::default() };
             }
             // A deadlock for one way to round
