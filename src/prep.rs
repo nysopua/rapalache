@@ -40,6 +40,10 @@ pub struct Prep<'a> {
     defs: HashMap<Rc<str>, Rc<Def>>,
     /// Names whose value can differ between two states: variables, and LET definitions that mention one.
     stateful: HashSet<Rc<str>>,
+    /// The names of definitions with an `assert`. It fails where the name is used.
+    pub asserted: HashSet<Rc<str>>,
+    /// The same, for what `quint run` evaluates before the body of the LET, also if nothing uses it
+    pub eager: HashSet<Rc<str>>,
     fresh: usize,
     depth: usize,
     /// The definitions without parameters whose value is the same in all states.
@@ -60,6 +64,17 @@ fn has_choice(e: &Ex) -> bool {
 /// `foldr` of Quint, which Apalache does not have: the operator takes the element first.
 pub const FOLD_RIGHT: &str = "rapalache!FoldRight";
 
+/// `any { a, b }` of Quint: like OR, but each of them can be the first one that is evaluated.
+pub const ANY: &str = "rapalache!Any";
+/// `assert(x)` of Quint. It has the value of x, and it is a mistake in the spec if this is false.
+pub const ASSERT: &str = "rapalache!Assert";
+/// Like `EXCEPT`, `SubSeq` and `Tail`, for the operators of Quint. There, it is a mistake if the place does not exist.
+pub const REPLACE: &str = "rapalache!Replace";
+pub const SLICE: &str = "rapalache!Slice";
+pub const TAIL: &str = "rapalache!Tail";
+/// `range(a, b)` of Quint: whether a <= b, and the sequence
+pub const RANGE: &str = "rapalache!Range";
+
 /// The body of a definition that could not be read. Its only argument says why.
 pub const UNREADABLE: &str = "rapalache!Unreadable";
 
@@ -69,11 +84,22 @@ pub const MUST_CHANGE: &str = "NO_STUTTER";
 
 const MAX_DEPTH: usize = 2_000;
 
+/// The name of the value of a `match` starts with this.
+pub const MATCHED: &str = "match!";
+
 pub fn mentions(e: &Ex, names: &HashSet<Rc<str>>) -> bool {
     match &e.k {
         K::Name(n) => names.contains(n),
         K::Op(_, a) => a.iter().any(|x| mentions(x, names)),
         K::Let(ds, b) => mentions(b, names) || ds.iter().any(|d| mentions(&d.body, names)),
+        _ => false,
+    }
+}
+
+pub fn has_assert(e: &Ex) -> bool {
+    match &e.k {
+        K::Op(o, a) => &**o == ASSERT || a.iter().any(|x| has_assert(x)),
+        K::Let(ds, b) => has_assert(b) || ds.iter().any(|d| has_assert(&d.body)),
         _ => false,
     }
 }
@@ -109,6 +135,8 @@ impl<'a> Prep<'a> {
             module,
             defs: module.defs.iter().map(|d| (d.name.clone(), d.clone())).collect(),
             stateful: module.vars.iter().cloned().collect(),
+            asserted: HashSet::new(),
+            eager: HashSet::new(),
             fresh: 0,
             depth: 0,
             constant: HashMap::new(),
@@ -164,6 +192,10 @@ impl<'a> Prep<'a> {
         self.fresh += 1;
         let base = base.split('$').next().unwrap_or(base);
         format!("{base}${}", self.fresh).into()
+    }
+
+    fn may_assert(&self, e: &Ex) -> bool {
+        has_assert(e) || mentions(e, &self.asserted)
     }
 
     fn mentions_state(&self, e: &Ex) -> bool {
@@ -262,13 +294,17 @@ impl<'a> Prep<'a> {
                 self.as_operator(a, env)?
             } else {
                 let a = self.go(a, env)?;
+                let first = self.may_assert(&a);
+                if first && has_prime(&a) {
+                    return unsupported(format!("an action with an assert as an argument of {}", d.name));
+                }
                 // A large argument is computed once. A Boolean one stays in place, since it can be an action.
                 let atom = !matches!(a.k, K::Op(..) | K::Let(..));
-                if atom || a.ty == Ty::Bool || has_prime(&a) {
+                if !first && (atom || a.ty == Ty::Bool || has_prime(&a)) {
                     Sub::Ex(a)
                 } else {
                     let n = self.fresh(p);
-                    Sub::Ex(self.share(n, a, &mut shared))
+                    Sub::Ex(self.share(n, a, first, &mut shared))
                 }
             };
             inner = bind(&inner, p.clone(), sub);
@@ -277,10 +313,13 @@ impl<'a> Prep<'a> {
         Ok(if shared.is_empty() { body } else { mk(ty.clone(), K::Let(shared, body)) })
     }
 
-    /// Gives `value` a name in `defs`, and returns the name.
-    fn share(&mut self, n: Rc<str>, value: E, defs: &mut Vec<Rc<Def>>) -> E {
+    /// Gives `value` a name in `defs`, and returns the name. `first`: does `quint run` evaluate it before the body?
+    fn share(&mut self, n: Rc<str>, value: E, first: bool, defs: &mut Vec<Rc<Def>>) -> E {
         if self.mentions_state(&value) {
             self.stateful.insert(n.clone());
+        }
+        if self.may_assert(&value) {
+            if first { &mut self.eager } else { &mut self.asserted }.insert(n.clone());
         }
         let r = name(value.ty.clone(), &n);
         defs.push(Rc::new(Def { name: n, params: vec![], body: value, recursive: false }));
@@ -333,11 +372,12 @@ impl<'a> Prep<'a> {
                         let v = self.apply_def(d, &env)?;
                         // Boolean definitions stay in place: they can be actions, or have quantifiers that need a witness.
                         let atom = !matches!(v.k, K::Op(..) | K::Let(..));
-                        if atom || v.ty == Ty::Bool || has_prime(&v) {
+                        let first = d.name.starts_with(MATCHED) && self.may_assert(&v);
+                        if !first && (atom || v.ty == Ty::Bool || has_prime(&v)) {
                             Sub::Ex(v)
                         } else {
                             let n = self.fresh(&d.name);
-                            Sub::Ex(self.share(n, v, &mut kept))
+                            Sub::Ex(self.share(n, v, first, &mut kept))
                         }
                     } else {
                         Sub::Op(d.clone(), env.clone())

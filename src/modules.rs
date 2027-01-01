@@ -4,8 +4,10 @@
 //! CONSTANTS that only another module sets. Which one is meant cannot be known. So all of them are checked, and it is
 //! only "no error" if none of them has one.
 
+use crate::linked::Linked;
 use rapalache::checker::{check, Options, Outcome};
 use rapalache::ir::{self, Def, Error, Module};
+use std::cell::LazyCell;
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::Command;
@@ -48,6 +50,12 @@ pub struct Report {
     /// Modules after a violation or an observation, which ends the search.
     pub left: Vec<String>,
 }
+
+/// The recursion follows the depth of the spec, so a thread needs more stack than the 8 MB of the main thread.
+pub const STACK: usize = 1 << 30;
+
+/// What `quint typecheck` says about the file, once somebody asks for it.
+type Typechecked<'a> = LazyCell<Result<Linked, String>, Box<dyn FnOnce() -> Result<Linked, String> + 'a>>;
 
 enum Tried {
     Checked(Checked),
@@ -102,26 +110,29 @@ fn observations(m: &mut Module, count: usize) -> Result<Vec<String>, Error> {
     Ok(names)
 }
 
-/// The modules that the file itself defines, without those that it imports from other files.
-fn modules(file: &str) -> Result<Vec<String>, String> {
+/// Runs a command of `quint` that writes files, each for one of these options, and reads them.
+fn written<const N: usize>(command: &str, options: [&str; N], file: &str) -> Result<[serde_json::Value; N], String> {
     // A new directory, so that nobody else can have put something into it.
     let time = std::time::UNIX_EPOCH.elapsed().map_or(0, |t| t.as_nanos());
-    let dir = std::env::temp_dir().join(format!("rapalache-parse-{}-{time}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("rapalache-{command}-{}-{time}", std::process::id()));
     std::fs::create_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let (out, map) = (dir.join("out.json"), dir.join("map.json"));
-    let args = [
-        "parse".into(),
-        format!("--out={}", out.display()),
-        format!("--source-map={}", map.display()),
-        file.to_string(),
-    ];
-    let read = |p: &Path| -> Result<serde_json::Value, String> {
-        let s = std::fs::read_to_string(p).map_err(|e| format!("quint parse wrote no {}: {e}", p.display()))?;
+    let place = |o: &str| dir.join(format!("{}.json", o.trim_start_matches('-')));
+    let mut args = vec![command.to_string()];
+    args.extend(options.iter().map(|o| format!("{o}={}", place(o).display())));
+    args.push(file.to_string());
+    let read = |o: &str| -> Result<serde_json::Value, String> {
+        let p = place(o);
+        let s = std::fs::read_to_string(&p).map_err(|e| format!("quint {command} wrote no {}: {e}", p.display()))?;
         ir::json(&s).map_err(|e| format!("{}: {e}", p.display()))
     };
-    let r = quint(&args).and_then(|_| Ok((read(&out)?, read(&map)?)));
+    let r = quint(&args).and_then(|_| options.iter().map(|o| read(o)).collect::<Result<Vec<_>, _>>());
     let _ = std::fs::remove_dir_all(&dir);
-    let (parsed, map) = r?;
+    r.map(|all| all.try_into().expect("one file for each option"))
+}
+
+/// The modules that the file itself defines, without those that it imports from other files.
+fn modules(file: &str) -> Result<Vec<String>, String> {
+    let [parsed, map] = written("parse", ["--out", "--source-map"], file)?;
     let real = |p: &str| std::fs::canonicalize(p).ok();
     let mut found = vec![];
     for m in parsed["modules"].as_array().ok_or("quint parse gave no modules")? {
@@ -202,7 +213,7 @@ fn declarations(json: &str) -> Result<HashMap<String, serde_json::Value>, Error>
 
 /// Checks a module with `init` and `step`, or with `Init` and `Next` if it does not have both of them.
 /// `usual` says that everybody expects this module, so that only other names are worth a message.
-fn try_module(s: &Spec, module: &str, usual: bool, opt: &Options) -> Tried {
+fn try_module(s: &Spec, module: &str, usual: bool, opt: &Options, linked: &Typechecked) -> Tried {
     let skipped = |why: String, error| Tried::Skipped(Skipped { module: module.into(), why, error });
     let mut missing: Vec<String> = vec![];
     let mut first = None;
@@ -241,7 +252,7 @@ fn try_module(s: &Spec, module: &str, usual: bool, opt: &Options) -> Tried {
                             let no: Vec<&str> = no.iter().map(|x| &***x).collect();
                             println!("Not searched for in module {module}, which does not have all of its names: {}", no.join(", "));
                             let yes = yes.into_iter().cloned().collect();
-                            return try_module(s, module, usual, &Options { observe: yes, ..opt.clone() });
+                            return try_module(s, module, usual, &Options { observe: yes, ..opt.clone() }, linked);
                         }
                     }
                     return skipped(format!("quint finds no {x}"), Error::Input(e));
@@ -258,6 +269,17 @@ fn try_module(s: &Spec, module: &str, usual: bool, opt: &Options) -> Tried {
         let mut m = match m {
             Ok(m) => m,
             Err(e) => return checked(true, Err(e)),
+        };
+        let linked = match &**linked {
+            Ok(l) => l,
+            Err(e) => return checked(true, Err(Error::Input(e.clone()))),
+        };
+        if let Err(e) = linked.mixed_up(module) {
+            return checked(true, Err(e));
+        }
+        let unknown = match linked.assumes(module, opt) {
+            Err(e @ Error::Input(_)) => return checked(true, Err(e)),
+            r => r.err(),
         };
         // `quint compile` gives these names to what it was told to check.
         let mut o = Options { init: "q::init".into(), next: "q::step".into(), inv: vec![], temporal: vec![], ..opt.clone() };
@@ -292,6 +314,10 @@ fn try_module(s: &Spec, module: &str, usual: bool, opt: &Options) -> Tried {
                 }
                 skipped(format!("no value for the constants {}", used.join(", ")), e)
             }
+            // A violation is real. Without one, all depends on the values of the constants being right.
+            Ok(Outcome::NoError | Outcome::TooShort(_) | Outcome::Inductive | Outcome::Observed(..)) if unknown.is_some() => {
+                checked(properties, Err(unknown.unwrap()))
+            }
             r => checked(properties, r),
         };
     }
@@ -302,6 +328,16 @@ fn try_module(s: &Spec, module: &str, usual: bool, opt: &Options) -> Tried {
 /// Checks the module of `--main`. Without it, this is the only module of the file, or the one with the name of the file,
 /// as `quint` does it. If there is no such module in the file, or nothing to check in it, all others are checked.
 pub fn check_file(s: &Spec, opt: &Options) -> Result<Report, String> {
+    std::thread::scope(|threads| {
+        // It takes as long as `quint compile`, so it runs beside it.
+        let typecheck = || written("typecheck", ["--out"], &s.file).and_then(|[j]| Linked::new(j));
+        let typecheck = std::thread::Builder::new().stack_size(STACK).spawn_scoped(threads, typecheck).map_err(|e| e.to_string())?;
+        let wait = move || typecheck.join().unwrap_or_else(|_| Err("cannot read the output of quint typecheck".into()));
+        check_modules(s, opt, &LazyCell::new(Box::new(wait)))
+    })
+}
+
+fn check_modules(s: &Spec, opt: &Options, linked: &Typechecked) -> Result<Report, String> {
     let mut r = Report { checked: vec![], skipped: vec![], left: vec![] };
     let mut own = if s.main.is_some() { vec![] } else { modules(&s.file)? };
     let stem = Path::new(&s.file).file_name().and_then(|n| n.to_str()).unwrap_or("");
@@ -316,7 +352,7 @@ pub fn check_file(s: &Spec, opt: &Options) -> Result<Report, String> {
     let mut opt = opt.clone();
     if let Some(main) = main {
         own.retain(|m| *m != main);
-        match try_module(s, &main, true, &opt) {
+        match try_module(s, &main, true, &opt, linked) {
             Tried::Checked(c) => {
                 let found = matches!(c.result, Ok(Outcome::Observed(..)));
                 opt.observe.retain(|x| !c.observe.contains(x));
@@ -330,7 +366,7 @@ pub fn check_file(s: &Spec, opt: &Options) -> Result<Report, String> {
     }
     let mut rest = own.into_iter();
     for m in rest.by_ref() {
-        match try_module(s, &m, false, &opt) {
+        match try_module(s, &m, false, &opt, linked) {
             Tried::Skipped(x) => r.skipped.push(x),
             Tried::Checked(c) => {
                 let stop = matches!(c.result, Ok(Outcome::Violation(..) | Outcome::Deadlock(_) | Outcome::Observed(..)));

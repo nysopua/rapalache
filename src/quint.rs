@@ -2,7 +2,7 @@
 //! The translation is the one of Apalache (`Quint.scala`).
 
 use crate::ir::*;
-use crate::prep::{FOLD_RIGHT, UNREADABLE};
+use crate::prep::{ANY, ASSERT, FOLD_RIGHT, MATCHED, RANGE, REPLACE, SLICE, TAIL, UNREADABLE};
 use serde_json::Value as J;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -78,7 +78,8 @@ fn same(o: &str) -> Option<&'static str> {
         "implies" => "IMPLIES",
         "not" | "fail" => "NOT",
         "and" | "actionAll" => "AND",
-        "or" | "actionAny" => "OR",
+        "or" => "OR",
+        "actionAny" => ANY,
         "iadd" => "PLUS",
         "isub" => "MINUS",
         "imul" => "MULT",
@@ -107,7 +108,7 @@ fn same(o: &str) -> Option<&'static str> {
         "append" => "Sequences!Append",
         "concat" => "Sequences!Concat",
         "head" => "Sequences!Head",
-        "tail" => "Sequences!Tail",
+        "tail" => TAIL,
         "length" => "Sequences!Len",
         "tuples" => "SET_TIMES",
         "item" | "field" | "get" => "FUN_APP",
@@ -145,7 +146,7 @@ fn binder(o: &str) -> Option<(&'static str, bool)> {
 fn is_boolean(o: &str) -> bool {
     matches!(
         o,
-        "EQ" | "NE" | "EQUIV" | "IMPLIES" | "NOT" | "AND" | "OR" | "LT" | "GT" | "LE" | "GE" | "SET_IN" | "SET_NOT_IN"
+        "EQ" | "NE" | "EQUIV" | "IMPLIES" | "NOT" | "AND" | "OR" | ANY | "LT" | "GT" | "LE" | "GE" | "SET_IN" | "SET_NOT_IN"
             | "SET_SUBSET_EQ" | "FiniteSets!IsFiniteSet" | "EXISTS3" | "FORALL3" | "STUTTER" | "NO_STUTTER" | "GLOBALLY" | "EVENTUALLY" | "LEADS_TO" | "WEAK_FAIRNESS"
             | "STRONG_FAIRNESS" | "ENABLED"
     )
@@ -296,19 +297,19 @@ impl Reader<'_> {
             ("foldr", [s, z, f]) => Ok(op(t, FOLD_RIGHT, vec![self.operator(f)?, self.ex(z)?, self.ex(s)?])),
             ("select", [s, f]) => Ok(op(t, "Sequences!SelectSeq", vec![self.ex(s)?, self.operator(f)?])),
             ("setBy", [m, k, f]) => {
-                // LET m == ... IN [m EXCEPT ![k] = f(m[k])]
+                // LET m == ... IN Replace(m, k, f(m[k]))
                 let (m, k) = (self.ex(m)?, self.ex(k)?);
                 let v = if let Ty::Fun(_, v) = &t { (**v).clone() } else { Ty::Other("value".into()) };
                 let n = format!("map_{}", Self::id(j));
                 let m2 = name(t.clone(), &n);
                 let new = self.call(f, v.clone(), vec![op(v, "FUN_APP", vec![m2.clone(), k.clone()])])?;
                 let path = op(Ty::Tup(vec![k.ty.clone()]), "TUPLE", vec![k]);
-                let body = op(t.clone(), "EXCEPT", vec![m2, path, new]);
+                let body = op(t.clone(), REPLACE, vec![m2, path, new]);
                 Ok(mk(t, K::Let(vec![def(&n, vec![], m)], body)))
             }
             ("matchVariant", [v, cases @ ..]) => {
                 let v = self.ex(v)?;
-                let n = format!("match_{}", Self::id(j));
+                let n = format!("{MATCHED}{}", Self::id(j));
                 let x = name(v.ty.clone(), &n);
                 let (mut arms, mut other) = (vec![], None);
                 for c in cases.chunks(2) {
@@ -360,8 +361,8 @@ impl Reader<'_> {
             K::Int(s) if s.parse::<i32>().is_ok() => int(s.parse::<i64>().unwrap() + 1),
             _ => op(Ty::Int, "PLUS", vec![x.clone(), int(1)]),
         };
-        let except = |f: &E, k: E, v: &E| {
-            op(t.clone(), "EXCEPT", vec![f.clone(), op(Ty::Tup(vec![k.ty.clone()]), "TUPLE", vec![k]), v.clone()])
+        let except = |o: &str, f: &E, k: E, v: &E| {
+            op(t.clone(), o, vec![f.clone(), op(Ty::Tup(vec![k.ty.clone()]), "TUPLE", vec![k]), v.clone()])
         };
         Ok(match (o, &a[..]) {
             ("Tup", _) => op(t, "TUPLE", a),
@@ -369,15 +370,16 @@ impl Reader<'_> {
             ("assign", [x, v]) => {
                 op(Ty::Bool, "Apalache!:=", vec![op(x.ty.clone(), "PRIME", vec![x.clone()]), v.clone()])
             }
-            ("assert", [x]) => x.clone(),
+            ("assert", _) => op(Ty::Bool, ASSERT, a),
             ("q::debug", [_, x]) => x.clone(),
             ("chooseSome" | "getOnlyElement", [s]) => {
                 op(t.clone(), "CHOOSE3", vec![name(t, "some"), s.clone(), boolean(true)])
             }
             ("nth", [s, i]) => op(t, "FUN_APP", vec![s.clone(), plus1(i)]),
-            ("replaceAt", [s, i, x]) => except(s, plus1(i), x),
-            ("slice", [s, i, j]) => op(t, "Sequences!SubSeq", vec![s.clone(), plus1(i), j.clone()]),
-            ("with" | "set", [f, k, v]) => except(f, k.clone(), v),
+            ("replaceAt", [s, i, x]) => except(REPLACE, s, plus1(i), x),
+            ("slice", [s, i, j]) => op(t, SLICE, vec![s.clone(), plus1(i), j.clone()]),
+            ("with", [f, k, v]) => except("EXCEPT", f, k.clone(), v),
+            ("set", [f, k, v]) => except(REPLACE, f, k.clone(), v),
             ("indices", [s]) => {
                 let i = name(Ty::Int, "index");
                 let dom = op(t.clone(), "DOMAIN", vec![s.clone()]);
@@ -389,7 +391,9 @@ impl Reader<'_> {
                 let x = op(Ty::Int, "MINUS", vec![op(Ty::Int, "PLUS", vec![lo.clone(), i]), int(1)]);
                 let oper = Ty::Other("oper".into());
                 let f = mk(oper.clone(), K::Let(vec![def("at", vec![("index".into(), 0)], x)], name(oper, "at")));
-                op(t, "Apalache!MkSeq", vec![op(Ty::Int, "MINUS", vec![hi.clone(), lo.clone()]), f])
+                let n = op(Ty::Int, "MINUS", vec![hi.clone(), lo.clone()]);
+                // Quint does not say what it is if hi < lo.
+                op(t.clone(), RANGE, vec![op(Ty::Bool, "LE", vec![lo.clone(), hi.clone()]), op(t, "Apalache!MkSeq", vec![n, f])])
             }
             ("Map", _) => {
                 let pairs = match &t {

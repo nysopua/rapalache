@@ -154,6 +154,7 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
         Ok(x) => x,
         Err(Stop::TooLarge) => return ("too large".into(), None),
         Err(Stop::Unspecified | Stop::Outside) => return ("unspecified".into(), None),
+        Err(Stop::Assert) => unreachable!("only the steps of `search` have an assert"),
     };
     let json = ir::module(&spec, obs.as_ref()).to_string();
     let (file, itf) = (dir.join(format!("{seed}.json")), dir.join(format!("{seed}.itf.json")));
@@ -170,7 +171,7 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
         Answer::Ok => "ok",
         Answer::Undecided => "undecided",
         Answer::Empty => "empty",
-        Answer::Violation(_) => "violation",
+        Answer::Violation(_) | Answer::Fails(_) => "violation",
         Answer::Deadlock(_) => "deadlock",
         Answer::NotAtStart => "not at the start",
         Answer::NotKept => "not kept",
@@ -209,17 +210,18 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
         let missed = match (got, want) {
             ("unsupported" | "unknown", _) | ("empty", Answer::Empty) => false,
             // An observation has to be reached for each meaning.
-            ("violation", w) if obs.is_some() => match (w, search::replay(&spec, &trace(&spec, &itf).0, None, true)) {
+            ("violation", w) if obs.is_some() => match (w, search::replay(&spec, &trace(&spec, &itf).0, None, true, false)) {
                 (Answer::Violation(n), Ok(None)) => steps() < n,
+                (Answer::Fails(n), Ok(None)) => steps() <= n,
                 (_, Ok(None)) => true,
                 (_, wrong) => wrong.is_ok(),
             },
             ("violation" | "not at the start" | "not kept" | "not implied", _) => false,
-            ("ok", Answer::Violation(_) | Answer::Undecided) | ("empty" | "failed", _) => true,
+            ("ok", Answer::Violation(_) | Answer::Fails(_) | Answer::Undecided) | ("empty" | "failed", _) => true,
             ("ok", Answer::NotAtStart | Answer::NotKept | Answer::NotImplied) => true,
             ("deadlock", Answer::Deadlock(n)) => steps() < n,
             // It may only be sure of the deadlock, and not of an earlier violation.
-            ("deadlock", Answer::Violation(n)) => steps() < n,
+            ("deadlock", Answer::Violation(n) | Answer::Fails(n)) => steps() < n,
             ("deadlock", Answer::Ok | Answer::Undecided) => true,
             _ => false,
         };
@@ -247,16 +249,22 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
         }
     } else if got == "violation" || got == "deadlock" {
         let (t, back) = trace(&spec, &itf);
+        let assert = says("an assert fails");
+        if assert {
+            result += " of an assert";
+        }
         // Apalache only finds violations of temporal properties that have a loop.
         before_loop = spec.prop.is_some() && got == "violation" && back.is_none();
         if back.is_some() {
             result += " with a loop";
         }
-        match search::replay(&spec, &t, back, got == "violation") {
+        match search::replay(&spec, &t, back, got == "violation", assert) {
             Ok(x) => bad = x,
             Err(_) => result = "unspecified".into(),
         }
-        if let (None, Answer::Violation(steps) | Answer::Deadlock(steps)) = (&bad, want) {
+        if let (None, Answer::Violation(steps) | Answer::Fails(steps) | Answer::Deadlock(steps)) = (&bad, want) {
+            // In the same step, another action can lead to a state that violates the invariant.
+            let steps = steps + (matches!(want, Answer::Fails(_)) && !assert) as usize;
             // The one that rapalache takes for an observation can be longer, if a shorter one needs a value that TLA+ does not specify.
             if t.len() < steps + 1 || t.len() > steps + 1 && obs.is_none() {
                 bad = Some(format!("the shortest error is after {steps} steps, the trace has {}", t.len() - 1));

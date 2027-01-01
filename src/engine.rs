@@ -9,7 +9,7 @@
 //! constrain the solver by accident.
 
 use crate::ir::*;
-use crate::prep::FOLD_RIGHT;
+use crate::prep::{has_assert, mentions, ANY, ASSERT, FOLD_RIGHT, RANGE, REPLACE, SLICE, TAIL};
 use crate::trans::ONE_ARM;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
@@ -53,8 +53,8 @@ enum Slot {
     /// With the condition under which it is vague
     Cell(Id, Bool),
     /// A LET definition, which is translated when it is first used.
-    /// With the result goes the condition under which it is vague (see `Engine::vague`).
-    Lazy(E, Env, OnceCell<(Id, Bool)>),
+    /// With the result goes the condition under which it is vague (see `Engine::vague`). The last one is for `Engine::fails`.
+    Lazy(E, Env, OnceCell<(Id, Bool)>, OnceCell<Bool>),
 }
 pub struct Bind {
     name: Rc<str>,
@@ -73,25 +73,30 @@ pub fn bind_vague(env: &Env, name: &Rc<str>, id: Id, vague: Bool) -> Env {
 pub fn bind_defs(env: &Env, defs: &[Rc<Def>]) -> Env {
     let mut env = env.clone();
     for d in defs {
-        let slot = Slot::Lazy(d.body.clone(), env.clone(), OnceCell::new());
+        let slot = Slot::Lazy(d.body.clone(), env.clone(), OnceCell::new(), OnceCell::new());
         env = Some(Rc::new(Bind { name: d.name.clone(), slot, next: env }));
     }
     env
 }
 
-/// The expression of a LET definition, and what it can see.
-fn definition(env: &Env, name: &str) -> Option<(E, Env)> {
+/// The place of a LET definition.
+fn slot<'a>(env: &'a Env, name: &str) -> Option<&'a Slot> {
     let mut e = env;
     while let Some(b) = e {
         if &*b.name == name {
-            return match &b.slot {
-                Slot::Lazy(x, env, _) => Some((x.clone(), env.clone())),
-                Slot::Cell(..) => None,
-            };
+            return Some(&b.slot);
         }
         e = &b.next;
     }
     None
+}
+
+/// The expression of a LET definition, and what it can see.
+fn definition(env: &Env, name: &str) -> Option<(E, Env)> {
+    match slot(env, name)? {
+        Slot::Lazy(x, env, ..) => Some((x.clone(), env.clone())),
+        Slot::Cell(..) => None,
+    }
 }
 
 /// How many elements of `Engine::pool` there are for each type. More of them find more violations, but take more time.
@@ -152,6 +157,12 @@ pub struct Engine {
     /// Makes each value vague that TLA+ does not specify, also a number. What holds and is not vague then holds for all meanings
     /// of the spec, while otherwise a violation is one for some meaning.
     pub strict: bool,
+    /// The definitions with an `assert`, see `Prep::asserted`
+    pub asserted: HashSet<Rc<str>>,
+    /// See `Prep::eager`
+    pub eager: HashSet<Rc<str>>,
+    /// Takes an `assert` for the condition in it.
+    pub trust: bool,
     /// Whether there was such a value that can matter.
     pub guessed: bool,
     /// When a range or a sequence does not have elements that it must have, since nothing limits its length. This is not one of
@@ -287,6 +298,10 @@ impl Engine {
         let r = f(self);
         let vague = self.end_watch(before);
         Ok((r?, vague))
+    }
+    /// For a change of `trust`, since what was vague about a constant depends on it.
+    pub fn forget_constants(&mut self) {
+        self.constants.clear();
     }
     pub fn start_watch(&mut self) -> Vec<Bool> {
         std::mem::take(&mut self.vague)
@@ -1684,7 +1699,7 @@ impl Engine {
                         self.note(v.clone());
                         Ok(*id)
                     }
-                    Slot::Lazy(x, env, cache) => {
+                    Slot::Lazy(x, env, cache, _) => {
                         if cache.get().is_none() {
                             let r = self.watch(|e| e.eval(x, env))?;
                             let _ = cache.set(r);
@@ -1838,16 +1853,20 @@ impl Engine {
                 };
                 self.add_set(ids.into_iter().map(|i| (i, t(true))))
             }
-            ("EXCEPT", _) => {
+            ("EXCEPT" | REPLACE, _) => {
                 let mut f = self.eval(&a[0], env)?;
                 for p in a[1..].chunks(2) {
                     let Some(("TUPLE", path)) = p[0].as_op() else { return unsupported("this form of EXCEPT") };
                     let (v, vague) = self.watch(|e| e.eval(&p[1], env))?;
                     // Outside of the domain, EXCEPT changes nothing. So in [f EXCEPT ![k] = f[k] + 1], f[k] matters only inside.
-                    if let (V::Fun(ps), false) = (self.cell(f).clone(), vague.as_bool() == Some(false)) {
+                    if o == REPLACE {
+                        // For Quint, it is a mistake to change what is not there.
                         let k = self.eval(&path[0], env)?;
-                        let own = self.add_set(ps.into_iter().map(|p| (p.0, p.2)));
-                        let inside = self.member(k, own)?;
+                        let inside = self.has_place(f, k)?;
+                        self.note(or([not(&inside), vague]));
+                    } else if let (V::Fun(_), false) = (self.cell(f), vague.as_bool() == Some(false)) {
+                        let k = self.eval(&path[0], env)?;
+                        let inside = self.has_place(f, k)?;
                         self.note(and([inside, vague]));
                     } else {
                         self.note(vague);
@@ -1905,19 +1924,30 @@ impl Engine {
                 let (s, one) = (self.eval(s, env)?, self.int(1));
                 self.apply(s, one, &e.ty)?
             }
-            ("Sequences!Tail", [s]) => {
+            ("Sequences!Tail" | TAIL, [s]) => {
                 let s = self.eval(s, env)?;
                 let n = self.sequence(s)?.1;
-                self.guess(eq_int(&n, &Int::from_i64(0)));
+                let empty = eq_int(&n, &Int::from_i64(0));
+                if o == TAIL { self.note(empty) } else { self.guess(empty) }
                 self.slice(s, &Int::from_i64(1), &n)?
             }
-            ("Sequences!SubSeq", [s, x, y]) => {
+            (RANGE, [fine, s]) => {
+                let fine = self.holds(fine, env, false, false)?;
+                self.note(not(&fine));
+                self.eval(s, env)?
+            }
+            ("Sequences!SubSeq" | SLICE, [s, x, y]) => {
                 let (s, x, y) = (self.eval(s, env)?, self.integer(x, env)?, self.integer(y, env)?);
                 let x = self.arith("MINUS", &x, &Int::from_i64(1))?;
                 let n = self.sequence(s)?.1;
                 let outside = or([self.compare("LT", &x, &Int::from_i64(0)), self.compare("GT", &y, &n)]);
-                let some = self.compare("LT", &x, &y);
-                self.guess(and([some, outside]));
+                if o == SLICE {
+                    let reversed = self.compare("GT", &x, &y);
+                    self.note(or([reversed, outside]));
+                } else {
+                    let some = self.compare("LT", &x, &y);
+                    self.guess(and([some, outside]));
+                }
                 self.slice(s, &x, &y)?
             }
             ("Sequences!SelectSeq", [x, p, s]) => {
@@ -2205,6 +2235,123 @@ impl Engine {
         }
     }
 
+    /// Is `k` in the domain of a function or a sequence?
+    fn has_place(&mut self, f: Id, k: Id) -> Res<Bool> {
+        match (self.cell(f).clone(), self.cell(k).clone()) {
+            (V::Fun(ps), _) => {
+                let own = self.add_set(ps.into_iter().map(|p| (p.0, p.2)));
+                self.member(k, own)
+            }
+            (V::Seq(_, n), V::I(i)) => {
+                Ok(and([self.compare("GE", &i, &Int::from_i64(1)), self.compare("LE", &i, &n)]))
+            }
+            _ => input(format!("{} has no such place", self.kind(f))),
+        }
+    }
+
+    /// When does an `assert` in `e` fail, if the parts of `e` are evaluated in their order, as `quint run` does it?
+    pub fn fails(&mut self, e: &E, env: &Env) -> Res<Bool> {
+        if !self.may_assert(e) {
+            return Ok(t(false));
+        }
+        let (o, a) = match &e.k {
+            K::Let(ds, b) => {
+                let env = bind_defs(env, ds);
+                let (first, b) = (self.fails_first(ds, &env)?, self.fails(b, &env)?);
+                return Ok(or([first, b]));
+            }
+            K::Op(o, a) => (&**o, &a[..]),
+            // A definition is evaluated where it is used.
+            K::Name(n) => match slot(env, n) {
+                Some(Slot::Lazy(d, env, _, known)) => {
+                    if known.get().is_none() {
+                        let _ = known.set(self.fails(d, env)?);
+                    }
+                    return Ok(known.get().unwrap().clone());
+                }
+                _ => return Ok(t(false)),
+            },
+            _ => return Ok(t(false)),
+        };
+        match (o, a) {
+            (ASSERT, [x]) => {
+                let inner = self.fails(x, env)?;
+                let bad = self.holds(x, env, true, false)?;
+                Ok(or([inner, bad]))
+            }
+            ("AND" | "OR" | "IMPLIES", _) => {
+                let (mut all, mut before) = (vec![], t(true));
+                for (i, x) in a.iter().enumerate() {
+                    let f = self.fails(x, env)?;
+                    all.push(and([before.clone(), f]));
+                    // The next part counts if this one does not decide the result.
+                    let go_on = self.holds(x, env, o == "OR" || (o == "IMPLIES" && i > 0), false)?;
+                    before = and([before, go_on]);
+                }
+                Ok(or(all))
+            }
+            ("IF_THEN_ELSE", [c, x, y]) => {
+                let (f, g) = (self.fails(c, env)?, self.holds(c, env, false, false)?);
+                let (x, y) = (self.fails(x, env)?, self.fails(y, env)?);
+                Ok(or([f, and([g.clone(), x]), and([not(&g), y])]))
+            }
+            // From `match`. The guards only compare tags.
+            ("CASE" | "CASE_OTHER", _) => {
+                let (arms, other) = if o == "CASE" { (a, None) } else { (&a[1..], Some(&a[0])) };
+                let (mut all, mut before) = (vec![], t(true));
+                for p in arms.chunks(2) {
+                    let (g, f) = (self.holds(&p[0], env, false, false)?, self.fails(&p[1], env)?);
+                    all.push(and([before.clone(), g.clone(), f]));
+                    before = and([before, not(&g)]);
+                }
+                if let Some(x) = other {
+                    all.push(and([before, self.fails(x, env)?]));
+                }
+                Ok(or(all))
+            }
+            ("constant", [x]) => self.fails(x, &None),
+            ("EXISTS3" | "FORALL3" | "SET_FILTER" | "CHOOSE3", [x, s, p]) => self.fails_for(&[x, s], p, env),
+            ("SET_MAP" | "FUN_CTOR", [p, sets @ ..]) => self.fails_for(&sets.iter().collect::<Vec<_>>(), p, env),
+            ("Apalache!ApaFoldSet" | "Apalache!ApaFoldSeqLeft" | FOLD_RIGHT | "Apalache!Repeat", [_, _, body, rest @ ..])
+            | ("Apalache!MkSeq" | "Sequences!SelectSeq", [_, body, rest @ ..]) => {
+                if self.may_assert(body) {
+                    return unsupported("an assert inside of a fold, or of select for a list");
+                }
+                Ok(or(rest.iter().map(|x| self.fails(x, env)).collect::<Res<Vec<_>>>()?))
+            }
+            // All arguments are evaluated. For `any`, each of them can be the first one.
+            _ => Ok(or(a.iter().map(|x| self.fails(x, env)).collect::<Res<Vec<_>>>()?)),
+        }
+    }
+
+    /// `fails` for the definitions that `quint run` evaluates before the body of the LET. They are in `env` already.
+    pub fn fails_first(&mut self, defs: &[Rc<Def>], env: &Env) -> Res<Bool> {
+        let first: Vec<_> = defs.iter().filter(|d| self.eager.contains(&d.name)).collect();
+        let all = first.iter().map(|d| match slot(env, &d.name) {
+            Some(Slot::Lazy(x, env, ..)) => self.fails(x, env),
+            _ => unreachable!("a definition of this LET"),
+        });
+        Ok(or(all.collect::<Res<Vec<_>>>()?))
+    }
+
+    /// `fails` for a body that is evaluated for each element. `sets` has the name and the set for each of them.
+    fn fails_for(&mut self, sets: &[&E], body: &E, env: &Env) -> Res<Bool> {
+        let [x, s, rest @ ..] = sets else { return self.fails(body, env) };
+        let mut all = vec![self.fails(s, env)?];
+        if self.may_assert(body) || rest.iter().any(|x| self.may_assert(x)) {
+            let s = self.eval(s, env)?;
+            for (c, g) in self.elems(s)? {
+                let f = self.fails_for(rest, body, &bind(env, x.as_name().unwrap(), c))?;
+                all.push(and([g, f]));
+            }
+        }
+        Ok(or(all))
+    }
+
+    fn may_assert(&self, e: &E) -> bool {
+        has_assert(e) || mentions(e, &self.asserted)
+    }
+
     /// `[f EXCEPT ![path] = v]`
     fn update(&mut self, f: Id, path: &[E], v: Id, env: &Env) -> Res<Id> {
         let Some((i, rest)) = path.split_first() else { return Ok(v) };
@@ -2284,9 +2431,16 @@ impl Engine {
         };
         let atom = match (o, a) {
             ("AND", _) => return parts(self, true, &a.iter().map(|x| (x, false)).collect::<Vec<_>>()),
-            ("OR", _) => return parts(self, false, &a.iter().map(|x| (x, false)).collect::<Vec<_>>()),
+            ("OR" | ANY, _) => return parts(self, false, &a.iter().map(|x| (x, false)).collect::<Vec<_>>()),
             ("IMPLIES", [x, y]) => return parts(self, false, &[(x, true), (y, false)]),
             ("NOT", [x]) => return self.holds(x, env, !neg, witness),
+            (ASSERT, [x]) => {
+                let b = self.holds(x, env, false, false)?;
+                if !self.trust {
+                    self.note(not(&b));
+                }
+                b
+            }
             (ONE_ARM, guards) => {
                 self.arms(guards, true, env)?;
                 t(true)
@@ -2467,7 +2621,7 @@ fn is_specified(e: &E) -> bool {
         K::Op(o, a) => {
             let ok = match &**o {
                 "FUN_APP" => matches!(a[0].ty, Ty::Tup(_) | Ty::Rec(_)),
-                "EQ" | "NE" | "AND" | "OR" | "NOT" | "LT" | "LE" | "GT" | "GE" | "PLUS" | "MINUS" | "SET_IN" | "SET_NOT_IN"
+                "EQ" | "NE" | "AND" | "OR" | ANY | "NOT" | "LT" | "LE" | "GT" | "GE" | "PLUS" | "MINUS" | "SET_IN" | "SET_NOT_IN"
                 | "TUPLE" | "RECORD" | "SET_ENUM" | "SET_MAP" | "SET_FILTER" | "SET_TIMES" | "SET_UNION2" | "RECORD_SET"
                 | "FUN_SET" | "INT_RANGE" | "SET_POWERSET" | "Variants!Variant" | "constant" => true,
                 _ => false,

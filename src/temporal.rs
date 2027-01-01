@@ -20,7 +20,7 @@
 
 use crate::engine::*;
 use crate::ir::*;
-use crate::prep::{has_prime, mentions, KEEP_OR, MUST_CHANGE};
+use crate::prep::{ANY, has_prime, mentions, KEEP_OR, MUST_CHANGE};
 use std::collections::HashSet;
 use std::rc::Rc;
 use z3::ast::Bool;
@@ -193,7 +193,7 @@ fn build(e: &E, neg: bool, lets: &[Rc<Def>], vars: &HashSet<Rc<str>>) -> Res<F> 
         (EVENTUALLY, [x]) => eventually(part(x, MUST_CHANGE)?),
         (LEADS_TO, [x, y]) => always(one(go(x, true)?, eventually(go(y, false)?))),
         ("NOT", [x]) => go(x, true)?,
-        ("AND" | "OR", _) => {
+        ("AND" | "OR" | ANY, _) => {
             let parts = a.iter().map(|x| go(x, false)).collect::<Res<_>>()?;
             if (o == "AND") != neg { F::And(parts) } else { F::Or(parts) }
         }

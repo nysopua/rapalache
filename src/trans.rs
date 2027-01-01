@@ -2,6 +2,7 @@
 //! its next value exactly once. This is the job of `tla-assignments` in Apalache.
 
 use crate::ir::*;
+use crate::prep::{has_assert, ANY};
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
@@ -16,6 +17,17 @@ pub enum T {
     /// `\E x \in S: t`
     Exists(Rc<str>, E, Box<T>),
     Let(Vec<Rc<Def>>, Box<T>),
+}
+
+impl T {
+    pub fn has_assert(&self) -> bool {
+        match self {
+            T::Cond(e) | T::Assign(_, e) | T::AssignIn(_, e) => has_assert(e),
+            T::And(ts) => ts.iter().any(T::has_assert),
+            T::Exists(_, s, t) => has_assert(s) || t.has_assert(),
+            T::Let(ds, t) => ds.iter().any(|d| has_assert(&d.body)) || t.has_assert(),
+        }
+    }
 }
 
 type Vars = BTreeSet<Rc<str>>;
@@ -71,7 +83,7 @@ fn assigns(e: &E, done: &Vars) -> bool {
     }
     match &e.k {
         K::Op(o, a) => match &**o {
-            "AND" | "OR" => a.iter().any(|x| assigns(x, done)),
+            "AND" | "OR" | ANY => a.iter().any(|x| assigns(x, done)),
             "IMPLIES" => assigns(&a[1], done),
             "IF_THEN_ELSE" => assigns(&a[1], done) || assigns(&a[2], done),
             "CASE" => a.chunks(2).any(|p| assigns(&p[1], done)),
@@ -139,7 +151,7 @@ fn split(e: &E, done: &Vars, all: &Vars) -> R<Vec<(T, Vars)>> {
                 flatten(e, &mut items);
                 conjunction(vec![], items, done, all)
             }
-            "OR" => alternatives(a.clone()),
+            "OR" | ANY => alternatives(a.clone()),
             // With its condition, so that f[x] in b does not matter if a rules it out
             "IMPLIES" => alternatives(vec![not(&a[0]), and(a.clone())]),
             "IF_THEN_ELSE" => {

@@ -218,3 +218,39 @@ fn an_inductive_invariant_of_an_instance() {
     let (code, out, err) = run("instance --inductive-invariant=Good --inv=safe");
     assert_eq!(code, 0, "{out}{err}");
 }
+
+/// `quint run` and goint give a violation for each of these modules, and rapalache would not give one for the first five.
+#[test]
+fn two_variables_that_quint_compile_mixes_up() {
+    for (m, instance) in [("near", "proto"), ("deep", "proto"), ("far", "uses"), ("single", "proto"), ("passed", "proto")] {
+        let file = if m == "passed" { m } else { "mixed" };
+        let (code, out, err) = run(&format!("{file} --inv=apart --main={m}"));
+        assert_eq!(code, 75, "{out}{err}");
+        assert!(err.contains(&format!("as in `import {instance}(...) as p`")), "{err}");
+    }
+    for m in ["named", "unlike", "lone"] {
+        let (code, out, err) = run(&format!("mixed --inv=apart --main={m}"));
+        assert_eq!(code, 12, "{out}{err}");
+    }
+}
+
+/// goint says the same for each of these modules, but for `unknown`, which it has no time for.
+#[test]
+fn assumes_of_other_modules() {
+    for m in ["good", "two", "right"] {
+        let (code, out, err) = run(&format!("assumes --main={m}"));
+        assert_eq!(code, 0, "{out}{err}");
+    }
+    let wrong = [("zero", "positive", "ring"), ("minus", "more", "ring"), ("one", "several", "ring"), ("plain", "never", "odd"), ("wrong", "second", "literals")];
+    for (m, assume, place) in wrong {
+        let (code, out, err) = run(&format!("assumes --main={m}"));
+        assert_eq!(code, 255, "{out}{err}");
+        assert!(err.contains(&format!("the ASSUME {assume} of module {place} is false")), "{err}");
+    }
+    // It is not known if the ASSUME holds. A violation counts anyway.
+    assert_eq!(run("assumes --main=unknown --inv=zero").0, 75);
+    assert_eq!(run("assumes --main=unknown --inv=one").0, 12);
+    assert_eq!(run("assumes --main=unknown --observation=zero").0, 75);
+    // Nothing gives a value to the constant that this one compares with.
+    assert_eq!(run("assumes --main=open").0, 75);
+}
