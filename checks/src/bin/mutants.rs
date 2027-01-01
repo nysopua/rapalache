@@ -541,6 +541,72 @@ const MUTANTS: &[Mutant] = &[
         new: "N::Always(n) => until_end(n.pending(last, true), b(false), |a, b| and([a, b])),",
     },
     Mutant {
+        name: "an execution that ends before the others is forgotten",
+        file: "checker",
+        old: "None if !ends && !r.way_back && result.is_ok() => {",
+        new: "None if false && !ends && !r.way_back && result.is_ok() => {",
+    },
+    Mutant {
+        name: "an execution that ends before the others is forgotten if a step has an assert",
+        file: "checker",
+        old: "None if !ends && !r.way_back && result.is_ok() => {",
+        new: "None if !ends && !r.way_back && result.is_ok() && !next.iter().any(T::has_assert) => {",
+    },
+    Mutant {
+        name: "a step is possible even if there is no next value to choose",
+        file: "trans",
+        old: "if nonempty(s) && !mentions(",
+        new: "if !mentions(",
+    },
+    Mutant {
+        name: "a union has an element even if all its parts are empty",
+        file: "trans",
+        old: "\"SET_UNION2\" => a.iter().any(nonempty),",
+        new: "\"SET_UNION2\" => true,",
+    },
+    Mutant {
+        name: "there is a function even if it has no value to take",
+        file: "trans",
+        old: "\"FUN_SET\" => nonempty(&a[1]),",
+        new: "\"FUN_SET\" => true,",
+    },
+    Mutant {
+        name: "{} has an element",
+        file: "trans",
+        old: "\"SET_ENUM\" => !a.is_empty(),",
+        new: "\"SET_ENUM\" => true,",
+    },
+    Mutant {
+        name: "a..b has an element even if b is less than a",
+        file: "trans",
+        old: "(Ok(a), Ok(b)) if a <= b)",
+        new: "(Ok(a), Ok(b)) if a - 9 <= b)",
+    },
+    Mutant {
+        name: "a step is possible whatever its conditions say",
+        file: "trans",
+        old: "T::Cond(e) => and(vec![name_next(e), then(&[])]),",
+        new: "T::Cond(_) => then(&[]),",
+    },
+    Mutant {
+        name: "only the first transition counts for whether a step is possible",
+        file: "trans",
+        old: "ts.iter().map(|t| possible_then(&[t])).collect()",
+        new: "ts.iter().take(1).map(|t| possible_then(&[t])).collect()",
+    },
+    Mutant {
+        name: "the value from a large set does not matter for whether a step is possible",
+        file: "trans",
+        old: "if nonempty(s) && !mentions(&body, &HashSet::from([x.clone()])) {",
+        new: "if nonempty(s) {",
+    },
+    Mutant {
+        name: "an execution counts as ended although it may go on",
+        file: "checker",
+        old: "self.ask(&and([open, end]), None)",
+        new: "{ let _ = end; self.ask(&open, None) }",
+    },
+    Mutant {
         name: "only the first property counts without a loop",
         file: "checker",
         old: "for p in props.iter().filter(|p| p.needs_loop()) {",
@@ -639,8 +705,8 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "an observation with a value that is not specified",
         file: "checker",
-        old: "check_once(m, opt, false, true)",
-        new: "check_once(m, opt, false, false)",
+        old: "check_once(m, opt, false, true, false)",
+        new: "check_once(m, opt, false, false, false)",
     },
     Mutant {
         name: "an observation after a step that is not specified",
