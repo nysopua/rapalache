@@ -69,6 +69,9 @@ module Differ {
   // In one spec, Apalache rounds -7 / 2 to -3, and debt.get(1) / 2 to -4.
   pure val debt = Map(1 -> -7)
   val twoWays = debt.get(1) / 2 == -7 / 2
+  pure def half(a) = a / 2
+  val twoHalves = half(-7) == half(debt.get(1))
+  val oneHalf = half(-7) < 0 and half(-7) < 1
   val twoTimes = { val a = -7 a / 2 < 0 } and { val a = -7 a / 2 < 0 }
   val down = -9 / 4 == -3
   val up0 = -9 / 4 == -2

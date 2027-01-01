@@ -970,6 +970,12 @@ const MUTANTS: &[Mutant] = &[
         new: "false",
     },
     Mutant {
+        name: "Quint: two divisions of constants in the same definition",
+        file: "engine",
+        old: "return *known.get_or_init(|| constant(e, env)),",
+        new: "return known.get_or_init(|| constant(e, env)).map(|_| 0),",
+    },
+    Mutant {
         name: "Quint: another observation for each way to round",
         file: "checker",
         old: "if i == *j => (),",

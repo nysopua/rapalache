@@ -101,7 +101,7 @@ struct Ways {
     now: Rounding,
     others: HashSet<Rounding>,
     /// See `Engine::constant_divisions`
-    constant: HashSet<String>,
+    constant: HashSet<u64>,
 }
 
 /// A module, how its `/` and `%` round, and which other ways could give another result
