@@ -190,6 +190,53 @@ fn view_has_one_value() {
     }
 }
 
+/// `--config-file`, and the files that are used without it
+#[test]
+fn options_from_a_file() {
+    let specs = format!("{}/tests/specs", env!("CARGO_MANIFEST_DIR"));
+    let dir = std::env::temp_dir().join(format!("rapalache-settings-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("home/.tlaplus")).unwrap();
+    let run_with = |at: &std::path::Path, options: &[&str], variable: bool| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_rapalache"));
+        c.arg("check").args(options).current_dir(at).env("HOME", dir.join("home"));
+        let r = if variable { c.env("CONFIG_FILE", dir.join("file.json")) } else { c.env_remove("CONFIG_FILE") };
+        let r = r.output().unwrap();
+        (r.status.code(), String::from_utf8_lossy(&[r.stdout, r.stderr].concat()).into_owned())
+    };
+    let run = |at: &std::path::Path, options: &[&str]| run_with(at, options, false);
+    let (file, spec) = (dir.join("file.json"), format!("{specs}/Settings.json"));
+    let option = format!("--config-file={}", file.display());
+    let (mut n, mut bad) = (0, vec![]);
+    for line in std::fs::read_to_string(format!("{specs}/settings.txt")).unwrap().lines().filter(|l| !l.starts_with('#')) {
+        let [code, text, more] = line.split('|').collect::<Vec<_>>()[..] else { panic!("{line}") };
+        std::fs::write(&file, text).unwrap();
+        // The file can also name the spec.
+        let spec = Some(&*spec).filter(|_| !text.contains("source"));
+        let options: Vec<&str> = [Some(&*option), spec].into_iter().flatten().chain(more.split_whitespace()).collect();
+        let (got, out) = run(specs.as_ref(), &options);
+        n += 1;
+        if got != code.parse().ok() {
+            bad.push(format!("{line}: {got:?} {out}"));
+        }
+    }
+    assert!(n > 50 && bad.is_empty(), "{} of {n} differ:\n{}", bad.len(), bad.join("\n"));
+
+    // The file here comes before the one in the home directory, and --config-file before both.
+    let says = |length: usize| format!(r#"{{"source": "~/Settings.json", "checker": {{"cinit": "CInit", "length": {length}, "inv": ["BelowSmall"]}}}}"#);
+    std::fs::copy(&spec, dir.join("home/Settings.json")).unwrap();
+    std::fs::write(dir.join("home/.tlaplus/apalache.json"), says(2)).unwrap();
+    assert_eq!(run(&dir, &[]).0, Some(12));
+    std::fs::write(dir.join(".apalache.json"), says(1)).unwrap();
+    assert_eq!(run(&dir, &[]).0, Some(0));
+    std::fs::write(&file, says(3)).unwrap();
+    assert_eq!(run(&dir, &[&option]).0, Some(12));
+    assert_eq!(run_with(&dir, &[], true).0, Some(12));
+    std::fs::write(dir.join("old.cfg"), says(1)).unwrap();
+    let (code, out) = run(&dir, &["--config-file=old.cfg"]);
+    assert!(code == Some(255) && out.contains("needs JSON"), "{out}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// With enough runs, a simulation finds the same as a search of everything, for small specs.
 #[test]
 fn simulation() {

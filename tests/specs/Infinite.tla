@@ -1,6 +1,6 @@
 ---- MODULE Infinite ----
 (* Differences and intersections with an infinite set *)
-EXTENDS Integers
+EXTENDS Integers, FiniteSets
 VARIABLES
     \* @type: Int;
     x,
@@ -48,6 +48,11 @@ PowOk == {x} \in SUBSET Positive
 PowBad == {x, 3} \in SUBSET (Positive \ {3})
 ChooseOk == (CHOOSE y \in Positive: y = x) = x
 FilterBad == {y \in Positive: y < 3} = {1, 2}
+\* All elements of a finite set without those of an infinite one
+WholeOk == s \ (Int \ Nat) = {i \in s: i >= 0} /\ {5, x} \ (Nat \ {5}) = {5} /\ (Nat \ {1}) \intersect {0, 1, 2} = {0, 2}
+MinusOk == s \ (Nat \ {-1, 0}) = s \ {1}
+AgainOk == Cardinality({1, 2} \ (Nat \ {CHOOSE y \in {1, 2, x}: y > 0})) = 1
+WholeBad == s \ (Int \ Nat) = s
 \* f["w"] can be any value, but nothing that is negative is in Nat.
 VagueOk == r.a \notin Nat \ {f["w"]}
 VagueBad == x \in Nat \ {f["w"]}

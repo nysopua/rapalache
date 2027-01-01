@@ -13,6 +13,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
@@ -22,8 +23,8 @@ IGNORED = ("--out-dir --run-dir --debug --write-intermediate --smt-solver --feat
 
 
 def read_tests(path):
-    """(command, arguments, expected exit code or None) for each `check` and `simulate` in the file."""
-    lines, tests, i = open(path).read().split("\n"), [], 0
+    """(command, arguments, expected exit code or None, files to write before) for each `check` and `simulate` in the file."""
+    lines, tests, i, files = open(path).read().split("\n"), [], 0, {}
     while i < len(lines):
         found = re.match(r"^\$ (.*apalache-mc (check|simulate) .*)", lines[i])
         if found:
@@ -38,7 +39,11 @@ def read_tests(path):
                     code = int(k.group(2) or 0)
             # The part before a pipe or a redirection.
             own = re.split(r"\s(?:\||;|&&|2>|>)\s*", line[line.index("apalache-mc"):])[0]
-            tests.append((found.group(2), shlex.split(own)[2:], code))
+            tests.append((found.group(2), shlex.split(own)[2:], code, files))
+        elif lines[i].startswith("```"):
+            files = {}
+        elif found := re.match(r"^\$ printf '%s\\n' '([^']*)' > (\.?[\w-]+\.\w+)$", lines[i]):
+            files[found.group(2)] = found.group(1) + "\n"
         i += 1
     return tests
 
@@ -71,16 +76,23 @@ def main():
                 os.rename(part, json_of(spec))
 
     def run(test):
-        command, args, expected = test
+        command, args, expected, files = test
         spec = spec_of(args)
         if not spec or not os.path.exists(json_of(spec)):
             return "not converted", ""
         options = [a for a in args if a.startswith("--") and a.split("=")[0] not in IGNORED and "cvc5" not in a]
-        try:
-            r = subprocess.run([rapalache, command, "--quiet", *options, json_of(spec)],
-                               cwd=specs, capture_output=True, text=True, timeout=60)
-        except subprocess.TimeoutExpired:
-            return "no answer in time", ""
+        with tempfile.TemporaryDirectory() as own:
+            # The tests of configuration files write them next to the specs.
+            for name in os.listdir(specs) if files else []:
+                os.symlink(f"{specs}/{name}", f"{own}/{name}")
+            for name, text in files.items():
+                with open(f"{own}/{name}", "x") as f:
+                    f.write(text)
+            try:
+                r = subprocess.run([rapalache, command, "--quiet", *options, json_of(spec)],
+                                   cwd=own if files else specs, capture_output=True, text=True, timeout=60)
+            except subprocess.TimeoutExpired:
+                return "no answer in time", ""
         why = r.stderr.strip().split("\n")[0][:150]
         # First, because the exit code is also that of a mistake in the input, which some tests expect.
         if "Unknown option" in why or "Expected the command" in why:
@@ -92,9 +104,9 @@ def main():
         return "different", f"{expected} expected, {r.returncode} found. {why}"
 
     with ThreadPoolExecutor(os.cpu_count()) as pool:
-        list(pool.map(convert, sorted({s for _, args, _ in tests if (s := spec_of(args))})))
+        list(pool.map(convert, sorted({s for _, args, *_ in tests if (s := spec_of(args))})))
         results = list(pool.map(run, tests))
-    for (command, args, _), (kind, why) in zip(tests, results):
+    for (command, args, *_), (kind, why) in zip(tests, results):
         if kind != "same":
             print(f"{kind:18}{command} {shlex.join(args)[:110]}  {why}")
     count = Counter(kind for kind, _ in results)

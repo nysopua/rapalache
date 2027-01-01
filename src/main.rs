@@ -1,5 +1,6 @@
 mod linked;
 mod modules;
+mod settings;
 
 use modules::{Spec, TEMPORAL};
 use rapalache::checker::{check, Options, Outcome, Simulate};
@@ -39,6 +40,12 @@ Options:
                    to check in it, all other modules of the file]
   --config=FILE    a configuration file of TLC, for the JSON of a TLA+ spec. --init, --next, --inv, --temporal and --no-deadlock
                    replace what it says
+  --config-file=FILE
+                   options in a JSON file as for Apalache. The command line replaces what it says
+                   [the variable CONFIG_FILE, .apalache.json here, or .tlaplus/apalache.json in the home directory, if there is one]
+  --tuning-options=KEY=VALUE:..., --tuning-options-file=FILE
+                   the tuning options of Apalache. They only change how it works, so they do nothing here.
+                   But its filters for transitions and invariants are refused
   --cinit=NAME     the predicate that gives the CONSTANTS their values
   --length=N       the maximal number of steps, also --max-steps [10]
   --no-deadlock    do not report a deadlock. This is when no execution can go on after some number of steps.
@@ -47,6 +54,7 @@ Options:
   --max-error=N    go on after a violation of an invariant, until there are N of them. Needs --view [1]
   --view=NAME      with --max-error: an expression about one state. Two violations are only different if it has
                    another value in one of their states, and one is not reported again with more steps after it
+                   This is for --inv. With --temporal too, one more violation can come after them, also of a state before
   --timeout=S      a limit for each query to Z3, in seconds, also --timeout-smt [none]
   --out-itf=FILE   write a counterexample in the Informal Trace Format. With --max-error, the next ones are in
                    FILE with 2, 3, ... before the first dot
@@ -90,6 +98,7 @@ fn run() -> i32 {
     };
     let (mut file, mut out, mut main, mut init, mut next, mut config) = (None, None, None, None, None, None);
     let mut seed = None;
+    let mut deadlock = None;
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
         Some("check") => (),
@@ -104,6 +113,11 @@ fn run() -> i32 {
         }
         _ => usage("Expected the command `check` or `simulate`."),
     }
+    let args: Vec<String> = args.collect();
+    let (args, no_inv, no_temporal) = match with_file(args) {
+        Ok(a) => a,
+        Err(e) => return report(Err(e), &opt, true, None),
+    };
     for a in args {
         let (k, v) = a.split_once('=').map_or((a.as_str(), None), |(k, v)| (k, Some(v)));
         let num = || v.and_then(|v| v.parse().ok()).unwrap_or_else(|| usage(&format!("{k} needs a number: {k}=N")));
@@ -125,7 +139,15 @@ fn run() -> i32 {
             "--view" => opt.view = Some(text()),
             "--timeout" | "--timeout-smt" => opt.timeout = num(),
             "--out-itf" => out = Some(text()),
-            "--no-deadlock" if matches!(v, None | Some("1" | "true")) => opt.deadlock = false,
+            "--no-deadlock" if matches!(v, None | Some("1" | "true")) => deadlock = Some(false),
+            "--no-deadlock" if matches!(v, Some("0" | "false")) => deadlock = Some(true),
+            "--tuning-options" | "--tuning-options-file" => {
+                let text = text();
+                let r = if k == "--tuning-options" { settings::tuning_options(&text) } else { settings::tuning_file(&text) };
+                if let Err(e) = r {
+                    return report(Err(e), &opt, true, None);
+                }
+            }
             "--quiet" if v.is_none() => opt.quiet = true,
             _ if k.starts_with('-') => usage(&format!("Unknown option {a}")),
             _ if file.is_none() => file = Some(a),
@@ -133,6 +155,7 @@ fn run() -> i32 {
         }
     }
     let file = file.unwrap_or_else(|| usage("Expected a file."));
+    opt.deadlock = deadlock.unwrap_or(true);
     if let Some(s) = &mut opt.simulate {
         let time = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |t| t.subsec_nanos() as u64);
         s.seed = seed.unwrap_or_else(time);
@@ -182,15 +205,16 @@ fn run() -> i32 {
         // `quint compile` gives these names to what it was told to check.
         opt.init = "q::init".into();
         opt.next = "q::step".into();
-        if opt.inv.is_empty() && opt.observe.is_empty() && module.as_ref().is_ok_and(|m| m.defs.iter().any(|d| &*d.name == "q::inv")) {
+        if opt.inv.is_empty() && !no_inv && opt.observe.is_empty() && module.as_ref().is_ok_and(|m| m.defs.iter().any(|d| &*d.name == "q::inv")) {
             opt.inv = vec!["q::inv".into()];
         }
-        if opt.temporal.is_empty() && opt.observe.is_empty() && module.as_ref().is_ok_and(|m| m.defs.iter().any(|d| &*d.name == TEMPORAL)) {
+        if opt.temporal.is_empty() && !no_temporal && opt.observe.is_empty() && module.as_ref().is_ok_and(|m| m.defs.iter().any(|d| &*d.name == TEMPORAL)) {
             opt.temporal = vec![TEMPORAL.into()];
         }
     }
     if let (Some(c), Ok(m)) = (config, &mut module) {
-        if let Err(e) = use_config(&c, m, &mut opt, init.is_some() || next.is_some()) {
+        let before = Before { names: init.is_some() || next.is_some(), deadlock: deadlock.is_some(), no_inv, no_temporal };
+        if let Err(e) = use_config(&c, m, &mut opt, before) {
             return report(Err(e), &opt, true, None);
         }
     }
@@ -202,8 +226,54 @@ fn run() -> i32 {
     report(result, &opt, inv, out.as_deref())
 }
 
+/// The arguments, after the options of a configuration file that they do not replace. And does it say that there are no
+/// invariants, and no temporal properties?
+fn with_file(args: Vec<String>) -> Result<(Vec<String>, bool, bool), ir::Error> {
+    /// Options with several names
+    fn key(a: &str) -> &str {
+        match a.split('=').next().unwrap_or(a) {
+            "--step" => "--next",
+            "--invariant" => "--inv",
+            "--max-steps" => "--length",
+            "--timeout" => "--timeout-smt",
+            "--inv-none" => "--inv", // see settings::read
+            "--temporal-none" => "--temporal",
+            k if k.starts_with('-') => k,
+            _ => "the spec",
+        }
+    }
+    if args.iter().filter(|a| key(a) == "--config-file").count() > 1 {
+        return Err(ir::Error::Input("--config-file is there twice".into()));
+    }
+    let file = args.iter().find_map(|a| a.strip_prefix("--config-file=")).map(String::from);
+    let Some(file) = file.or_else(settings::default_file) else { return Ok((args, false, false)) };
+    let mut all = settings::read(&file)?;
+    // --observation checks nothing else.
+    let observe = args.iter().any(|a| key(a) == "--observation");
+    all.retain(|a| !args.iter().any(|b| key(a) == key(b)) && !(observe && ["--inv", "--temporal"].contains(&key(a))));
+    let mut none = |name: &str| {
+        let n = all.len();
+        all.retain(|a| a != name);
+        all.len() < n
+    };
+    let (no_inv, no_temporal) = (none("--inv-none"), none("--temporal-none"));
+    if !all.is_empty() && !args.iter().any(|a| a == "--quiet") {
+        println!("{file}: {}", all.join(" "));
+    }
+    all.extend(args.into_iter().filter(|a| !a.starts_with("--config-file=")));
+    Ok((all, no_inv, no_temporal))
+}
+
+/// What the command line or a file of options says, so that a configuration file of TLC does not.
+struct Before {
+    names: bool,
+    deadlock: bool,
+    no_inv: bool,
+    no_temporal: bool,
+}
+
 /// Reads a configuration file of TLC, and uses it for what the command line does not say.
-fn use_config(file: &str, m: &mut ir::Module, opt: &mut Options, other_names: bool) -> Result<(), ir::Error> {
+fn use_config(file: &str, m: &mut ir::Module, opt: &mut Options, before: Before) -> Result<(), ir::Error> {
     let input = |m: String| Err(ir::Error::Input(m));
     if m.quint {
         return input("--config is only for the JSON of a TLA+ spec".into());
@@ -212,24 +282,26 @@ fn use_config(file: &str, m: &mut ir::Module, opt: &mut Options, other_names: bo
         Ok(s) => config::parse(&s)?,
         Err(e) => return input(format!("Cannot read {file}: {e}")),
     };
-    if c.spec.is_some() && other_names {
+    if c.spec.is_some() && before.names {
         return input(format!("--init and --next cannot replace the SPECIFICATION of {file}"));
     }
     let names = config::configure(&c, m, opt.cinit.as_deref())?;
     (opt.init, opt.next, opt.cinit) = (names.init, names.next, names.cinit);
     // --observation checks nothing else.
     if opt.observe.is_empty() {
-        if opt.inv.is_empty() {
+        if opt.inv.is_empty() && !before.no_inv {
             opt.inv = c.inv;
         }
-        if opt.temporal.is_empty() {
+        if opt.temporal.is_empty() && !before.no_temporal {
             opt.temporal = c.temporal;
         }
         if names.fair && !opt.temporal.is_empty() {
             return Err(ir::Error::Unsupported("a temporal property with the fairness conditions of SPECIFICATION".into()));
         }
     }
-    opt.deadlock &= c.deadlock.unwrap_or(true);
+    if !before.deadlock {
+        opt.deadlock = c.deadlock.unwrap_or(true);
+    }
     if !c.ignored.is_empty() && !opt.quiet {
         println!("{file}: {} changes nothing here", c.ignored.join(" and "));
     }
