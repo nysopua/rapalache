@@ -1,0 +1,60 @@
+---- MODULE Temporal ----
+\* Temporal properties. The results are in expected.txt.
+EXTENDS Integers
+VARIABLES
+    \* @type: Int;
+    x,
+    \* @type: Bool;
+    on
+
+Init == x = 0 /\ on = FALSE
+\* 0, 1, 2, and then 1, 2, 1, 2, ...
+Next == x' = (IF x = 2 THEN 1 ELSE x + 1) /\ on' = (x = 1)
+\* 0, 1, 2, 0, 1, 2, ...
+Round == x' = (x + 1) % 3 /\ UNCHANGED on
+\* No execution comes back to an earlier state.
+Up == x' = x + 1 /\ UNCHANGED on
+\* Nothing has to happen.
+Lazy == x' \in {x, 2} /\ UNCHANGED on
+\* Stops at 2
+Stop == x < 2 /\ x' = x + 1 /\ UNCHANGED on
+
+Again == []<>(x = 2)
+NotAgain == []<>(x = 0)
+Leads == x = 0 ~> x = 2
+NotLeads == x = 2 ~> x = 0
+Stays == <>[](x > 0)
+NotStays == <>[](x = 1)
+\* The state where the loop starts belongs to it.
+Alternates == <>[][x' /= x]_x
+StartOnce == ~<>(x = 0 /\ <>[](x < 2))
+\* A violation needs a state of the loop after one that comes later.
+Order == ~<>(x = 2 /\ <>(x = 1))
+\* The steps after the loop has started again count as well.
+Avoids == <>[](x /= 1)
+IfTemporal == IF <>[](x > 1) THEN x = 1 ELSE x = 1
+Same == (<>(x = 2)) <=> ([]<>(x = 2))
+NotSame == (<>(x = 0)) <=> ([]<>(x = 0))
+\* y is another number in each state.
+Let == LET y == x + 1 IN <>(y = 3)
+LetBad == LET y == x + 1 IN [](y = 1)
+Each == \A i \in {1, 2}: []<>(x = i)
+NotEach == \A i \in {0, 1, 2}: []<>(x = i)
+Some == \E i \in {0, 5}: []<>(x = i)
+Moving == \A i \in 0..x: []<>(x = i)
+Reaches == <>(x = 2)
+Below == [](x < 2)
+Step == [][x' > x]_x
+\* No temporal operator: only about the first state and the first step
+First == x = 0
+FirstBad == x = 1
+FirstStep == x' = x + 1
+FirstStepBox == [][x = 0 => x' = x + 1]_x
+\* Refused although the first part is always enough: a part that is not supported must never look like a checked one.
+CanOr == x < 9 \/ ENABLED Next
+Fair == WF_x(Next) => <>(x = 2)
+\* Here, Stop has no step. A next state could have on = TRUE, but not both.
+AtEnd == x = 2 /\ on = FALSE
+OnNext == on'
+OnBoth == on' /\ ~on'
+====

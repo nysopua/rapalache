@@ -38,6 +38,19 @@ fn with(env: &Env, more: &[(&str, &Ty)]) -> Env {
     r
 }
 
+/// `e` with `new` for each `x`. All bound names differ.
+fn replace(e: &Ex, x: &str, new: &Ex) -> Ex {
+    let go = |e: &Ex| replace(e, x, new);
+    let k = match &e.k {
+        K::Name(n) if **n == *x => return new.clone(),
+        K::Op(o, a) => K::Op(o, a.iter().map(go).collect()),
+        K::Let(n, v, b) => K::Let(n.clone(), Box::new(go(v)), Box::new(go(b))),
+        K::Lambda(ps, b) => K::Lambda(ps.clone(), Box::new(go(b))),
+        k => k.clone(),
+    };
+    Ex { ty: e.ty.clone(), k }
+}
+
 fn prime(v: &(String, Ty)) -> Ex {
     op(&v.1, "PRIME", vec![name(&v.1, &v.0)])
 }
@@ -49,6 +62,8 @@ pub struct Gen {
     own: bool,
     /// Also use `f[x]` outside of the domain, and the like.
     outside: Option<u64>,
+    /// Make a temporal property.
+    temporal: bool,
 }
 
 const BOOL: &Ty = &Ty::Bool;
@@ -57,7 +72,7 @@ const INT: &Ty = &Ty::Int;
 impl Gen {
     pub fn new(seed: u64, own: bool) -> Self {
         // What Apalache does with such values is not a reference.
-        Gen { r: Random(seed), names: 0, own, outside: (own && seed % 4 == 0).then_some(seed) }
+        Gen { r: Random(seed), names: 0, own, outside: (own && seed % 4 == 0).then_some(seed), temporal: seed % 3 == 0 }
     }
 
     fn fresh(&mut self) -> String {
@@ -462,8 +477,93 @@ impl Gen {
         }
     }
 
+    /// A temporal property: its atoms are about a state or a step.
+    fn property(&mut self, vars: &Env, env: &Env, d: i32) -> Ex {
+        if d <= 0 {
+            if self.r.chance(0.6) {
+                return self.ex(BOOL, env, 2);
+            }
+            let v = self.r.pick(vars);
+            let step = match self.r.range(0, 9) {
+                // Any condition, with the next value of a variable somewhere in it
+                7.. => {
+                    let x = self.fresh();
+                    let p = self.ex(BOOL, &with(env, &[(&x, &v.1)]), 3);
+                    replace(&p, &x, &prime(&v))
+                }
+                // The next state inside of a value, a set or a guard, where it is harder to see what the state before decides
+                3 => {
+                    let (c, y) = (self.ex(BOOL, env, 1), self.ex(&v.1, env, 1));
+                    let x = op(&v.1, "IF_THEN_ELSE", vec![c, prime(&v), y]);
+                    op(BOOL, self.r.pick(&["EQ", "NE"]), vec![x, self.ex(&v.1, env, 1)])
+                }
+                4 => {
+                    let x = self.fresh();
+                    let s = op(&set(&v.1), "SET_ENUM", vec![prime(&v), self.ex(&v.1, env, 1)]);
+                    let p = self.ex(BOOL, &with(env, &[(&x, &v.1)]), 2);
+                    op(BOOL, self.r.pick(&["EXISTS3", "FORALL3"]), vec![name(&v.1, &x), s, p])
+                }
+                5 => {
+                    let c = op(BOOL, "EQ", vec![prime(&v), self.ex(&v.1, env, 1)]);
+                    let (x, y) = (self.ex(BOOL, env, 1), self.ex(BOOL, env, 1));
+                    if self.r.chance(0.5) { op(BOOL, "CASE_OTHER", vec![y, c, x]) } else { op(BOOL, "IF_THEN_ELSE", vec![c, x, y]) }
+                }
+                6 => {
+                    let one = |g: &mut Self| op(BOOL, "EQ", vec![prime(&v), g.ex(&v.1, env, 1)]);
+                    let (x, y) = (one(self), one(self));
+                    op(BOOL, self.r.pick(&["AND", "OR"]), vec![x, y])
+                }
+                0 => op(BOOL, "UNCHANGED", vec![name(&v.1, &v.0)]),
+                1 => op(BOOL, "EQ", vec![prime(&v), self.ex(&v.1, env, 1)]),
+                _ => op(BOOL, "SET_IN", vec![prime(&v), self.ex(&set(&v.1), env, 2)]),
+            };
+            // Together with a condition about the state, which can decide it before there is a next one
+            let o = self.r.pick(&["", "", "OR", "OR", "AND", "AND", "IMPLIES", "EQUIV", "IF_THEN_ELSE", "NOT", "EXISTS3", "FORALL3", "CASE", "CASE_OTHER"]);
+            return match o {
+                "" => step,
+                "NOT" => op(BOOL, "NOT", vec![op(BOOL, "OR", vec![self.ex(BOOL, env, 2), step])]),
+                "IF_THEN_ELSE" => op(BOOL, o, vec![self.ex(BOOL, env, 2), step, self.ex(BOOL, env, 2)]),
+                "CASE" => op(BOOL, o, vec![self.ex(BOOL, env, 2), step, self.ex(BOOL, env, 2), self.ex(BOOL, env, 2)]),
+                "CASE_OTHER" => op(BOOL, o, vec![self.ex(BOOL, env, 2), self.ex(BOOL, env, 2), step]),
+                "EXISTS3" | "FORALL3" => {
+                    let (u, x) = (self.ty(0), self.fresh());
+                    let s = self.ex(&set(&u), env, 1);
+                    let p = self.ex(BOOL, &with(env, &[(&x, &u)]), 2);
+                    op(BOOL, o, vec![name(&u, &x), s, op(BOOL, self.r.pick(&["AND", "OR"]), vec![p, step])])
+                }
+                _ => op(BOOL, o, vec![self.ex(BOOL, env, 2), step]),
+            };
+        }
+        let e = d - 1;
+        let (always, eventually) = ("GLOBALLY", "EVENTUALLY");
+        let o = self.r.pick(&[
+            always, always, always, eventually, eventually, eventually, "LEADS_TO", "AND", "OR", "NOT", "IMPLIES", "EQUIV",
+            "IF_THEN_ELSE", "EXISTS3", "FORALL3", "LET",
+        ]);
+        let n = match o {
+            "GLOBALLY" | "EVENTUALLY" | "NOT" => 1,
+            "IF_THEN_ELSE" => 3,
+            "EXISTS3" | "FORALL3" => {
+                // The set is the same in all states.
+                let (u, x) = (self.ty(0), self.fresh());
+                let s = self.leaf(&set(&u), &vec![]);
+                return op(BOOL, o, vec![name(&u, &x), s, self.property(vars, &with(env, &[(&x, &u)]), e)]);
+            }
+            "LET" => {
+                let (u, x) = (self.ty(1), self.fresh());
+                let v = self.ex(&u, env, 2);
+                let b = self.property(vars, &with(env, &[(&x, &u)]), e);
+                return Ex { ty: Ty::Bool, k: K::Let(x, Box::new(v), Box::new(b)) };
+            }
+            _ => 2,
+        };
+        op(BOOL, o, (0..n).map(|_| self.property(vars, env, e)).collect())
+    }
+
     pub fn spec(&mut self) -> Spec {
-        let vars: Env = (0..self.r.range(1, 3)).map(|i| (format!("v{i}"), self.ty(2))).collect();
+        // With fewer values, more executions come back to an earlier state.
+        let (most, deep) = if self.temporal { (2, 1) } else { (3, 2) };
+        let vars: Env = (0..self.r.range(1, most)).map(|i| (format!("v{i}"), self.ty(deep))).collect();
         let init = vars.iter().map(|(n, t)| self.assign(name(t, n), &vec![])).collect();
         let next: Vec<Ex> = (0..self.r.range(1, 3)).map(|_| self.action(&vars)).collect();
         let depth = self.r.range(2, 4) as i32;
@@ -471,12 +571,17 @@ impl Gen {
         if self.r.chance(0.6) {
             inv = op(BOOL, "OR", vec![inv, self.ex(BOOL, &vars, 3)]);
         }
-        Spec { vars, init: op(BOOL, "AND", init), next: op(BOOL, "OR", next), inv, ind: None, outside: self.outside }
+        let prop = self.temporal.then(|| {
+            let d = self.r.range(1, 3) as i32;
+            self.property(&vars, &vars, d)
+        });
+        Spec { vars, init: op(BOOL, "AND", init), next: op(BOOL, "OR", next), inv, prop, ind: None, outside: self.outside }
     }
 
     /// Like `spec`, with an inductive invariant. An arbitrary one is almost never kept by the steps, so most of
     /// these specs have conditions that make some parts of it true.
     pub fn inductive(&mut self) -> Spec {
+        self.temporal = false;
         let mut s = self.spec();
         // Small sets, but not empty. Otherwise most of these specs have no first state.
         let sets: Vec<Ex> = s.vars.clone().iter().map(|(_, t)| {

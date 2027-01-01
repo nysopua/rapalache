@@ -665,7 +665,7 @@ impl Engine {
         }
     }
 
-    fn elems(&mut self, set: Id) -> Res<Vec<(Id, Bool)>> {
+    pub fn elems(&mut self, set: Id) -> Res<Vec<(Id, Bool)>> {
         let s = self.expand(set)?;
         let V::Set(es) = self.cell(s).clone() else { unreachable!() };
         Ok(es)
@@ -1192,7 +1192,7 @@ impl Engine {
 
     /// A value of a type, about which nothing is known. But sets, functions and sequences have only a few elements.
     /// Use `unspecified` for the result of an operator.
-    fn anything(&mut self, ty: &Ty) -> Res<Id> {
+    pub fn anything(&mut self, ty: &Ty) -> Res<Id> {
         let d = self.default(ty)?;
         self.arbitrary(d, ty)
     }
@@ -2303,15 +2303,9 @@ impl Engine {
                 return Ok(ite_bool(&c, &x, &y));
             }
             ("CASE" | "CASE_OTHER", _) => {
-                // As in Apalache, all arms count, even if their guards overlap.
-                let (arms, other) = if o == "CASE" { (a, None) } else { (&a[1..], Some(&a[0])) };
-                let mut d: Vec<E> = arms.chunks(2).map(|p| op(Ty::Bool, "AND", p.to_vec())).collect();
-                self.arms(&arms.chunks(2).map(|p| p[0].clone()).collect::<Vec<_>>(), other.is_some(), env)?;
-                if let Some(x) = other {
-                    let none = arms.chunks(2).map(|p| op(Ty::Bool, "NOT", vec![p[0].clone()]));
-                    d.push(op(Ty::Bool, "AND", none.chain([x.clone()]).collect()));
-                }
-                return self.holds(&op(Ty::Bool, "OR", d), env, neg, witness);
+                let guards: Vec<E> = if o == "CASE" { a } else { &a[1..] }.chunks(2).map(|p| p[0].clone()).collect();
+                self.arms(&guards, o != "CASE", env)?;
+                return self.holds(&case_as_or(o, a), env, neg, witness);
             }
             ("EXISTS3" | "FORALL3", [x, s, p]) => {
                 let x = x.as_name().unwrap();
@@ -2490,4 +2484,15 @@ fn literal_name(e: &E) -> Res<&str> {
         K::Str(s) => Ok(s),
         _ => unsupported("a record field that is not a constant"),
     }
+}
+
+/// A `CASE` with Boolean arms. As in Apalache, all arms count, even if their guards overlap.
+pub fn case_as_or(o: &str, a: &[E]) -> E {
+    let (arms, other) = if o == "CASE" { (a, None) } else { (&a[1..], Some(&a[0])) };
+    let mut d: Vec<E> = arms.chunks(2).map(|p| op(Ty::Bool, "AND", p.to_vec())).collect();
+    if let Some(x) = other {
+        let none = arms.chunks(2).map(|p| op(Ty::Bool, "NOT", vec![p[0].clone()]));
+        d.push(op(Ty::Bool, "AND", none.chain([x.clone()]).collect()));
+    }
+    op(Ty::Bool, "OR", d)
 }

@@ -120,6 +120,12 @@ fn same(o: &str) -> Option<&'static str> {
         "orKeep" => "STUTTER",
         "mustChange" => "NO_STUTTER",
         "ite" => "IF_THEN_ELSE",
+        "always" => "GLOBALLY",
+        "eventually" => "EVENTUALLY",
+        "leadsTo" => "LEADS_TO",
+        "weakFair" => "WEAK_FAIRNESS",
+        "strongFair" => "STRONG_FAIRNESS",
+        "enabled" => "ENABLED",
         _ => return None,
     })
 }
@@ -140,7 +146,8 @@ fn is_boolean(o: &str) -> bool {
     matches!(
         o,
         "EQ" | "NE" | "EQUIV" | "IMPLIES" | "NOT" | "AND" | "OR" | "LT" | "GT" | "LE" | "GE" | "SET_IN" | "SET_NOT_IN"
-            | "SET_SUBSET_EQ" | "FiniteSets!IsFiniteSet" | "EXISTS3" | "FORALL3" | "STUTTER" | "NO_STUTTER"
+            | "SET_SUBSET_EQ" | "FiniteSets!IsFiniteSet" | "EXISTS3" | "FORALL3" | "STUTTER" | "NO_STUTTER" | "GLOBALLY" | "EVENTUALLY" | "LEADS_TO" | "WEAK_FAIRNESS"
+            | "STRONG_FAIRNESS" | "ENABLED"
     )
 }
 
@@ -430,9 +437,6 @@ pub fn module(j: &J) -> Res<Module> {
     let mut known = HashSet::new();
     names(&m["declarations"], &mut known);
     let r = Reader { types: &j["types"], known };
-    if r.known.contains("q::temporalProps") {
-        return unsupported("temporal properties");
-    }
     let mut out = Module { quint: true, ..Module::default() };
     for d in list(m, "declarations")? {
         match text(d, "kind")? {

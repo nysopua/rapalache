@@ -110,3 +110,8 @@
 12 tictactoe --no-deadlock --length=3 --inv=canTakeCenter
 12 tictactoe --no-deadlock --length=3 --inv=canSetupWin
 12 tictactoe --no-deadlock --length=3 --inv=stalemateReachable
+12 weakFairnessTemporal --length=5
+12 prisonersTemporal --length=5
+12 coinTemporal --length=5
+12 ewd840Temporal --length=3
+0 two_layered_cacheTemporal --length=5

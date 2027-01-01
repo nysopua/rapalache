@@ -11,6 +11,9 @@ use std::path::Path;
 use std::process::Command;
 use std::rc::Rc;
 
+/// The name that `quint compile` gives to all of --temporal together.
+pub const TEMPORAL: &str = "q::temporalProps";
+
 /// What the command line says about a .qnt file.
 pub struct Spec {
     pub file: String,
@@ -24,7 +27,7 @@ pub struct Checked {
     pub module: String,
     pub init: String,
     pub next: String,
-    /// Whether there was an invariant, or only deadlocks.
+    /// Whether there was an invariant or a temporal property, or only deadlocks.
     pub inv: bool,
     /// The observations that the module has, and that were searched for.
     pub observe: Vec<String>,
@@ -72,6 +75,9 @@ fn compile(s: &Spec, module: &str, init: &str, next: &str, opt: &Options) -> Res
     if !opt.observe.is_empty() {
         // `quint compile` has no --observation. `observations` reads this again.
         a.push(format!("--invariant=not({})", all(&opt.observe, "),not(")));
+    }
+    if !opt.temporal.is_empty() {
+        a.push(format!("--temporal={}", opt.temporal.join(",")));
     }
     a.push(s.file.clone());
     let r = quint(&a);
@@ -245,7 +251,7 @@ fn try_module(s: &Spec, module: &str, usual: bool, opt: &Options) -> Tried {
         };
         let m = match &opt.inductive {
             None => ir::read_module(&json),
-            Some(i) => compile(s, module, init, next, &Options { inv: vec![i.clone()], ..opt.clone() })
+            Some(i) => compile(s, module, init, next, &Options { inv: vec![i.clone()], temporal: vec![], ..opt.clone() })
                 .map_err(Error::Input)
                 .and_then(|other| read_both(&json, &other)),
         };
@@ -254,7 +260,7 @@ fn try_module(s: &Spec, module: &str, usual: bool, opt: &Options) -> Tried {
             Err(e) => return checked(true, Err(e)),
         };
         // `quint compile` gives these names to what it was told to check.
-        let mut o = Options { init: "q::init".into(), next: "q::step".into(), inv: vec![], ..opt.clone() };
+        let mut o = Options { init: "q::init".into(), next: "q::step".into(), inv: vec![], temporal: vec![], ..opt.clone() };
         o.inductive = opt.inductive.as_ref().map(|_| INDUCTIVE.into());
         if !opt.observe.is_empty() {
             o.observe = match observations(&mut m, opt.observe.len()) {
@@ -264,9 +270,13 @@ fn try_module(s: &Spec, module: &str, usual: bool, opt: &Options) -> Tried {
         } else if m.defs.iter().any(|d| &*d.name == "q::inv") {
             o.inv = vec!["q::inv".into()];
         }
+        if m.defs.iter().any(|d| &*d.name == TEMPORAL) {
+            o.temporal = vec![TEMPORAL.into()];
+        }
         if !usual || !missing.is_empty() {
             println!("Checking module {module} with --init={init} --step={next}");
         }
+        let properties = !o.inv.is_empty() || !o.temporal.is_empty();
         // The names that the person gave are clearer than those from `observations`.
         let own_names = |e: String| o.observe.iter().zip(&opt.observe).rev().fold(e, |e, (n, x)| e.replace(n, x));
         let result = check(&m, &o).map_err(|e| match e {
@@ -276,13 +286,13 @@ fn try_module(s: &Spec, module: &str, usual: bool, opt: &Options) -> Tried {
         return match result {
             Err(e @ Error::Input(_)) if !m.consts.is_empty() && opt.cinit.is_none() => {
                 // Without a constant in what is checked, or in an ASSUME, the mistake is another one.
-                let used = m.constants_of(&["q::init", "q::step", "q::inv", INDUCTIVE]);
+                let used = m.constants_of(&["q::init", "q::step", "q::inv", TEMPORAL, INDUCTIVE]);
                 if used.is_empty() {
-                    return checked(!o.inv.is_empty(), Err(e));
+                    return checked(properties, Err(e));
                 }
                 skipped(format!("no value for the constants {}", used.join(", ")), e)
             }
-            r => checked(!o.inv.is_empty(), r),
+            r => checked(properties, r),
         };
     }
     let why = format!("quint finds no {}", missing.join(" and no "));

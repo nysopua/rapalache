@@ -169,3 +169,167 @@
 # Apalache 0.62.3 refuses this --cinit, since it gives a value to N in two places. TLA+ allows N = 2, M = 3, and never M /= N + 1
 12 Cases --length=1 --cinit=CInit --inv=Bad
 0 Cases --length=1 --cinit=CInit --inv=Ok
+# Temporal properties
+0 Temporal --length=6 --temporal=Again
+12 Temporal --length=6 --temporal=NotAgain
+0 Temporal --length=6 --temporal=Leads
+12 Temporal --length=6 --temporal=NotLeads
+0 Temporal --length=6 --temporal=Stays
+12 Temporal --length=6 --temporal=NotStays
+0 Temporal --length=6 --temporal=Alternates
+0 Temporal --length=6 --temporal=StartOnce
+12 Temporal --length=6 --temporal=Order
+12 Temporal --length=6 --temporal=IfTemporal
+0 Temporal --length=6 --temporal=Same
+12 Temporal --length=6 --temporal=NotSame
+0 Temporal --length=6 --temporal=Let
+12 Temporal --length=6 --temporal=LetBad
+0 Temporal --length=6 --temporal=Reaches
+12 Temporal --length=6 --temporal=Below
+0 Temporal --length=6 --temporal=First
+12 Temporal --length=6 --temporal=FirstBad
+12 Temporal --length=6 --temporal=Step
+0 Temporal --length=4 --next=Up --temporal=Reaches
+0 Temporal --length=4 --next=Up --temporal=Stays
+0 Temporal --length=4 --next=Up --temporal=Step
+12 Temporal --length=4 --next=Lazy --temporal=Reaches
+12 Temporal --length=4 --next=Lazy --temporal=Below
+0 Temporal --length=4 --next=Lazy --temporal=Step
+12 Temporal --length=4 --next=Lazy --temporal=Stays
+# Apalache gives 0, since it needs a loop. But no step can repair a state that breaks [](x < 2).
+12 Temporal --length=4 --next=Up --temporal=Below
+# Apalache gives 12. But the first step goes from 0 to 1, and x' = x + 1 is about this step. Apalache reads x' as x at the start,
+# if an action is in the property and not inside of [] or <>. It gives the right result for [](x = 0 => x' = x + 1).
+0 Temporal --length=6 --temporal=FirstStep
+0 Temporal --length=6 --temporal=FirstStepBox
+# Apalache refuses these quantifiers. The results are those for each number by itself, as in the lines above.
+0 Temporal --length=6 --temporal=Each
+12 Temporal --length=6 --temporal=NotEach
+12 Temporal --length=6 --temporal=Some
+# Apalache does not support these either.
+75 Temporal --length=6 --temporal=Moving
+75 Temporal --length=6 --temporal=Fair
+75 Temporal --length=2 --inv=CanOr
+255 Temporal --length=6 --inv=Reaches
+12 Temporal --length=3 --temporal=Avoids
+12 Temporal --length=3 --next=Round --temporal=Avoids
+# Apalache gives 0 for 3 steps, and 12 for 4. But the 3 steps come back to x = 0, so x = 1 comes again after x = 2.
+12 Temporal --length=3 --next=Round --temporal=Order
+12 Temporal --length=4 --next=Round --temporal=Order
+# Apalache refuses the quantifiers, and gives these results for the same properties without them (EachToo and so on).
+0 TemporalConst --cinit=CInit --length=4 --temporal=Each
+12 TemporalConst --cinit=CInit --length=4 --temporal=NotEach
+0 TemporalConst --cinit=CInit --length=4 --temporal=Some
+12 TemporalConst --cinit=CInit --length=4 --temporal=NotSome
+0 TemporalConst --cinit=CInit --length=4 --temporal=EachToo
+12 TemporalConst --cinit=CInit --length=4 --temporal=NotEachToo
+0 TemporalConst --cinit=CInit --length=4 --temporal=SomeToo
+12 TemporalConst --cinit=CInit --length=4 --temporal=NotSomeToo
+12 TemporalOutside --length=4 --temporal=Never,Again
+12 TemporalOutside --length=4 --temporal=Again,Never
+12 TemporalOutside --length=4 --temporal=Nested
+# Apalache refuses these two as well, but for other reasons.
+75 TemporalOutside --length=4 --next=Range --temporal=Not5
+75 TemporalOutside --length=4 --temporal=Four
+12 Mixed --length=4 --next=flip --temporal=differ
+# Here, Apalache does not see what is wrong with x = 3, because there is no step after it, and so no loop.
+# But x = 3 is wrong for any next state, which is what the explicit search looks for.
+12 Mixed --no-deadlock --length=5 --temporal=both
+12 Mixed --no-deadlock --length=3 --temporal=both
+0 Mixed --no-deadlock --length=2 --temporal=both
+12 Mixed --no-deadlock --length=3 --temporal=notOr
+12 Mixed --no-deadlock --length=3 --temporal=ifElse
+12 Mixed --no-deadlock --length=3 --temporal=each
+12 Mixed --no-deadlock --length=3 --temporal=named
+0 Mixed --no-deadlock --length=5 --temporal=same
+0 Mixed --no-deadlock --length=5 --temporal=isUp
+75 Mixed --no-deadlock --length=0 --temporal=can
+# With a loop, as in Apalache
+12 LastState --length=2 --next=Loop --temporal=CaseOther
+12 LastState --length=2 --next=Loop --temporal=CaseOtherOk
+12 LastState --length=2 --next=Loop --temporal=Case
+12 LastState --length=2 --next=Loop --temporal=IfStep
+0 LastState --length=2 --next=Loop --temporal=IfStepOk
+12 LastState --length=2 --next=Loop --temporal=IfTemporal
+12 LastState --length=2 --next=Loop --temporal=Inside
+0 LastState --length=2 --next=Loop --temporal=Choose
+0 LastState --length=2 --next=Loop --temporal=ChooseTemporal
+12 LastState --length=2 --next=Loop --temporal=AllIn
+12 LastState --length=2 --next=Loop --temporal=Both
+12 LastState --length=2 --next=Loop --temporal=SomeInOk
+12 LastState --length=2 --next=Loop --temporal=AllInOk
+0 LastState --length=2 --next=Loop --temporal=BetweenOk
+12 LastState --length=2 --next=Loop --temporal=InsideOk
+12 LastState --length=2 --next=Loop --temporal=ArmsSame
+# No step is possible after x = 3, where Apalache gives 0 for all of them. The results follow from the definition in README.md.
+12 LastState --no-deadlock --length=2 --temporal=CaseOther
+0 LastState --no-deadlock --length=2 --temporal=CaseOtherOk
+12 LastState --no-deadlock --length=2 --temporal=Case
+12 LastState --no-deadlock --length=2 --temporal=IfStep
+0 LastState --no-deadlock --length=2 --temporal=IfStepOk
+12 LastState --no-deadlock --length=2 --temporal=IfTemporal
+75 LastState --no-deadlock --length=2 --temporal=Inside
+0 LastState --no-deadlock --length=2 --temporal=Choose
+0 LastState --no-deadlock --length=2 --temporal=ChooseTemporal
+75 LastState --no-deadlock --length=2 --temporal=SomeIn
+75 LastState --no-deadlock --length=2 --temporal=AllIn
+75 LastState --no-deadlock --length=2 --temporal=Both
+0 LastState --no-deadlock --length=2 --temporal=SomeInOk
+0 LastState --no-deadlock --length=2 --temporal=AllInOk
+0 LastState --no-deadlock --length=2 --temporal=BetweenOk
+0 LastState --no-deadlock --length=2 --temporal=InsideOk
+12 LastState --no-deadlock --length=2 --temporal=ArmsSame
+75 Mixed --length=0 --temporal=parts
+12 Mixed --length=2 --temporal=parts
+0 Mixed --length=2 --temporal=partsOk
+# As action invariants for Apalache. tests/apalache.rs also checks them inside of [].
+0 Steps --length=3 --inv=N1
+0 Steps --length=3 --inv=N2
+0 Steps --length=3 --inv=N3
+0 Steps --length=3 --inv=N4
+0 Steps --length=3 --inv=N5
+0 Steps --length=3 --inv=N6
+0 Steps --length=3 --inv=N7
+0 Steps --length=3 --inv=N8
+0 Steps --length=3 --inv=N9
+0 Steps --length=3 --inv=N10
+0 Steps --length=3 --inv=N11
+0 Steps --length=3 --inv=N12
+0 Steps --length=3 --inv=N13
+0 Steps --length=3 --inv=N14
+0 Steps --length=3 --inv=N15
+0 Steps --length=3 --inv=N16
+0 Steps --length=3 --inv=N17
+0 Steps --length=3 --inv=N18
+0 Steps --length=3 --inv=N19
+0 Steps --length=3 --inv=N20
+0 Steps --length=3 --inv=N21
+0 Steps --length=3 --inv=N22
+0 Steps --length=3 --inv=N23
+0 Steps --length=3 --inv=N24
+0 Steps --length=3 --inv=N25
+0 Steps --length=3 --inv=N26
+# Broken in the first state whatever comes next. By the definition in README.md, only 12 or 75 is right.
+75 Steps --init=Late --next=Dead --no-deadlock --length=2 --temporal=K1
+75 Steps --init=Late --next=Dead --no-deadlock --length=2 --temporal=K2
+75 Steps --init=Late --next=Dead --no-deadlock --length=2 --temporal=K3
+75 Steps --init=Late --next=Dead --no-deadlock --length=2 --temporal=K4
+75 Steps --init=Late --next=Dead --no-deadlock --length=2 --temporal=K5
+75 Steps --init=Late --next=Dead --no-deadlock --length=2 --temporal=K6
+75 Steps --init=Late --next=Dead --no-deadlock --length=2 --temporal=K7
+75 Steps --init=Late --next=Dead --no-deadlock --length=2 --temporal=K10
+75 Steps --init=Late --next=Dead --no-deadlock --length=2 --temporal=K11
+75 Steps --init=Late --next=Dead --no-deadlock --length=2 --temporal=K13
+75 Steps --init=Late --next=Dead --no-deadlock --length=2 --temporal=K14
+75 Steps --init=Late --next=Dead --no-deadlock --length=2 --temporal=K15
+75 Steps --init=Late --next=Dead --no-deadlock --length=2 --temporal=K16
+# An impossible step changes nothing.
+0 Impossible --no-deadlock --length=6 --temporal=same
+0 Impossible --no-deadlock --length=6 --next=up --temporal=same
+12 Impossible --no-deadlock --length=6 --temporal=differs
+# A next state with on = TRUE agrees with the first one. None agrees with the second one.
+0 Temporal --init=AtEnd --next=Stop --no-deadlock --length=2 --temporal=OnNext
+75 Temporal --init=AtEnd --next=Stop --no-deadlock --length=2 --temporal=OnBoth
+# One answer for both would claim too much for the temporal property.
+255 Temporal --inductive-invariant=First --temporal=Again
+255 Temporal --observation=First --temporal=Again

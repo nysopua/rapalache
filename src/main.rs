@@ -1,6 +1,6 @@
 mod modules;
 
-use modules::Spec;
+use modules::{Spec, TEMPORAL};
 use rapalache::checker::{check, Options, Outcome};
 use rapalache::{ir, itf};
 use std::process::exit;
@@ -21,6 +21,8 @@ Options:
   --next=NAME      the transition predicate or action, also --step [step for Quint, Next for TLA+
                    and for a Quint module without init or step]
   --inv=A,B        invariants to check: state or action invariants. Also --invariant
+  --temporal=A,B   temporal properties to check, with always, eventually and leadsTo. A violation is an execution
+                   that breaks the property whatever comes next, or one that comes back to an earlier state
   --observation=O  search for a state where O holds, instead of checking invariants and deadlocks.
                    O is a definition, or for a .qnt file any expression. Can be given several times,
                    and then the search ends at the first one that it reaches
@@ -61,6 +63,7 @@ fn run() -> i32 {
         init: "Init".into(),
         next: "Next".into(),
         inv: vec![],
+        temporal: vec![],
         observe: vec![],
         inductive: None,
         cinit: None,
@@ -92,6 +95,7 @@ fn run() -> i32 {
             "--next" | "--step" => next = Some(text()),
             "--main" => main = Some(text()),
             "--inv" | "--invariant" => opt.inv.extend(text().split(',').map(|s| s.trim().to_string())),
+            "--temporal" => opt.temporal.extend(text().split(',').map(|s| s.trim().to_string())),
             "--observation" => opt.observe.push(text().trim().to_string()),
             "--inductive-invariant" => opt.inductive = Some(text()),
             "--cinit" => opt.cinit = Some(text()),
@@ -108,6 +112,9 @@ fn run() -> i32 {
     let file = file.unwrap_or_else(|| usage("Expected a file."));
     if !opt.observe.is_empty() && !opt.inv.is_empty() {
         usage("--observation checks no invariants. Use --inv in a run of its own.");
+    }
+    if !opt.observe.is_empty() && !opt.temporal.is_empty() {
+        usage("--observation checks no temporal properties. Use --temporal in a run of its own.");
     }
     if !opt.observe.is_empty() && opt.inductive.is_some() {
         usage("--observation searches for a state, and --inductive-invariant needs none. Use them in two runs.");
@@ -130,12 +137,15 @@ fn run() -> i32 {
         if opt.inv.is_empty() && opt.observe.is_empty() && module.as_ref().is_ok_and(|m| m.defs.iter().any(|d| &*d.name == "q::inv")) {
             opt.inv = vec!["q::inv".into()];
         }
+        if opt.temporal.is_empty() && opt.observe.is_empty() && module.as_ref().is_ok_and(|m| m.defs.iter().any(|d| &*d.name == TEMPORAL)) {
+            opt.temporal = vec![TEMPORAL.into()];
+        }
     }
     opt.init = init.unwrap_or(opt.init);
     opt.next = next.unwrap_or(opt.next);
     let result = module.and_then(|m| check(&m, &opt));
     // The inductive invariant can be `q::inv` itself. Then there is no other one.
-    let inv = opt.inv.iter().any(|i| Some(i) != opt.inductive.as_ref());
+    let inv = !opt.temporal.is_empty() || opt.inv.iter().any(|i| Some(i) != opt.inductive.as_ref());
     report(result, &opt, inv, out.as_deref())
 }
 
@@ -170,12 +180,21 @@ fn report(result: Result<Outcome, ir::Error>, opt: &Options, inv: bool, out: Opt
         Ok(Outcome::NoError) => {
             println!("The outcome is: NoError (up to {} steps)", opt.length);
             if !inv {
-                println!("Only deadlocks were checked, since there is no --inv.");
+                println!("Only deadlocks were checked, since there is no --inv or --temporal.");
             }
             0
         }
         Ok(Outcome::TooShort(n)) => {
             println!("The outcome is: NoError (no execution has more than {n} steps)");
+            0
+        }
+        Ok(Outcome::NoLoop(name)) => {
+            println!("The outcome is: NoError (up to {} steps)", opt.length);
+            println!(
+                "But no execution of up to {} steps comes back to one of its states. So whether something happens at some time, \
+                 as {name} says, was not checked. A larger --length can help, or fewer values for the variables.",
+                opt.length
+            );
             0
         }
         Ok(Outcome::Inductive) => {

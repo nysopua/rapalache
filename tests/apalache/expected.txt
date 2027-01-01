@@ -81,3 +81,32 @@
 0 Bug3493Tuple --inv=Inv --length=3
 0 TestSets --length=0 --inv=TestExists
 0 y2k_cinit --length=0 --cinit=ConstInit --inv=Safety
+0 BoxDiamond --temporal=Liveness
+12 BoxDiamond --temporal=FalseLiveness
+0 DiamondBox --temporal=Liveness
+12 DiamondBox --temporal=FalseLiveness
+0 LongLoops --temporal=Liveness
+12 LongLoops --temporal=FalseLiveness
+0 LongPrefix --temporal=Liveness
+12 LongPrefix --temporal=FalseLiveness
+255 LongPrefix --inv=FalseLiveness
+0 ManyBoxes --temporal=Liveness
+12 ManyBoxes --temporal=FalseLiveness
+0 ManyDiamonds --temporal=Liveness
+12 ManyDiamonds --temporal=FalseLiveness
+0 NestedTemporalInBool --temporal=Liveness
+12 NestedTemporalInBool --temporal=FalseLiveness
+0 NoTemporalOperatorsInTemporalProp --temporal=Property
+0 NoTemporalOperatorsInTemporalProp --temporal=PropertyWithTemporal
+12 NoTemporalOperatorsInTemporalProp --temporal=ExplicitInvariant
+0 TemporalPropsOverActions --temporal=Liveness
+12 TemporalPropsOverActions --temporal=FalseLiveness
+0 LetIn --temporal=Liveness
+12 LetIn --temporal=FalseLiveness
+0 Bug2107 --temporal=P1
+0 Bug2107 --temporal=P2
+0 Bug2107 --temporal=P3
+0 NoLoopsNoProblems --temporal=Liveness
+# Apalache documents 0, since it only finds violations that repeat forever. But FalseLiveness == <>(x > 52) => [](y > 100), and
+# x starts with at most 50 and becomes larger than 52. So the first steps violate it, whatever comes after them.
+12 NoLoopsNoProblems --temporal=FalseLiveness

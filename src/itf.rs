@@ -32,12 +32,17 @@ pub fn itf(t: &Trace) -> J {
         }
         J::Object(o)
     });
-    json!({
+    let mut j = json!({
         "#meta": { "format": "ITF", "description": "Created by rapalache" },
         "params": params,
         "vars": vars,
         "states": states.collect::<Vec<_>>(),
-    })
+    });
+    if let Some(i) = t.back_to {
+        // The loop ends in the last state, which is the same as state i. So after it comes the state after i.
+        j["loop"] = json!(i + 1);
+    }
+    j
 }
 
 fn to_tla(v: &Value) -> String {
@@ -74,5 +79,8 @@ pub fn print(t: &Trace) {
                 println!("  /\\ {n} = {}", to_tla(v));
             }
         }
+    }
+    if let Some(i) = t.back_to {
+        println!("State {} is the same as state {i}, so the steps after state {i} can repeat forever.", t.states.len() - 1);
     }
 }

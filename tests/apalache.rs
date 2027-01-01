@@ -1,6 +1,7 @@
 //! The same specs and options must give the same exit code as Apalache. Its own integration tests are in
 //! `tests/apalache`.
 
+use serde_json::{json, Value as J};
 use std::process::Command;
 
 /// Runs the specs of a directory with the options in its `expected.txt`.
@@ -41,6 +42,43 @@ fn same_results_as_apalache_for_quint() {
 #[test]
 fn own_specs() {
     compare("specs", 6);
+}
+
+/// An invariant I and the temporal property []I are the same. So the results of Apalache for the invariants above are also the
+/// ones for this property, although Apalache itself misses some of them, since it needs a loop.
+#[test]
+fn always_is_an_invariant() {
+    let tests = format!("{}/tests", env!("CARGO_MANIFEST_DIR"));
+    let tmp = std::env::temp_dir().join(format!("rapalache-always-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let (mut n, mut bad) = (0, vec![]);
+    for dir in ["apalache", "specs"] {
+        let list = std::fs::read_to_string(format!("{tests}/{dir}/expected.txt")).unwrap();
+        // 255 is for a temporal property as an invariant. Inside of [], it is fine. An inductive invariant starts from other states.
+        for line in list.lines().filter(|l| !l.starts_with('#') && !l.starts_with("255") && !l.contains("--inductive")) {
+            let words: Vec<&str> = line.split(' ').collect();
+            let Some(inv) = words.iter().find_map(|w| w.strip_prefix("--inv=")).filter(|i| !i.contains(',')) else { continue };
+            let mut j: J = serde_json::from_str(&std::fs::read_to_string(format!("{tests}/{dir}/{}.json", words[1])).unwrap()).unwrap();
+            let declarations = j["modules"][0]["declarations"].as_array_mut().unwrap();
+            let Some(mut d) = declarations.iter().find(|d| d["name"] == inv).cloned() else { continue };
+            d["name"] = json!("Always");
+            d["body"] = json!({"type": "Bool", "kind": "OperEx", "oper": "GLOBALLY", "args": [d["body"].take()]});
+            declarations.push(d);
+            let file = tmp.join("spec.json");
+            std::fs::write(&file, j.to_string()).unwrap();
+            let options = words[2..].iter().filter(|w| !w.starts_with("--inv="));
+            let mut c = Command::new(env!("CARGO_BIN_EXE_rapalache"));
+            c.args(["check", "--quiet", "--timeout=60", "--temporal=Always"]).args(options).arg(&file);
+            let r = c.output().unwrap();
+            n += 1;
+            if r.status.code() != Some(words[0].parse().unwrap()) {
+                bad.push(format!("{line}: {:?} {}", r.status.code(), String::from_utf8_lossy(&r.stderr)));
+            }
+        }
+    }
+    std::fs::remove_dir_all(&tmp).unwrap();
+    assert!(n >= 100, "only {n} tests found");
+    assert!(bad.is_empty(), "{} of {n} differ:\n{}", bad.len(), bad.join("\n"));
 }
 
 /// What rapalache cannot check must never look like "no error".

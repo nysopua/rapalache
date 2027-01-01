@@ -86,6 +86,29 @@ fn a_long_expression() {
     assert_eq!(code, 0, "{out}{err}");
 }
 
+/// Apalache gives 0 for the first two, and 12 for `back`.
+#[test]
+fn temporal_properties() {
+    let (code, out, err) = run("repeat --temporal=comes");
+    assert_eq!(code, 0, "{out}{err}");
+    // After 2 steps, no execution is at an earlier state again. Then nothing can be said about `comes`.
+    has(&out, &["The outcome is: NoError (up to 3 steps)"]);
+    assert!(!out.contains("was not checked"), "{out}");
+    let (code, out, err) = run("repeat --temporal=comes --length=2");
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("no execution of up to 2 steps comes back to one of its states"), "{out}");
+    assert_eq!(run("repeat --temporal=stays,comes").0, 0);
+
+    let itf = std::env::temp_dir().join(format!("rapalache-{}.itf.json", std::process::id()));
+    let (code, out, err) = run(&format!("repeat --temporal=back --out-itf={}", itf.display()));
+    assert_eq!(code, 12, "{out}{err}");
+    has(&out, &["State 3 is the same as state 2, so the steps after state 2 can repeat forever."]);
+    // In this format, the loop ends in the last state. So it starts with the state after state 2.
+    let trace = std::fs::read_to_string(&itf).unwrap();
+    std::fs::remove_file(&itf).unwrap();
+    assert!(trace.contains("\"loop\": 3"), "{trace}");
+}
+
 /// With `--main`, nothing else is checked instead.
 #[test]
 fn only_the_module_of_main() {

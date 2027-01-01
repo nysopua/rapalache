@@ -103,10 +103,12 @@ fn value(j: &J) -> Val {
     }
 }
 
-fn trace(spec: &ir::Spec, file: &Path) -> Vec<State> {
+/// The states, and the one that the last is the same as if the trace has a loop.
+fn trace(spec: &ir::Spec, file: &Path) -> (Vec<State>, Option<usize>) {
     let j: J = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
     let state = |s: &J| spec.vars.iter().map(|(n, _)| (n.clone(), value(&s[n]))).collect();
-    j["states"].as_array().unwrap().iter().map(state).collect()
+    // The loop starts with the state after that one.
+    (j["states"].as_array().unwrap().iter().map(state).collect(), j["loop"].as_u64().map(|i| i as usize - 1))
 }
 
 fn tail(s: &[u8]) -> String {
@@ -121,20 +123,22 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
     // Apalache has no option for an inductive invariant.
     let inductive = seed % 5 == 3 && o.apalache.is_none();
     let mut spec = if inductive { gen.inductive() } else { gen.spec() };
+    // What a temporal property says about the last state only matters there. So it is not always the one of the longest execution.
+    let length = if spec.prop.is_some() && o.apalache.is_none() { (seed / 3) as usize % (o.length + 1) } else { o.length };
     // Some specs look for an observation. A state satisfies it if it violates the invariant that is its negation.
     // Not `seed % 4`, which decides about the values that TLA+ does not specify: both have to come together, too.
-    let obs = (!inductive && seed / 4 % 4 == 3).then(|| spec.inv.clone());
+    let obs = (!inductive && spec.prop.is_none() && seed / 4 % 4 == 3).then(|| spec.inv.clone());
     if let Some(e) = &obs {
         spec.inv = ir::op(&ir::Ty::Bool, "NOT", vec![e.clone()]);
     }
     let search = |spec: &ir::Spec| match &spec.ind {
         Some(ind) => search::induction(spec, ind),
-        None => search::search(spec, o.length),
+        None => search::search(spec, length),
     };
     // Most specs do not need a meaning for the values that TLA+ does not specify, and then the result must be the same.
     let outside = spec.outside.take();
     let want = match search(&spec) {
-        Err(Stop::Outside) => {
+        Err(Stop::Outside) if outside.is_some() || spec.prop.is_none() => {
             assert!(outside.is_some(), "a condition around it rules this out");
             spec.outside = outside;
             search(&spec)
@@ -151,15 +155,17 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
     let json = ir::module(&spec, obs.as_ref()).to_string();
     let (file, itf) = (dir.join(format!("{seed}.json")), dir.join(format!("{seed}.itf.json")));
     std::fs::write(&file, &json).unwrap();
-    let args = [format!("--length={}", o.length), file.display().to_string()];
+    let args = [format!("--length={length}"), file.display().to_string()];
+    let what = if spec.prop.is_some() { "--temporal=Prop" } else { "--inv=Inv" };
     let mut c = Command::new(&o.bin);
     c.args(["check", "--quiet", "--timeout=20"]).arg(format!("--out-itf={}", itf.display())).args(&args);
-    c.arg(if obs.is_some() { "--observation=Obs" } else { "--inv=Inv" });
+    c.arg(if obs.is_some() { "--observation=Obs" } else { what });
     c.args(inductive.then_some("--inductive-invariant=Ind"));
     let Some(q) = run(&mut c, Duration::from_secs(60)) else { return ("timeout".into(), None) };
 
     let kind = match want {
         Answer::Ok => "ok",
+        Answer::Undecided => "undecided",
         Answer::Empty => "empty",
         Answer::Violation(_) => "violation",
         Answer::Deadlock(_) => "deadlock",
@@ -188,26 +194,30 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
         _ => "failed",
     };
     let mut result = kind.to_string();
+    if spec.prop.is_some() {
+        result += " (temporal)";
+    }
     let mut bad = None;
+    let mut before_loop = false;
     if spec.outside.is_some() {
         // The search takes one of the meanings that TLA+ allows, and rapalache has to allow for all of them. So it can find
         // more errors, and earlier ones, but never fewer.
-        let steps = || trace(&spec, &itf).len() - 1;
+        let steps = || trace(&spec, &itf).0.len() - 1;
         let missed = match (got, want) {
             ("unsupported" | "unknown", _) | ("empty", Answer::Empty) => false,
             // An observation has to be reached for each meaning.
-            ("violation", w) if obs.is_some() => match (w, search::replay(&spec, &trace(&spec, &itf), true)) {
+            ("violation", w) if obs.is_some() => match (w, search::replay(&spec, &trace(&spec, &itf).0, None, true)) {
                 (Answer::Violation(n), Ok(None)) => steps() < n,
                 (_, Ok(None)) => true,
                 (_, wrong) => wrong.is_ok(),
             },
             ("violation" | "not at the start" | "not kept" | "not implied", _) => false,
-            ("ok", Answer::Violation(_)) | ("empty" | "failed", _) => true,
+            ("ok", Answer::Violation(_) | Answer::Undecided) | ("empty" | "failed", _) => true,
             ("ok", Answer::NotAtStart | Answer::NotKept | Answer::NotImplied) => true,
             ("deadlock", Answer::Deadlock(n)) => steps() < n,
             // It may only be sure of the deadlock, and not of an earlier violation.
             ("deadlock", Answer::Violation(n)) => steps() < n,
-            ("deadlock", Answer::Ok) => true,
+            ("deadlock", Answer::Ok | Answer::Undecided) => true,
             _ => false,
         };
         if missed {
@@ -215,34 +225,66 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
         }
         result = format!("{kind} for one meaning: {got}");
     } else if got == "unsupported" || got == "unknown" {
-        result = got.into();
-    } else if got != kind {
+        result = match want {
+            Answer::Undecided => "undecided (temporal)".into(),
+            // More caution than needed, but not wrong
+            _ if spec.prop.is_some() => format!("{got} but {kind} (temporal)"),
+            _ => got.into(),
+        };
+    } else if got != kind && !(got == "violation" && spec.prop.is_some()) {
         bad = Some(format!("explicit search says {want:?}, rapalache {got}: {}", tail(&q.stderr)));
     } else if let (Some(ind), true) = (&spec.ind, want != Answer::Ok && want != Answer::Empty) {
-        match search::replay_induction(&spec, ind, &trace(&spec, &itf), want) {
+        match search::replay_induction(&spec, ind, &trace(&spec, &itf).0, want) {
             Ok(x) => bad = x,
             Err(_) => result = "unspecified".into(),
         }
-    } else if let Answer::Violation(steps) | Answer::Deadlock(steps) = want {
-        let t = trace(&spec, &itf);
-        match search::replay(&spec, &t, got == "violation") {
+    } else if got == "violation" || got == "deadlock" {
+        // `search` does not see each violation of a temporal property that is certain, so `replay` judges those.
+        let (t, back) = trace(&spec, &itf);
+        // Apalache only finds violations of temporal properties that have a loop.
+        before_loop = spec.prop.is_some() && got == "violation" && back.is_none();
+        if back.is_some() {
+            result += " with a loop";
+        }
+        match search::replay(&spec, &t, back, got == "violation") {
             Ok(x) => bad = x,
             Err(_) => result = "unspecified".into(),
         }
-        // The one that rapalache takes for an observation can be longer, if a shorter one needs a value that TLA+ does not specify.
-        if bad.is_none() && (t.len() < steps + 1 || t.len() > steps + 1 && obs.is_none()) {
-            bad = Some(format!("the shortest error is after {steps} steps, the trace has {}", t.len() - 1));
+        if let (None, Answer::Violation(steps) | Answer::Deadlock(steps)) = (&bad, want) {
+            // `replay` can see that a violation is certain where `search` does not.
+            let shorter = spec.prop.is_some() && got == "violation";
+            // The one that rapalache takes for an observation can be longer, if a shorter one needs a value that TLA+ does not specify.
+            if t.len() < steps + 1 && !shorter || t.len() > steps + 1 && obs.is_none() {
+                bad = Some(format!("the shortest error is after {steps} steps, the trace has {}", t.len() - 1));
+            }
         }
     }
     if let (Some(apalache), None, "ok" | "violation" | "deadlock") = (&o.apalache, &bad, got) {
         let out = dir.join(format!("{seed}.out"));
-        let mut c = Command::new(apalache);
-        c.arg("check").arg("--inv=Inv").args(obs.is_some().then_some("--no-deadlock"));
-        c.env("JVM_ARGS", "-Xmx1g").arg(format!("--out-dir={}", out.display())).args(&args);
-        let z = c.output().unwrap_or_else(|e| panic!("{apalache}: {e}"));
+        let ask = |length: usize| {
+            let mut c = Command::new(apalache);
+            c.arg("check").arg(what).args(obs.is_some().then_some("--no-deadlock"));
+            c.env("JVM_ARGS", "-Xmx1g").arg(format!("--out-dir={}", out.display()));
+            c.args([&format!("--length={length}"), &args[1]]);
+            c.output().unwrap_or_else(|e| panic!("{apalache}: {e}"))
+        };
+        // Does what Apalache takes the property for have the result of Apalache?
+        let misread = |spec: &mut ir::Spec, code: Option<i32>| {
+            spec.prop = spec.prop.as_ref().map(search::as_apalache_reads);
+            spec.prop.is_some() && matches!((search(spec), code), (Ok(Answer::Ok), Some(0)) | (Ok(Answer::Violation(_)), Some(12)))
+        };
+        let mut z = ask(length);
+        if spec.prop.is_some() && got == "violation" && !before_loop && z.status.code() == Some(0) {
+            // For operators inside of each other, Apalache can need the loop a second time.
+            z = ask(2 * length);
+        }
         // 255 is a mistake in the input for Apalache. Here, it means one of its limits, such as SUBSET S = {...}.
         if z.status.code() == Some(255) {
             result += ", refused by Apalache";
+        } else if before_loop && z.status.code() == Some(0) {
+            result += ", which Apalache misses without a loop";
+        } else if z.status.code() != code && misread(&mut spec, z.status.code()) {
+            result += ", which Apalache gets wrong for the first step";
         } else if z.status.code() != code {
             let text = String::from_utf8_lossy(&z.stdout);
             let errors: String = text.lines().filter(|l| l.contains(" E@")).collect::<Vec<_>>().join("\n");

@@ -45,7 +45,9 @@ fn read_fuzz(line: &str, code: Option<i32>, count: u64) -> Result<(u64, u64), St
     let wrong = number(line, "differences")?;
     same_as_exit(wrong, code)?;
     let answers = ["ok", "empty", "violation", "deadlock", "reached", "not reached", "not at the start", "not kept", "not implied"];
-    let compared = numbers(line).iter().filter(|(_, w)| answers.contains(&w.trim_end_matches(" by induction"))).map(|(n, _)| n).sum();
+    // Those for a temporal property or an inductive invariant say so.
+    let kind = |w: &str| answers.contains(&w.split(" (temporal)").next().unwrap_or(w).trim_end_matches(" by induction"));
+    let compared = numbers(line).iter().filter(|(_, w)| kind(w)).map(|(n, _)| n).sum();
     if compared == 0 || compared * 10 < count * 9 {
         return Err(format!("only {compared} of {count} specs were compared: {line}"));
     }
@@ -248,6 +250,8 @@ mod tests {
         let some = "280 ok, 15 ok for one meaning: ok, 5 ok for one meaning: unsupported; 0 differences";
         assert_eq!(read_fuzz(some, Some(0), 300), Ok((0, 280)));
         assert!(read_fuzz("1 unspecified, 299 unsupported; 0 differences", Some(0), 300).is_err());
+        let temporal = "100 ok, 150 ok (temporal), 50 violation (temporal) with a loop; 0 differences";
+        assert_eq!(read_fuzz(temporal, Some(0), 300), Ok((0, 300)));
         assert!(read_fuzz("200 ok, 100 timeout; 0 differences", Some(0), 300).is_err());
         assert!(read_fuzz("; 0 differences", Some(0), 0).is_err());
         assert!(read_fuzz("seed 5: x", Some(101), 300).is_err());
