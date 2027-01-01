@@ -290,10 +290,12 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
             c.args([format!("--view=View_{view}"), format!("--max-error={MOST}")]);
             let Some(q) = run(&mut c, Duration::from_secs(60)) else { return ("timeout".into(), None) };
             let text = String::from_utf8_lossy(&q.stdout);
-            result += " + counts for a view";
             // An `assert` can fail after them, which ends the search.
             let got = text.lines().filter(|l| l.ends_with(": Inv is violated")).count();
-            if q.status.code() != Some(12) || got != want.min(MOST) {
+            // The spec can have another form for an observation, so that only this search is refused.
+            let refused = q.status.code() == Some(75);
+            result += if refused { " + refused for a view" } else { " + counts for a view" };
+            if !refused && (q.status.code() != Some(12) || got != want.min(MOST)) {
                 bad = Some(format!("there are {want} violations with another {view}, rapalache: {}", tail(&q.stdout)));
             }
         }
