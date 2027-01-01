@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><title>rapalacheの路線図</title>
+<meta name="claude:search" content="rapalacheの作業状況を1枚で見せる路線図。作る、既知検査、乱数検査、第三者検査、マージの5つが駅で、作業は色の違う路線。検査の結果、総合判定、直しで戻った回数、だれの番かが見える。画面から作業を止める、進める、ひとこと伝えることもできる。進捗ボード、ダッシュボード。">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;700&family=Zen+Maru+Gothic:wght@700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0f1d2b);--ink:light-dark(#14303f,#eaf3f6);--mute:light-dark(#4d6673,#a4bac6);--faint:light-dark(#9db6c1,#4a6579);--sky:light-dark(#d3eef8,#0b1626);--teal:light-dark(#1b7a87,#46b3c0);--bad:light-dark(#c93a1c,#f4886a);--sun:#ffb52e;--on:light-dark(#fff,#08202a);--rule:light-dark(#dbe7ec,#22384a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.7 "Zen Kaku Gothic New","Hiragino Sans",sans-serif;overflow-x:clip;overflow-wrap:anywhere}
+h1,h2,h3{font-family:"Zen Maru Gothic","Hiragino Maru Gothic ProN",sans-serif;margin:0;line-height:1.4}h1{font-size:clamp(25px,3.8vw,38px);margin-bottom:14px;word-break:auto-phrase}h2{font-size:clamp(21px,2.6vw,28px);margin-bottom:16px}h3{font-size:17px;margin-bottom:6px}
+p{margin:0 0 16px}a{color:var(--teal);text-underline-offset:3px}small{font-size:14px;color:var(--mute)}
+.in{max-width:1120px;margin-inline:auto}header,section{padding:clamp(20px,3vw,42px) max(4vw,14px)}header{background:linear-gradient(var(--sky),var(--bg))}section{padding-top:8px}
+button,textarea{font:inherit;color:inherit}button{cursor:pointer}button:focus-visible,a:focus-visible,textarea:focus-visible{outline:3px solid var(--bad);outline-offset:2px}
+.pill{min-height:44px;padding:0 18px;border-radius:22px;border:2px solid var(--teal);background:var(--bg);font-weight:700;font-size:15px}.pill.main{background:var(--teal);color:var(--on)}.pill:disabled{opacity:.45;cursor:default}.row{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+.ask{display:block;width:100%;text-align:left;border:0;background:var(--sun);color:#14303f;border-radius:14px;padding:10px 16px;margin-bottom:8px;font-weight:700}.ask small{display:block;color:#14303f}
+#map{position:relative;margin-top:16px}#map svg{display:block;width:100%}
+.lane{position:absolute;left:0;right:0;border-radius:16px;padding:2px 4px;pointer-events:none}.lane>*{pointer-events:auto}.pick{position:absolute;inset:0;width:100%;border:0;border-radius:16px;background:none}.pick:hover{background:light-dark(#1b7a870d,#ffffff0a)}
+.head{position:relative;display:flex;align-items:center;gap:4px 12px;pointer-events:none}.head button{pointer-events:auto;min-height:44px}.head b{font:700 17px/1.4 "Zen Maru Gothic",sans-serif;color:var(--l);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.head .end{margin-left:auto;display:flex;align-items:center;gap:10px;flex:none}.head small{white-space:nowrap}.small .head{flex-wrap:wrap}.small .head b{flex:0 0 100%}.small .head .end{margin-left:0;flex:0 0 100%;justify-content:space-between}
+.v{flex:none;font-weight:700;font-size:15px;line-height:1;padding:7px 13px;border-radius:16px;border:2px solid var(--sun);background:var(--bg)}.v.pass{background:var(--teal);border-color:var(--teal);color:var(--on)}.v.fail{background:var(--bad);border-color:var(--bad);color:var(--on)}
+.st{fill:light-dark(#ffffffb8,#ffffff0d);stroke:light-dark(#c3dbe4,#2c4557);stroke-width:1.5}.sn{font-weight:700;text-anchor:middle;fill:var(--ink)}.ic{fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.seg{fill:none;stroke:var(--l);stroke-linecap:round}.todo{stroke:var(--faint);stroke-width:2;stroke-dasharray:1 8;stroke-linecap:round}.fill{fill:var(--l)}.red{fill:var(--bad)}.none{fill:var(--bg);stroke:var(--faint);stroke-width:2}.n{font-size:14px;font-weight:700;text-anchor:middle;fill:var(--l);paint-order:stroke;stroke:var(--bg);stroke-width:4px}.n.w{fill:var(--mute)}.n.x{fill:var(--bad)}
+.halo{fill:none;stroke:var(--sun);stroke-width:5;animation:p 2.4s ease-in-out infinite}@keyframes p{50%{opacity:.25}}.offg{opacity:.2}.off .head{opacity:.45}
+.det{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:20px 44px}.det.all{grid-template-columns:minmax(0,1fr)}
+#name{display:flex;gap:12px;align-items:center;flex-wrap:wrap}#name i{width:22px;height:22px;border-radius:50%;background:var(--l)}
+.log{list-style:none;margin:0;padding:0;font-size:15px;line-height:1.6}.log li{display:grid;grid-template-columns:96px 150px minmax(0,1fr);gap:0 12px;padding:7px 0;border-top:1px solid var(--rule)}.log time,.log code{font:14px/1.7 ui-monospace,Menlo,Consolas,monospace;color:var(--mute)}.log b{white-space:nowrap}.log b.pass{color:var(--teal)}.log b.fail{color:var(--bad)}.log em{font-style:normal;font-weight:700;color:var(--l)}
+#order{margin:0 0 28px;padding:16px 18px;border-radius:16px;background:light-dark(#eaf6fa,#17293a)}textarea{display:block;width:100%;min-height:76px;margin:0 0 10px;padding:10px 12px;border-radius:12px;border:2px solid var(--faint);background:var(--bg)}#order label{font-weight:700}#order p{margin:10px 0 0}.err{color:var(--bad);font-weight:700}
+@media(max-width:700px){.det{grid-template-columns:minmax(0,1fr)}.log li{grid-template-columns:96px minmax(0,1fr)}.log span{grid-column:1/-1}}
+@media(prefers-reduced-motion:reduce){.halo{animation:none}}
+</style></head><body>
+<header><div class="in"><h1 id="now" aria-live="polite">読み込んでいます</h1><div id="asks"></div><div id="map"></div></div></header>
+<section><div class="in"><h2 id="name"></h2>
+<form id="order" hidden><div class="row" id="acts"></div><label for="say" style="display:block;margin-top:12px">ひとこと伝える</label><textarea id="say" maxlength="1000"></textarea><button class="pill" id="send">伝える</button><p id="reply" aria-live="polite"></p></form>
+<div id="det" class="det"></div></div></section>
+<section><div class="in"><h2>ボタンは届くか</h2><p id="link"></p><div class="row"><button class="pill" id="test">届くか試す</button><span id="tested" aria-live="polite"></span></div></div></section>
+<script>{
+const $=i=>document.getElementById(i),esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),https=u=>/^https:\/\//.test(u||'');
+const I={person:'<circle cx="12" cy="8" r="3.5"/><path d="M5 20c0-4 3-6.5 7-6.5s7 2.5 7 6.5"/>',check:'<path d="M5 12.5l4.5 4.5L19 7.5"/>',cross:'<path d="M7 7l10 10M17 7L7 17"/>',pause:'<path d="M9 6v12M15 6v12"/>',robot:'<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 8V4M9.5 12.5v2M14.5 12.5v2M2.5 12v4M21.5 12v4"/>',list:'<path d="M5 7l1.5 1.5L9 6M5 14l1.5 1.5L9 13M12 7.500h7M12 14.500h7"/>',dice:'<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8.500 8.500h.01M15.500 8.500h.01M12 12h.01M8.500 15.500h.01M15.500 15.500h.01"/>',eye:'<path d="M2.5 12S6 6 12 6s9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"/><circle cx="12" cy="12" r="2.5"/>',merge:'<path d="M6 7v10M6 7c0 5 5 8 10 8M4 5a2 2 0 1 0 4 0 2 2 0 1 0-4 0M4 19a2 2 0 1 0 4 0 2 2 0 1 0-4 0M16 15a2 2 0 1 0 4 0 2 2 0 1 0-4 0"/>'};
+const V={make:['作る','robot'],known:['既知検査','list'],random:['乱数検査','dice'],third:['第三者検査','eye'],merge:['マージ','merge']},K=Object.keys(V),CHECKS=['known','random','third'];
+const WORD={pass:'通過',fail:'不通過',run:'未了'},VERDICT={pass:'合格',fail:'不合格',open:'確認中'};
+const STATE={moving:['robot','Claudeの番'],waiting:['person','あなたの番'],stopped:['pause','止めています'],planned:['robot','これから'],done:['check','マージ済み']},KIND={stop:'止める',go:'進める',say:'ひとこと',test:'試し'};
+const LINES=['light-dark(#1b7a87,#46b3c0)','light-dark(#6a4fb3,#ab95ec)','light-dark(#2f62b8,#80aaf0)','light-dark(#3f7d2c,#86c46f)','light-dark(#b03579,#ee83b8)','light-dark(#8a5a1c,#d3a363)'];
+const TOP=62,DONE=3,LATE=5*60e3;
+let works=[],log=[],orders=[],acks=[],sel=null,small=false,comments=null,can='off',busy=false,trouble='',loaded=false;
+// ログを順に読んで今の状態にする。「作る」の行が来たら、検査はすべて未了に戻る。
+function fold(w){
+ let version=0,r={},merged=false;const back={};
+ const L=log.filter(s=>s.work===w.id);
+ for(const s of L){
+  if(s.k==='make'){const seen=CHECKS.filter(k=>r[k]),from=seen.filter(k=>r[k]==='fail').at(-1)||seen.at(-1);if(from)back[from]=(back[from]||0)+1;version++;r={}}
+  else if(s.k==='merge')merged=true;
+  else if(CHECKS.includes(s.k)&&WORD[s.r])r[s.k]=s.r;
+ }
+ const verdict=CHECKS.some(k=>r[k]==='fail')?'fail':CHECKS.every(k=>r[k]==='pass')?'pass':'open',running=CHECKS.filter(k=>r[k]==='run');
+ const at=merged||w.state==='done'?['merge']:!version||verdict==='fail'?['make']:verdict==='pass'?['merge']:running.length?running:[CHECKS.find(k=>r[k]!=='pass')];
+ return{L,version,r,merged,back,verdict,at};
+}
+const icon=(n,x,y,z,c)=>`<g class="ic" style="stroke:${c}" transform="translate(${x-12*z} ${y-12*z}) scale(${z})">${I[n]}</g>`;
+const prNo=w=>{const n=/\/pull\/(\d+)/.exec(w.pr||'');return n?'PR '+n[1]:''};
+const stateOf=w=>STATE[w.state]||STATE.moving;
+const sum=f=>`総合判定: ${VERDICT[f.verdict]}(${CHECKS.map(k=>`${V[k][0]}: ${WORD[f.r[k]]||'未了'}`).join('、')})`;
+const last=(id,kinds)=>orders.filter(o=>o.work===id&&(!kinds||kinds.includes(o.kind))).at(-1);
+const ackOf=o=>o&&acks.find(a=>a.id===o.id);
+const open=o=>o&&!['done','no'].includes(ackOf(o)?.s);
+function reply(o){
+ if(!o)return'';const a=ackOf(o),name=`「${KIND[o.kind]||'指示'}」`;
+ if(!a)return Date.now()-Date.parse(o.t)>LATE?`<span class="err">${name}に、まだ返事がありません。スレッドで直接伝えてください。</span>`:`${name}を送りました。Claudeの返事を待っています。`;
+ return `${name}${a.s==='got'?'をClaudeが受け取りました。':a.s==='no'?'はできませんでした。':'は済みました。'}${esc(a.what||'')}`;
+}
+function rows(){const r={waiting:0,stopped:1,moving:2,planned:3,done:4},L=[...works].sort((a,b)=>(r[a.state]??2)-(r[b.state]??2)||(a.order||0)-(b.order||0));return[...L.filter(w=>w.state!=='done'),...L.filter(w=>w.state==='done').slice(0,DONE)]}
+function line(w,y,x){
+ const f=fold(w),passed=k=>k==='make'?f.version>0&&f.verdict!=='fail':k==='merge'?f.merged||w.state==='done':f.r[k]==='pass',tip=(X,Y,a)=>{const z=7,p=(u,v)=>`${X-Math.cos(a)*z*u-Math.sin(a)*z*v},${Y-Math.sin(a)*z*u+Math.cos(a)*z*v}`;return`<path class="fill" d="M${X},${Y}L${p(1.5,.8)}L${p(1.5,-.8)}z"/>`};let o='';
+ for(let i=0;i<4;i++)o+=`<line class="${passed(K[i])||(i===0&&f.version)?'seg':'todo'}" ${passed(K[i])||(i===0&&f.version)?'stroke-width="6"':''} x1="${x(K[i])}" x2="${x(K[i+1])}" y1="${y}" y2="${y}"/>`;
+ for(const[k,n]of Object.entries(f.back)){const x1=x(k)-4,x2=x('make')+4,Y=y+20,h=Y+14+K.indexOf(k)*15,m=(x1+x2)/2,g=Math.atan2(Y+3-h,x2-m);o+=`<path class="seg" stroke-width="3" stroke-dasharray="7 5" d="M${x1},${Y}Q${m},${h} ${x2-Math.cos(g)*9},${Y+3-Math.sin(g)*9}"/>${tip(x2,Y+3,g)}<text class="n" x="${x1-(x1-x2)*.28}" y="${Y+(h-Y)*.42+6}">${n}回</text>`}
+ for(const k of K){const X=x(k),here=f.at.includes(k),fail=f.r[k]==='fail',ok=passed(k),who=ok?'check':fail?'cross':here?stateOf(w)[0]:null;
+  if(here&&['moving','waiting'].includes(w.state))o+=`<circle class="halo" cx="${X}" cy="${y}" r="23"/>`;
+  o+=who?`<circle class="${fail?'red':'fill'}" cx="${X}" cy="${y}" r="18"/>${icon(who,X,y,1,'var(--on)')}`:`<circle class="none" cx="${X}" cy="${y}" r="11"/>`;
+  if(CHECKS.includes(k))o+=`<text class="n ${fail?'x':ok?'':'w'}" x="${X}" y="${y-30}">${WORD[f.r[k]]||'未了'}</text>`}
+ return`<g style="--l:${w.line}" class="${sel&&sel!==w.id?'offg':''}">${o}</g>`;
+}
+const action=w=>({moving:'stop',planned:'stop',stopped:'go',waiting:'go'})[w.state];
+const locked=w=>busy||can!=='available'||open(last(w.id,['stop','go']));
+const act=(w,c='')=>action(w)?`<button type="button" class="pill ${c}" data-do="${action(w)}" data-w="${esc(w.id)}" ${locked(w)?'disabled':''} aria-label="${esc(w.title)}を${KIND[action(w)]}">${KIND[action(w)]}</button>`:'';
+function map(){
+ const W=Math.round($('map').clientWidth);if(!W)return;small=W<620;
+ const R=rows(),LANE=small?222:166,pad=small?34:74,x=k=>pad+K.indexOf(k)*(W-2*pad)/4,H=TOP+Math.max(R.length,1)*LANE,cw=small?62:116,focus=document.activeElement?.closest?.('#map button'),key=focus&&[focus.dataset.id,focus.dataset.w];
+ $('map').innerHTML=`<svg viewBox="0 0 ${W} ${H}" height="${H}" aria-hidden="true">${K.map(k=>`<rect class="st" x="${x(k)-cw/2}" y="1" width="${cw}" height="${H-2}" rx="30"/>${icon(V[k][1],x(k),18,.9,'var(--mute)')}<text class="sn" x="${x(k)}" y="48" font-size="${small?(k==='third'?11.5:13):16}">${V[k][0]}</text>`).join('')}${R.map((w,i)=>line(w,TOP+i*LANE+(small?138:94),x)).join('')}</svg>`+R.map((w,i)=>{const f=fold(w),p=last(w.id,['stop','go']),wait=open(p)?`「${KIND[p.kind]}」の返事待ち`:stateOf(w)[1];
+  return`<div class="lane${small?' small':''}${sel&&sel!==w.id?' off':''}" style="top:${TOP+i*LANE}px;height:${LANE-6}px;--l:${w.line}"><button class="pick" data-id="${esc(w.id)}" aria-pressed="${sel===w.id}" aria-label="${esc(w.title)}。${sum(f)}。${wait}"></button><div class="head"><b>${esc(w.title)}${prNo(w)?` <small>${prNo(w)}</small>`:''}</b><span class="end"><span class="v ${f.verdict}">${VERDICT[f.verdict]}</span><small>${wait}</small>${act(w)}</span></div></div>`}).join('');
+ if(key)[...document.querySelectorAll('#map button')].find(b=>b.dataset.id===key[0]&&b.dataset.w===key[1])?.focus({preventScroll:true});
+}
+const two=n=>String(n).padStart(2,'0'),time=t=>{const d=new Date(t);return isNaN(d)?'<time>時刻なし</time>':`<time datetime="${esc(t)}">${two(d.getMonth()+1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}</time>`};
+const entry=(s,w)=>`<li style="--l:${w.line}">${time(s.t)}<b class="${s.r||''}">${V[s.k]?.[0]||esc(s.k)}${s.r?` ${s.r==='run'?'開始':WORD[s.r]||''}`:''}</b><span>${sel?'':`<em>${esc(w.title)}</em> `}${esc(s.what)}${s.ref?` <code>${esc(s.ref)}</code>`:''}</span></li>`;
+function draw(){
+ [...works].sort((a,b)=>a.id.localeCompare(b.id)).forEach((w,i)=>w.line=LINES[i%LINES.length]);
+ if(sel&&!works.some(w=>w.id===sel))sel=null;
+ const live=works.filter(w=>w.state!=='done'),you=live.filter(w=>w.state==='waiting'),stop=live.filter(w=>w.state==='stopped'),w=works.find(w=>w.id===sel);
+ $('now').textContent=!live.length?'今、動いている作業はありません':you.length?`${live.length}件のうち${you.length}件が、あなたの番です`:`あなたの番はありません。${live.length-stop.length?`${live.length-stop.length}件をClaudeが進めます`:`${stop.length}件を止めています`}`;
+ $('asks').innerHTML=you.map(w=>`<button class="ask" data-id="${esc(w.id)}">${esc(w.ask||'判断を待っています。')}<small>${esc(w.title)}</small></button>`).join('');
+ map();
+ $('order').hidden=!w||w.state==='done';$('det').className='det'+(w?'':' all');
+ if(!w){$('name').textContent='最近の動き';$('det').innerHTML=`<ol class="log">${log.map(s=>[s,works.find(w=>w.id===s.work)]).filter(p=>p[1]).sort((a,b)=>String(b[0].t).localeCompare(String(a[0].t))||b[0].n-a[0].n).slice(0,10).map(p=>entry(...p)).join('')}</ol>`}
+ else{const f=fold(w);$('name').innerHTML=`<i style="--l:${w.line}"></i>${esc(w.title)} <button class="pill" data-all>全部に戻る</button>`;
+  $('acts').innerHTML=act(w,'main')+(https(w.pr)?`<a href="${esc(w.pr)}">${f.verdict==='pass'&&!f.merged?'GitHubでマージする':'PRを見る'}</a>`:'')+(https(w.thread)?`<a href="${esc(w.thread)}">スレッドを開く</a>`:'');
+  $('det').innerHTML=`<div><h3>検査の結果</h3><p>${sum(f)}。試していない書き方: ${esc(w.untried||'まだ書かれていません')}</p><h3>何をかなえるか</h3><p>${esc(w.intent)}</p></div><ol class="log">${f.L.map(s=>entry(s,w)).reverse().join('')||'<li>まだ始めていません</li>'}</ol>`}
+ controls();
+}
+function controls(){
+ const ok=can==='available',o=sel&&last(sel),t=last('board',['test']),a=ackOf(t);
+ $('send').disabled=busy||!ok||!$('say').value.trim();$('test').disabled=busy||!ok||(open(t)&&Date.now()-Date.parse(t.t)<LATE);
+ $('reply').innerHTML=trouble?`<span class="err">${esc(trouble)}</span>`:reply(o);
+ $('link').textContent=ok?'使えます。押すと、このページのコメントとしてClaudeに届きます。':can==='wait'?'確かめています。':'今は、ボタンを受け取れるClaudeがいません。止めたいときは、スレッドで直接伝えてください。';
+ $('tested').innerHTML=!t?'まだ試していません。':a?`${time(t.t)} に押して、${Math.max(1,Math.round((Date.parse(a.t)-Date.parse(t.t))/1e3))}秒後にClaudeが返事をしました。`:reply(t);
+}
+let db=null;
+async function check(){can=comments?await comments.canSendToClaude().catch(()=>'off'):'off';if(loaded)draw();else controls()}
+// コメントが送れてから記録する。送れなかった指示を、届いたように見せないため。
+async function order(kind,work,text){
+ if(busy||!comments||!db)return false;busy=true;trouble='';controls();map();
+ const w=works.find(w=>w.id===work),id=`${work}-${Date.now()}`,t=new Date().toISOString(),words={stop:`「${w?.title}」を止めてください。`,go:`「${w?.title}」を進めてください。`,say:`「${w?.title}」について: ${text}`,test:'ボタンが届くかの試しです。返事だけしてください。'}[kind]+`\n(指示 ${id})`;
+ let sent=null;
+ try{
+  const old=orders.filter(o=>o.work===work&&o.comment).at(-1)?.comment,fresh=async()=>comments.sendToClaude({anchor:await comments.anchorFor(kind==='test'?$('test'):$('name')),text:words});
+  sent=old?await comments.sendToClaude({threadId:old,text:words}).catch(e=>['not_found','reply_limit'].includes(e.code)?fresh():Promise.reject(e)):await fresh();
+ }catch(e){trouble=e.code==='consent_required'?'送っていません。コメントの許可が必要です。もう一度押すと、許可を選べます。':`送れたか確かめられません(${e.code||'不明'})。スレッドで直接伝えてください。`}
+ if(sent)try{await db.doc('orders/'+id).set({work,kind,text:text||'',t,comment:sent.threadId})}catch(e){trouble='Claudeには送りましたが、この画面に記録できませんでした。'}
+ busy=false;draw();if(kind==='test'&&trouble)$('tested').innerHTML=`<span class="err">${esc(trouble)}</span>`;return!!sent;
+}
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.do){sel=b.dataset.w;order(b.dataset.do,b.dataset.w);return}
+ if(b.id==='test'){order('test','board');return}
+ if(b.dataset.id){const next=sel===b.dataset.id&&b.className!=='ask'?null:b.dataset.id;if(next!==sel){$('say').value='';trouble=''}sel=next}else if('all'in b.dataset)sel=null;else return;
+ draw();if(sel)$('name').scrollIntoView({block:'nearest',behavior:'smooth'})});
+$('order').addEventListener('submit',async e=>{e.preventDefault();const v=$('say').value.trim(),w=sel;if(v&&await order('say',w,v)&&$('say').value.trim()===v){$('say').value='';controls()}});
+$('say').addEventListener('input',()=>{$('send').disabled=busy||can!=='available'||!$('say').value.trim()});
+const size=new ResizeObserver(map);size.observe($('map'));
+setInterval(()=>{if(!document.hidden)check()},30e3);
+const hot=window.claude?.hot,start=d=>{sel=d?.sel||null;$('say').value=d?.say||''};
+hot?.snapshot?.(()=>({sel,say:$('say').value}));if(hot?.ready)hot.ready(start);else start(hot?.data);
+(async()=>{
+ can='wait';window.claude?.use?.('comments').then(c=>{comments=c;check()});
+ db=await window.claude?.use?.('db');const fail=()=>{$('now').textContent='記録を読めませんでした。claude.aiにログインして、開き直してください。'};
+ if(!db)return fail();
+ const on=(c,f)=>db.collection(c).onSnapshot(s=>{f(s.docs.map(d=>({...d.data(),id:d.id})));if(loaded)draw()},fail),byT=(a,b)=>String(a.t).localeCompare(String(b.t));
+ on('works',r=>{works=r;loaded=true});on('log',r=>log=r.sort((a,b)=>a.n-b.n));on('orders',r=>orders=r.sort(byT));on('acks',r=>acks=r);
+})();
+}</script></body></html>
