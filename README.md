@@ -75,12 +75,13 @@ Z3 of your system, or the one in the directory `Z3_LIBRARY_PATH_OVERRIDE`.
 | Logic | quantifiers over sets, `CHOOSE`, `IF`, `CASE`, `LET`, operators with parameters, also with type variables, higher-order operators |
 | Actions | `x' = e`, `x' \in S`, `UNCHANGED`, disjunctions, quantifiers, `IF` and `CASE` over actions |
 | Any value | `Gen(n)` (`apalache::generate(n)`) with a name: `\E x \in {Gen(n)}: ...`, `x' = Gen(n)`, or a whole `LET` definition that is not Boolean |
-| Checks | state invariants, action invariants, trace invariants (`Inv(hist)`, about all states so far), inductive invariants, temporal properties, deadlocks, observations, `--cinit`, `ASSUME`, configuration files of TLC (`--config=FILE`), several violations (`--max-error=N --view=V`), random sequences of transitions (`rapalache simulate`) |
+| Checks | state invariants, action invariants, trace invariants (`Inv(hist)`, about all states so far), inductive invariants, temporal properties, deadlocks, observations, `--cinit`, `ASSUME`, configuration files of TLC (`--config=FILE`) and of Apalache (`--config-file=FILE`, `.apalache.json`), several violations (`--max-error=N --view=V`), random sequences of transitions (`rapalache simulate`) |
 
 **Not yet:** the elements of `a..b` if nothing limits a or b (as for `n \in Int`), recursive operators, fairness (`weakFair`, `WF_x`)
 and `ENABLED`, reading TLA+ without Apalache.
 rapalache refuses a spec that needs one of these. It also refuses what Apalache ignores in a configuration file although it matters:
-`CONSTRAINT`, `ACTION_CONSTRAINT`, `POSTCONDITION`, fairness with a temporal property, and `[][Next]_v` if `v` does not have all variables. It also refuses `Gen` inside of another expression, such as `Gen(1) + 1`: Apalache copies some
+`CONSTRAINT`, `ACTION_CONSTRAINT`, `POSTCONDITION`, fairness with a temporal property, and `[][Next]_v` if `v` does not have all variables.
+It refuses the tuning options `search.transitionFilter` and `search.invariantFilter`, and `Gen` inside of another expression, such as `Gen(1) + 1`: Apalache copies some
 expressions, so that one `Gen` can have several values there. Write `\E x \in {Gen(1)}: ... x + 1 ...`.
 
 `f[x]` for an x outside of the domain can be any value, and so can `Head(<<>>)`, a `CHOOSE` without a witness, and

@@ -631,8 +631,12 @@ impl<'a> World<'a> {
         let right = match got {
             "assert" => self.next(&k.step, last) == Err(Stop::Assert),
             "deadlock" => true,
-            _ if k.goal == Goal::Steps => trace.windows(2).any(|s| self.keeps(k, &s[0], &s[1]) == Ok(false)),
-            _ => self.holds(&k.what, last)? == (k.goal == Goal::Observe),
+            // An `assert` of the property that fails is wrong, too.
+            _ if k.goal == Goal::Steps => trace.windows(2).any(|s| matches!(self.keeps(k, &s[0], &s[1]), Ok(false) | Err(Stop::Assert))),
+            _ => match self.holds(&k.what, last) {
+                Err(Stop::Assert) => k.goal == Goal::Keep,
+                holds => holds? == (k.goal == Goal::Observe),
+            },
         };
         Ok((!right).then(|| format!("the trace does not show the {got}")))
     }
@@ -682,8 +686,10 @@ struct Check {
     refuse: bool,
     /// The same if the search evaluates a `nondet` in a value. If not, nothing may have noticed the definition that has it.
     refuse_used: bool,
-    /// A definition in it has a parameter that nothing uses. An argument for it can have a `nondet` without a need to refuse it.
-    unused: bool,
+    /// Because of a `nondet` in a value
+    refuse_nondet: bool,
+    /// An argument has a `nondet`, but nothing uses it. Then there is no need to refuse that.
+    dropped: bool,
     /// The result may be "unsupported".
     may_refuse: bool,
     /// Something in it can have a division of a negative number. Then rapalache can leave out a part that is not sure, and find
@@ -1210,14 +1216,24 @@ impl Gen {
         };
         used.is_some_and(|d| self.has_nondet(&d.body, all)) || parts(q).into_iter().any(|x| self.has_nondet(x, all))
     }
-    fn has_unused(&self, q: &Q) -> bool {
-        let drops = |d: &Def| d.params.iter().any(|p| !uses(&d.body, p)) || self.has_unused(&d.body);
+    /// Is there an argument with a `nondet` for a parameter that nothing uses? `local` has the definitions around `q`.
+    fn drops_nondet<'a>(&'a self, q: &'a Q, local: &[&'a Def]) -> bool {
         let here = match q {
-            Q::Let(d, _) => drops(d),
-            Q::Name(f) | Q::Call(f, _) => self.defs.get(f).is_some_and(drops),
+            Q::Call(f, args) => match local.iter().rev().copied().find(|d| d.name == *f).or_else(|| self.defs.get(f)) {
+                Some(d) => {
+                    let dropped = d.params.iter().zip(args).any(|(p, a)| !uses(&d.body, p) && self.has_nondet(a, true));
+                    dropped || self.defs.contains_key(f) && self.drops_nondet(&d.body, &[])
+                }
+                None => false,
+            },
+            Q::Name(f) => self.defs.get(f).is_some_and(|d| self.drops_nondet(&d.body, &[])),
+            Q::Let(d, b) => {
+                let inner: Vec<&Def> = local.iter().copied().chain([&**d]).collect();
+                return self.drops_nondet(&d.body, local) || self.drops_nondet(b, &inner);
+            }
             _ => false,
         };
-        here || parts(q).into_iter().any(|x| self.has_unused(x))
+        here || parts(q).into_iter().any(|x| self.drops_nondet(x, local))
     }
     fn choice_in(&self, d: &Def, all: bool) -> Choice {
         if d.kind == "action" { self.choice(&d.body, all) } else { self.in_value(&d.body, all) }
@@ -1365,9 +1381,10 @@ impl Gen {
                 temporal,
                 inductive,
                 length: g.r.range(0, 3) as usize,
-                refuse: refuse || here == Choice::Value,
+                refuse,
+                refuse_nondet: here == Choice::Value,
                 refuse_used: somewhere == Choice::Value,
-                unused: own.iter().flatten().any(|d| g.has_unused(&d.body)),
+                dropped: own.iter().flatten().any(|d| g.drops_nondet(&d.body, &[])),
                 may_refuse: somewhere != Choice::No || asserts || g.now.places || g.now.division,
                 division: g.now.division || before,
             });
@@ -1466,7 +1483,7 @@ fn one(g: &Gen, c: &Check, bin: &str, json: &Path, states: &[State]) -> (String,
         work: Cell::new(0),
     };
     let ask = |w: &World| if c.inductive.is_empty() { w.search(c, c.length) } else { w.induction(c, states) };
-    let (mut wants, mut unknown, mut refuse) = (vec![], false, c.refuse);
+    let (mut wants, mut unknown, mut refuse) = (vec![], false, c.refuse || c.refuse_nondet);
     for round in 0..=EARLY {
         for meaning in 0..4 {
             let w = world(round, meaning);
@@ -1508,7 +1525,7 @@ fn one(g: &Gen, c: &Check, bin: &str, json: &Path, states: &[State]) -> (String,
     let want = wants[0];
     let bad = match got {
         "unsupported" if refuse => None,
-        _ if refuse && !c.unused => Some("it has to be refused".to_string()),
+        _ if refuse && (c.refuse || !c.dropped) => Some("it has to be refused".to_string()),
         "failed" => Some(tail(&q.stderr)),
         "unsupported" | "unknown" => None,
         "ok" => {
