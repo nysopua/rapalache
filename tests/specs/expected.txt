@@ -844,7 +844,12 @@
 12 Infinite --length=1 --init=Zero --next=Stay --inv=XOk
 12 Infinite --length=1 --init=Zero --inv=XBad --no-deadlock
 # These follow from TLA+.
+0 Infinite --length=2 --inv=WholeOk
+12 Infinite --length=2 --inv=WholeBad
+0 Infinite --length=2 --inv=MinusOk
 0 Infinite --length=2 --inv=VagueOk
 12 Infinite --length=2 --inv=VagueBad
 75 Infinite --length=2 --observation=VagueBad
 0 Infinite --length=2 --observation=VagueOk
+# A CHOOSE that each element would compute again
+75 Infinite --length=2 --inv=AgainOk

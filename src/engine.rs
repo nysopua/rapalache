@@ -2364,13 +2364,19 @@ impl Engine {
                 self.add_set(es)
             }
             ("SET_INTERSECT" | "SET_MINUS", [x, y]) => {
-                let (mut x, mut s) = (self.eval(x, env)?, self.eval(y, env)?);
-                if o == "SET_INTERSECT" && matches!(self.cell(x), V::IntSet | V::NatSet | V::StrSet) {
-                    std::mem::swap(&mut x, &mut s);
+                let (x, y) = if o == "SET_INTERSECT" && is_endless(x) { (y, x) } else { (x, y) };
+                // Each element looks at y again, and then something like a CHOOSE in it could have another value.
+                let whole = is_endless(y) && is_specified(y);
+                let (mut x, mut s) = (self.eval(x, env)?, if whole { None } else { Some(self.eval(y, env)?) });
+                if let (Some(s), "SET_INTERSECT", V::IntSet | V::NatSet | V::StrSet) = (&mut s, o, self.cell(x)) {
+                    std::mem::swap(&mut x, s);
                 }
                 let mut es = vec![];
                 for (c, g) in self.elems(x)? {
-                    let m = self.member(c, s)?;
+                    let m = match s {
+                        Some(s) => self.member(c, s)?,
+                        None => self.under(&g, |e| e.member_of(c, y, env))?,
+                    };
                     es.push((c, and([g, if o == "SET_MINUS" { not(&m) } else { m }])));
                 }
                 self.add_set(es)
@@ -2945,7 +2951,7 @@ fn is_specified(e: &E) -> bool {
         K::Op(o, a) => {
             let ok = match &**o {
                 "FUN_APP" => matches!(a[0].ty, Ty::Tup(_) | Ty::Rec(_)),
-                "EQ" | "NE" | "AND" | "OR" | ANY | "NOT" | "LT" | "LE" | "GT" | "GE" | "PLUS" | "MINUS" | "SET_IN" | "SET_NOT_IN"
+                "EQ" | "NE" | "AND" | "OR" | ANY | "NOT" | "LT" | "LE" | "GT" | "GE" | "PLUS" | "MINUS" | "UNARY_MINUS" | "SET_IN" | "SET_NOT_IN"
                 | "TUPLE" | "RECORD" | "SET_ENUM" | "SET_MAP" | "SET_FILTER" | "SET_TIMES" | "SET_UNION2" | "SET_MINUS" | "SET_INTERSECT"
                 | "RECORD_SET" | "FUN_SET" | "INT_RANGE" | "SET_POWERSET" | "Variants!Variant" | "constant" => true,
                 _ => false,

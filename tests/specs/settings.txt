@@ -1,0 +1,75 @@
+# CODE|a configuration file for --config-file|more options, all for Settings.tla. The codes come from Apalache 0.62.3, except after a comment.
+0|{"checker":{"cinit":"CInit","length":4,"inv":["Below"]}}|
+12|{"checker":{"cinit":"CInit","length":4,"inv":["Below","BelowSmall"]}}|
+0|{"checker":{"cinit":"CInit","length":1,"inv":["BelowSmall"]}}|
+12|{"checker":{"cinit":"CInit","length":1,"inv":["BelowSmall"]}}|--length=2
+0|{"checker":{"cinit":"CInit","length":4,"inv":["BelowSmall"]}}|--inv=Below
+12|{"checker":{"cinit":"CInit","length":1,"init":"Init2","inv":["Below"]}}|
+0|{"checker":{"cinit":"CInit","length":1,"init":"Init2","inv":["Below"]}}|--init=Init
+0|{"checker":{"cinit":"CInit","length":4,"next":"Stay","inv":["BelowSmall"]}}|
+12|{"checker":{"cinit":"CInit","length":6}}|
+0|{"checker":{"cinit":"CInit","length":6,"no-deadlock":true}}|
+12|{"checker":{"cinit":"CInit","length":6,"no-deadlock":false}}|
+0|{"checker":{"cinit":"CInit","length":6,"no-deadlock":false}}|--no-deadlock=true
+12|{"checker":{"cinit":"CInit","length":6,"no-deadlock":true}}|--no-deadlock=false
+0|{"checker":{"cinit":"CInit","length":4,"temporal":["AlwaysBelow"],"no-deadlock":true}}|
+255|{"checker":{"cinit":"CInit","length":2,"inv":["BelowSmall"],"max-error":2,"view":"x"}}|
+255|{"checker":{"cinit":"CInit","length":2,"inv":["BelowSmall"],"max-error":2}}|
+255|{"checker":{"cinit":"CInit","length":1,"length":4,"inv":["BelowSmall"]}}|
+255|{"checker":{"cinit":"CInit","lenght":4,"inv":["BelowSmall"]}}|
+255|{"checker":{"cinit":"CInit","length":"1","inv":["BelowSmall"]}}|
+255|{"checker":{"cinit":"CInit","length":1,"inv":"BelowSmall"}}|
+255|{"checker":{"cinit":"CInit","length":1,"inv":[1]}}|
+255|{"checker":{"cinit":"CInit","length":1,"no-deadlock":"true"}}|
+255|{"checker":{"cinit":"CInit","length":1.5}}|
+0|{"checker":{"cinit":"CInit","length":1,"tuning":{"search.invariant.mode":"after","smt.randomSeed":"3"}}}|
+255|{"checker":{"cinit":"CInit","length":1,"tuning":{"smt.randomSeed":3}}}|
+0|{"checker":{"cinit":"CInit","length":1,"algo":"offline","smt-encoding":"arrays","discard-disabled":false}}|
+255|{"checker":{"cinit":"CInit","length":1,"algo":"wrong"}}|
+255|{"checker":{"cinit":"CInit","length":1,"smt-solver":"wrong"}}|
+0|{"features":["rows"],"checker":{"cinit":"CInit","length":1}}|
+255|{"features":["cols"],"checker":{"cinit":"CInit","length":1}}|
+255|{"debug":1,"checker":{"cinit":"CInit","length":1}}|
+255|{"invalid":{"key":"foo"}}|--cinit=CInit --length=1
+0|{"typechecker":{"infer-poly":true},"checker":{"cinit":"CInit","length":1}}|
+255|{"typechecker":{"wrong":true},"checker":{"cinit":"CInit","length":1}}|
+255|{"checker":{"cinit":"CInit","length":1}} {}|
+255|{"checker":{"cinit":"CInit","length":1},}|
+255|[]|--cinit=CInit --length=1
+0|{}|--cinit=CInit --length=1
+255|{"checker":{"init":"","cinit":"CInit","length":1}}|
+0|{"checker":{"inv":[],"cinit":"CInit","length":1}}|
+255|{"checker":{"inv":[""],"cinit":"CInit","length":1}}|
+255|{"checker":{"inv":["Below,BelowSmall"],"cinit":"CInit","length":2}}|
+255|{"checker":{"inv":null,"cinit":"CInit","length":2}}|
+0|{"out-dir":"./o","run-dir":"./r","output":"./o.tla","checker":{"cinit":"CInit","length":1}}|
+12|{"checker":{"cinit":"CInit","length":4,"inv":["Below"]}}|--inv=BelowSmall
+12|{"checker":{"cinit":"CInit","length":4,"config":"configs/small2.cfg"}}|
+12|{"checker":{"cinit":"CInit","length":4,"init":"Init2","config":"configs/small2.cfg","inv":["Below"]}}|
+12|{}|--cinit=CInit --length=4 --inv=BelowSmall --tuning-options=search.invariant.mode=after:smt.randomSeed=3
+255|{}|--cinit=CInit --length=4 --inv=BelowSmall --tuning-options=search.invariant.mode
+255|{}|--cinit=CInit --length=1 --tuning-options=search.foo=1
+255|{}|--cinit=CInit --length=1 --tuning-options=search.invariant.mode=x
+255|{}|--cinit=CInit --length=1 --tuning-options-file=configs/tuning.properties
+255|{}|--cinit=CInit --length=1 --tuning-options-file=missing.properties
+12|{"checker":{"cinit":"CInit","length":6,"config":"configs/nodead2.cfg","no-deadlock":false}}|
+0|{"checker":{"cinit":"CInit","length":6,"config":"configs/nodead2.cfg"}}|
+12|{}|--cinit=CInit --length=6 --config=configs/nodead2.cfg --no-deadlock=false
+0|{"checker":{"cinit":"CInit","length":4,"inv":[],"config":"configs/small2.cfg"}}|
+0|{"checker":{"cinit":"CInit","length":4,"inv":[]}}|--config=configs/small2.cfg
+255|{"source":"--no-deadlock","checker":{"cinit":"CInit","length":6}}|
+# Apalache says 0 for these: nothing comes back to a state before, a negative length, and tuning options that it only checks on the command line.
+75|{"checker":{"cinit":"CInit","length":4,"temporal":["Reach"],"no-deadlock":true}}|
+255|{"checker":{"cinit":"CInit","length":-1}}|
+255|{"checker":{"cinit":"CInit","length":1,"tuning":{"search.invariant.mode":"later"}}}|
+255|{"checker":{"cinit":"CInit","length":1,"tuning":{"search.unknown":"1"}}}|
+# These filters leave out a part of the search.
+75|{}|--cinit=CInit --length=1 --tuning-options=search.transitionFilter=.*
+75|{"checker":{"cinit":"CInit","length":1,"tuning":{"search.invariantFilter":"1->.*"}}}|
+75|{}|--cinit=CInit --length=1 --tuning-options-file=configs/return.properties
+# Two files. Apalache ends with 1.
+255|{}|--cinit=CInit --length=1 --config-file=other.json
+# An observation is not an option of Apalache. The invariants of a file do not stop it.
+0|{"checker":{"cinit":"CInit","length":2,"inv":["Below"],"temporal":["Reach"]}}|--observation=NoneDone
+# The name that the code has for an empty list
+255|{"checker":{"cinit":"CInit","length":4,"inv":["BelowSmall"]}}|--inv-none

@@ -1546,6 +1546,60 @@ const MUTANTS: &[Mutant] = &[
         old: "let known = (std::mem::take(&mut self.constants), std::mem::take(&mut self.apps), std::mem::take(&mut self.as_fun));",
         new: "let known = (self.constants.clone(), self.apps.clone(), self.as_fun.clone());",
     },
+    Mutant {
+        name: "the invariants of a file of options are dropped",
+        file: "settings",
+        old: r#"all.extend(names(k, v)?.iter().map(|n| format!("--{k}={n}")));"#,
+        new: r#"_ = names(k, v)?;"#,
+    },
+    Mutant {
+        name: "a file of options replaces the command line",
+        file: "main",
+        old: r#"all.retain(|a| !args.iter().any(|b| key(a) == key(b)) && !(observe && ["--inv", "--temporal"].contains(&key(a))));"#,
+        new: r#"let args: Vec<String> = args.into_iter().filter(|b| !all.iter().any(|a| key(a) == key(b))).collect();"#,
+    },
+    Mutant {
+        name: "a filter for transitions is ignored",
+        file: "settings",
+        old: r#""search.transitionFilter" | "search.invariantFilter" => {"#,
+        new: r#""search.transitionFilter" | "search.invariantFilter" if v.is_empty() => {"#,
+    },
+    Mutant {
+        name: "a key that is there twice in a file of options",
+        file: "settings",
+        old: r#"if all.iter().any(|x| x.0 == k) {"#,
+        new: r#"if false {"#,
+    },
+    Mutant {
+        name: "the file of options in this directory is not read",
+        file: "main",
+        old: r#"file.or_else(settings::default_file)"#,
+        new: r#"file"#,
+    },
+    Mutant {
+        name: "the elements of a set without those of an infinite one",
+        file: "engine",
+        old: "None => self.under(&g, |e| e.member_of(c, y, env))?,",
+        new: r#"None => t(o != "SET_MINUS"),"#,
+    },
+    Mutant {
+        name: "a configuration file of TLC replaces --no-deadlock=false",
+        file: "main",
+        old: "if !before.deadlock {",
+        new: "if !before.deadlock || c.deadlock == Some(false) {",
+    },
+    Mutant {
+        name: "an empty list in a file of options says nothing",
+        file: "settings",
+        old: "if json(v)? == J::Array(vec![]) {",
+        new: "if false {",
+    },
+    Mutant {
+        name: "the second file of options is dropped",
+        file: "main",
+        old: r#"key(a) == "--config-file").count() > 1"#,
+        new: r#"key(a) == "--config-file").count() > 2"#,
+    },
 ];
 
 const FAST: [&str; 5] = ["--release", "--config", "profile.release.debug=0", "--config", "profile.release.opt-level=1"];
