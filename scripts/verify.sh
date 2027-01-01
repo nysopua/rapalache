@@ -46,9 +46,9 @@ cargo test --release -p checks --bin goals
 read -r version commit apa_version apa_commit < <(target/release/goals --pins)
 tools=$PWD/target/quint-$version quint=$PWD/target/quint-$version/node_modules/.bin/quint
 [ -e "$quint" ] || npm install --silent --no-fund --no-audit --prefix "$tools" "@informalsystems/quint@$version"
-echo "== $((count / 250)) files of random specs in Quint, and $((count / 100)) ways to put modules together, from seed $seed"
-target/release/fuzz --count=$((count / 250)) --seed="$seed" --quint="$quint"
-target/release/fuzz --count=$((count / 100)) --seed="$seed" --modules="$quint"
+echo "== $(((count + 249) / 250)) files of random specs in Quint, and $(((count + 99) / 100)) ways to put modules together, from seed $seed"
+target/release/fuzz --count=$(((count + 249) / 250)) --seed="$seed" --quint="$quint"
+target/release/fuzz --count=$(((count + 99) / 100)) --seed="$seed" --modules="$quint"
 if [ -n "$goals" ]; then
   examples=$PWD/target/examples-$commit
   apa=$PWD/target/apalache-$apa_version apa_source=$PWD/target/apalache-source-$apa_commit

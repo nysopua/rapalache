@@ -858,6 +858,12 @@ const MUTANTS: &[Mutant] = &[
         new: "        let _ = f;\n",
     },
     Mutant {
+        name: "Quint: an assert that a temporal property does not depend on",
+        file: "temporal",
+        old: "e.judge(body, env, neg)",
+        new: "e.holds(body, env, neg, true)",
+    },
+    Mutant {
         name: "Quint: an assert is only a condition",
         file: "checker",
         old: ".failed.push(and([f, whole]));",

@@ -386,10 +386,16 @@ fn main() {
     let all: usize = kinds.values().sum();
     let refused: usize = kinds.iter().filter(|k| useless(k.0)).map(|k| k.1).sum();
     let few = (o.quint.is_some() || o.modules.is_some()) && refused * 4 > all * 3;
+    // Without a reason that the search knows, some caution is fine. More of it would hide lost answers.
+    let careful: usize = kinds.iter().filter(|k| k.0.starts_with("refused for no reason")).map(|k| k.1).sum();
+    let careful = if careful * 50 > all + 100 { careful } else { 0 };
     let kinds: Vec<String> = kinds.iter().map(|(k, n)| format!("{n} {k}")).collect();
     println!("{}; {differences} differences", kinds.join(", "));
     if few {
         println!("more than three quarters of them say nothing about rapalache");
     }
-    exit((differences > 0 || few) as i32);
+    if careful > 0 {
+        println!("{careful} are refused for no reason");
+    }
+    exit((differences > 0 || few || careful > 0) as i32);
 }

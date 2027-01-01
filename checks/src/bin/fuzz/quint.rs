@@ -682,6 +682,8 @@ struct Check {
     refuse: bool,
     /// The same if the search evaluates a `nondet` in a value. If not, nothing may have noticed the definition that has it.
     refuse_used: bool,
+    /// A definition in it has a parameter that nothing uses. An argument for it can have a `nondet` without a need to refuse it.
+    unused: bool,
     /// The result may be "unsupported".
     may_refuse: bool,
     /// Something in it can have a division of a negative number. Then rapalache can leave out a part that is not sure, and find
@@ -734,6 +736,10 @@ fn parts(q: &Q) -> Vec<&Q> {
         Q::Match(v, a, b) => [&**v, b].into_iter().chain(a.as_ref().map(|a| &*a.1)).collect(),
         Q::Act(a) | Q::Assign(_, a) => vec![a],
     }
+}
+
+fn uses(q: &Q, name: &str) -> bool {
+    matches!(q, Q::Name(n) | Q::Call(n, _) if n == name) || parts(q).into_iter().any(|x| uses(x, name))
 }
 
 struct Gen {
@@ -1204,6 +1210,15 @@ impl Gen {
         };
         used.is_some_and(|d| self.has_nondet(&d.body, all)) || parts(q).into_iter().any(|x| self.has_nondet(x, all))
     }
+    fn has_unused(&self, q: &Q) -> bool {
+        let drops = |d: &Def| d.params.iter().any(|p| !uses(&d.body, p)) || self.has_unused(&d.body);
+        let here = match q {
+            Q::Let(d, _) => drops(d),
+            Q::Name(f) | Q::Call(f, _) => self.defs.get(f).is_some_and(drops),
+            _ => false,
+        };
+        here || parts(q).into_iter().any(|x| self.has_unused(x))
+    }
     fn choice_in(&self, d: &Def, all: bool) -> Choice {
         if d.kind == "action" { self.choice(&d.body, all) } else { self.in_value(&d.body, all) }
     }
@@ -1274,7 +1289,7 @@ impl Gen {
             let goal = g.r.pick(&[Goal::Keep, Goal::Keep, Goal::Keep, Goal::Observe, Goal::Steps]);
             g.tame = goal == Goal::Keep && g.r.chance(0.3);
             // A simple step, so that nothing else hides what is wrong with a small invariant
-            let small = goal != Goal::Steps && g.r.chance(0.3);
+            let small = g.r.chance(0.3);
             if small {
                 let kind = g.r.pick(&[0, 0, 0, 0, 1, 1, 1, 2, 2]);
                 g.now = Flags { division: kind == 0, asserts: kind == 1, places: kind == 2, ..Flags::default() };
@@ -1284,7 +1299,7 @@ impl Gen {
             let mut refuse = false;
             let (mut keep, mut temporal, mut inductive) = (vec![], None, String::new());
             let asserts = g.now.asserts;
-            g.now.asserts &= small || g.r.chance(0.4) && goal == Goal::Keep;
+            g.now.asserts &= small || g.r.chance(0.4);
             let what = if goal == Goal::Steps {
                 keep = g.r.pick(&[vec!["x", "y"], vec!["x", "y"], vec!["x"], vec!["y", "s"]]);
                 let what = format!("way{i}");
@@ -1293,7 +1308,11 @@ impl Gen {
                     g.add("action", &what, a);
                 } else {
                     let (x, c) = (op("next", vec![Q::Name("x".into())]), g.ex(T::Int, &vec![], 2));
-                    let body = op(g.r.pick(&["ilt", "ilte", "eq"]), vec![c, x]);
+                    let mut body = op(g.r.pick(&["ilt", "ilte", "eq"]), vec![c, x.clone()]);
+                    if g.now.asserts && g.r.chance(0.6) {
+                        // Mostly, the second part is true.
+                        body = op("or", vec![g.asserting(), op("ilte", vec![Q::Int(g.r.range(-1, 1)), x])]);
+                    }
                     g.add("temporal", &what, body);
                 }
                 let names = || keep.iter().map(|x| Q::Name(x.to_string())).collect::<Vec<_>>();
@@ -1341,6 +1360,7 @@ impl Gen {
                 length: g.r.range(0, 3) as usize,
                 refuse: refuse || here == Choice::Value,
                 refuse_used: somewhere == Choice::Value,
+                unused: own.iter().flatten().any(|d| g.has_unused(&d.body)),
                 may_refuse: somewhere != Choice::No || asserts || g.now.places || g.now.division,
                 division: g.now.division || before,
             });
@@ -1481,7 +1501,7 @@ fn one(g: &Gen, c: &Check, bin: &str, json: &Path, states: &[State]) -> (String,
     let want = wants[0];
     let bad = match got {
         "unsupported" if refuse => None,
-        _ if refuse => Some("it has to be refused".to_string()),
+        _ if refuse && !c.unused => Some("it has to be refused".to_string()),
         "failed" => Some(tail(&q.stderr)),
         "unsupported" | "unknown" => None,
         "ok" => {
