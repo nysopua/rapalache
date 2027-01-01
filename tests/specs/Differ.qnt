@@ -28,6 +28,27 @@ module Differ {
   val constantNamed = { val a = -7 / 2 a == x / 2 }
   val constantUp = -7 / 2 == -3
   val constantOnly = -7 / 2 == -3 or -7 / 2 == -4
+  // Apalache makes a number of these first, although they have variables. So it finds a violation of each: -3 is not -4.
+  val zeroTimes = (x * 0 - 7) / 2 == x / 2
+  val zeroRest = (x * 0 - 7) % 2 == x % 2
+  val minusSelf = (x - x - 7) / 2 == x / 2
+  val minusSum = ((x + y) - (x + y) - 7) / 2 == x / 2
+  val powerZero = (x^0 - 8) / 2 == x / 2
+  val restOne = (x % 1 - 7) / 2 == x / 2
+  val sameIf = (if (x < 0) -7 else -7) / 2 == x / 2
+  val surelyIf = (if (x == x) -7 else x) / 2 == x / 2
+  val surelyOr = (if (x < 0 or true) -7 else x) / 2 == x / 2
+  val tuplesIf = (if ((x, 1) == (x, 2)) x else -7) / 2 == x / 2
+  val emptyIf = (if (Set().contains(x)) x else -7) / 2 == x / 2
+  val filterIf = (if (Set(x).filter(i => false).exists(i => i == 0)) x else -7) / 2 == x / 2
+  val sizeZero = (1.to(x - x).size() * y - 7) / 2 == x / 2
+  val fieldZero = ({ a: 0, b: x }.a * x - 7) / 2 == x / 2
+  def zeroOf(a) = a * 0 - 7
+  val callZero = zeroOf(x) / 2 == x / 2
+  // But not of these, so that all agree.
+  val onlyIf1 = (if (x < y) -7 else 7) / 2 == x / 2
+  val times1 = (x * 1 + 0) / 2 == x / 2
+  val sizeLess = (Set(x, y).size() - 9) / 2 == x / 2
   // For TLC, % with a negative divisor is a mistake, also if nothing is left.
   val restExact = (x - 1) % -2 == 0
   val restUnused = x < 0 or x % -2 == 0

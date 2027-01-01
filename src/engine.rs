@@ -13,6 +13,7 @@ use crate::prep::{has_assert, mentions, ANY, ASSERT, FOLD_RIGHT, QUOTIENT, RANGE
 use crate::trans::ONE_ARM;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 use z3::ast::{Ast, AstKind, Bool, Int};
 use z3::DeclKind;
@@ -54,8 +55,8 @@ enum Slot {
     Cell(Id, Bool),
     /// A LET definition, which is translated when it is first used.
     /// With the result goes the condition under which it is vague (see `Engine::vague`). The others are for `Engine::fails` and
-    /// `is_constant`.
-    Lazy(E, Env, OnceCell<(Id, Bool)>, OnceCell<Bool>, OnceCell<bool>),
+    /// `folded`.
+    Lazy(E, Env, OnceCell<(Id, Bool)>, OnceCell<Bool>, OnceCell<Folded>),
 }
 pub struct Bind {
     name: Rc<str>,
@@ -100,16 +101,204 @@ fn definition(env: &Env, name: &str) -> Option<(E, Env)> {
     }
 }
 
-/// Is the value known without the variables, and without the element that a quantifier is about?
-fn is_constant(e: &E, env: &Env) -> bool {
-    match &e.k {
-        K::Name(n) => match slot(env, n) {
-            Some(Slot::Lazy(e, env, .., known)) => *known.get_or_init(|| is_constant(e, env)),
-            _ => false,
+/// What Apalache can make of an expression before its search. It does not look at the variables, but it knows that `x * 0`
+/// and `x - x` are 0.
+/// (`ConstSimplifier`, `ExprOptimizer` and `Keramelizer`.)
+#[derive(Clone, Copy, Default)]
+struct Folded {
+    /// The same for expressions that Apalache finds to be equal, if both are `sure`
+    hash: u64,
+    /// The value, if it is surely this one
+    int: Option<i128>,
+    bool: Option<bool>,
+    /// Can it become a constant? In doubt, it does: then a division is refused, and no mistake is missed.
+    constant: bool,
+    /// Apalache cannot make something else of it that is not known here.
+    sure: bool,
+    /// The set `{}`
+    empty: bool,
+}
+
+impl Folded {
+    fn new(what: impl Hash, constant: bool) -> Self {
+        let mut h = DefaultHasher::new();
+        what.hash(&mut h);
+        Folded { hash: h.finish(), constant, sure: true, ..Folded::default() }
+    }
+    fn node(o: &str, a: &[Folded]) -> Self {
+        let hashes: Vec<u64> = a.iter().map(|x| x.hash).collect();
+        Folded { sure: a.iter().all(|x| x.sure), ..Folded::new((o, hashes), a.iter().all(|x| x.constant)) }
+    }
+    /// A number, or only some constant if it is too large
+    fn int(i: Option<i128>) -> Self {
+        Folded { int: i, sure: i.is_some(), ..Folded::new(("int", i), true) }
+    }
+    fn bool(b: bool) -> Self {
+        Folded { bool: Some(b), ..Folded::new(("bool", b), true) }
+    }
+    fn nothing() -> Self {
+        Folded { empty: true, ..Folded::new("{}", true) }
+    }
+    /// Maybe a constant, and maybe something else
+    fn open(self) -> Self {
+        Folded { constant: true, sure: false, ..self }
+    }
+    fn not(self) -> Self {
+        // `!!x` is x again.
+        self.bool.map_or(Folded { hash: !self.hash, ..self }, |b| Folded::bool(!b))
+    }
+    /// Could it be this number?
+    fn may_be(&self, i: i128) -> bool {
+        self.constant && self.int.is_none_or(|x| x == i)
+    }
+    fn may_equal(&self, other: &Folded) -> bool {
+        let apart = |x: &Folded, y: &Folded| !x.constant && y.constant && y.sure;
+        self.hash == other.hash || (!self.sure || !other.sure) && !apart(self, other) && !apart(other, self)
+    }
+    /// `and`, or `or` if `all` is false
+    fn either(a: &[Folded], all: bool) -> Self {
+        let rest: Vec<Folded> = a.iter().filter(|x| x.bool != Some(all)).copied().collect();
+        let node = |r: &[Folded]| Folded::node(if all { "AND" } else { "OR" }, r);
+        match &rest[..] {
+            [] => Folded::bool(all),
+            r if r.iter().any(|x| x.bool == Some(!all)) => Folded::bool(!all),
+            [x] => *x,
+            r if r.iter().any(|x| x.constant) => node(r).open(),
+            r => node(r),
+        }
+    }
+}
+
+/// The value of a field of `{ a: 1, b: x }`, if it is clear which record this is.
+fn field(record: &E, key: &str, env: &Env) -> Option<Folded> {
+    match &record.k {
+        K::Name(n) => definition(env, n).and_then(|(e, env)| field(&e, key, &env)),
+        K::Let(ds, b) => field(b, key, &bind_defs(env, ds)),
+        K::Op(o, a) if &**o == "RECORD" => {
+            a.chunks(2).find(|f| matches!(&f[0].k, K::Str(n) if n == key)).map(|f| folded(&f[1], env))
+        }
+        _ => None,
+    }
+}
+
+fn folded(e: &E, env: &Env) -> Folded {
+    let (o, args) = match &e.k {
+        K::Name(n) => {
+            return match slot(env, n) {
+                Some(Slot::Lazy(e, env, .., known)) => *known.get_or_init(|| folded(e, env)),
+                _ => Folded::new(n, false),
+            }
+        }
+        K::Let(ds, b) => return folded(b, &bind_defs(env, ds)),
+        K::Int(i) => return Folded::int(i.parse().ok()),
+        K::Bool(b) => return Folded::bool(*b),
+        K::Op(o, a) => (&**o, a),
+        k => return Folded::new(format!("{k:?}"), true),
+    };
+    let a: Vec<Folded> = args.iter().map(|x| folded(x, env)).collect();
+    let node = Folded::node(o, &a);
+    let open_if = |c: bool| if c { node.open() } else { node };
+    match (o, &a[..]) {
+        ("PLUS", [x, y]) => match (x.int, y.int) {
+            (Some(i), Some(j)) => Folded::int(i.checked_add(j)),
+            (Some(0), _) => *y,
+            (_, Some(0)) => *x,
+            _ => node,
         },
-        K::Op(_, a) => a.iter().all(|x| is_constant(x, env)),
-        K::Let(ds, b) => is_constant(b, &bind_defs(env, ds)),
-        _ => true,
+        ("MINUS", [x, y]) => match (x.int, y.int) {
+            (Some(i), Some(j)) => Folded::int(i.checked_sub(j)),
+            (Some(0), _) => Folded::node("UNARY_MINUS", &[*y]),
+            (_, Some(0)) => *x,
+            _ => open_if(x.may_equal(y)),
+        },
+        ("UNARY_MINUS", [x]) if x.int.is_some() => Folded::int(x.int.and_then(i128::checked_neg)),
+        ("MULT", [x, y]) => match (x.int, y.int) {
+            (Some(i), Some(j)) => Folded::int(i.checked_mul(j)),
+            (Some(0), _) | (_, Some(0)) => Folded::int(Some(0)),
+            (Some(1), _) => *y,
+            (_, Some(1)) => *x,
+            _ => open_if(x.may_be(0) || y.may_be(0)),
+        },
+        ("DIV" | "MOD" | QUOTIENT | REMAINDER, [x, y]) => {
+            let quotient = o == "DIV" || o == QUOTIENT;
+            match (x.int, y.int) {
+                (_, Some(1)) if quotient => *x,
+                (Some(i), Some(j)) if j != 0 && i % j == 0 => Folded::int(Some(if quotient { i / j } else { 0 })),
+                _ => open_if(x.may_be(0) || x.may_equal(y) || (!quotient && y.may_be(1))),
+            }
+        }
+        ("POW", [x, y]) => match y.int {
+            Some(1) => *x,
+            _ => open_if(x.may_be(0) || x.may_be(1) || y.may_be(0)),
+        },
+        ("LT" | "GT" | "LE" | "GE", [Folded { int: Some(i), .. }, Folded { int: Some(j), .. }]) => Folded::bool(match o {
+            "LT" => i < j,
+            "GT" => i > j,
+            "LE" => i <= j,
+            _ => i >= j,
+        }),
+        ("LT" | "GT" | "LE" | "GE", _) => node,
+        ("EQ" | "EQUIV" | "NE", [x, y]) => {
+            let r = match (x.int, y.int) {
+                (Some(i), Some(j)) => Folded::bool(i == j),
+                // Apalache compares two tuples part by part.
+                _ if !matches!(args[0].ty, Ty::Int | Ty::Bool | Ty::Str) || x.may_equal(y) => node.open(),
+                _ => Folded::node("EQ", &a),
+            };
+            if o == "NE" { r.not() } else { r }
+        }
+        ("NOT", [x]) => x.not(),
+        ("AND", _) => Folded::either(&a, true),
+        ("OR" | ANY, _) => Folded::either(&a, false),
+        ("IMPLIES", [x, y]) => Folded::either(&[x.not(), *y], false),
+        ("IF_THEN_ELSE", [c, x, y]) => match c.bool {
+            Some(c) => if c { *x } else { *y },
+            _ if e.ty == Ty::Bool => open_if(a.iter().any(|x| x.constant)),
+            _ => {
+                let one = c.constant && (x.constant || y.constant);
+                let same = x.constant && y.constant && x.may_equal(y);
+                // If both are the same, this is equal to them.
+                if one || same { node.open() } else { Folded { constant: false, sure: node.sure && !x.may_equal(y), ..node } }
+            }
+        },
+        ("CASE" | "CASE_OTHER", _) => {
+            // In CASE_OTHER, the value without a condition comes first.
+            let values = || a.iter().skip((o == "CASE") as usize).step_by(2);
+            let conditions = || a.iter().skip((o != "CASE") as usize).step_by(2);
+            let all: Vec<&Folded> = values().filter(|x| x.constant).collect();
+            let same = all.iter().enumerate().any(|(i, x)| all[..i].iter().any(|y| x.may_equal(y)));
+            let decided = e.ty == Ty::Bool || conditions().any(|c| c.constant);
+            if !all.is_empty() && (decided || same) { node.open() } else { Folded { constant: false, sure: false, ..node } }
+        }
+        ("SET_ENUM", []) => Folded::nothing(),
+        ("SET_UNION2", [x, y]) if x.empty => *y,
+        ("SET_UNION2" | "SET_MINUS", [x, y]) if y.empty => *x,
+        ("SET_UNION2", [x, y]) => Folded { sure: node.sure && !x.may_equal(y), ..node },
+        ("SET_INTERSECT" | "SET_MINUS", [x, y]) => open_if(x.constant || y.empty || x.may_equal(y) || (o == "SET_INTERSECT" && y.constant)),
+        ("FiniteSets!Cardinality", [s]) if s.empty => Folded::int(Some(0)),
+        // Their number of elements becomes a formula.
+        ("INT_RANGE" | "SET_POWERSET", _) => Folded { sure: false, ..node },
+        ("FUN_APP", [_, _]) => match &args[1].k {
+            K::Str(key) => field(&args[0], key, env).unwrap_or_else(|| {
+                open_if(!is_path(&args[0], env))
+            }),
+            _ => node,
+        },
+        ("PRIME", _) => node,
+        ("SET_IN" | "SET_NOT_IN", _) if is_path(&args[1], env) => node,
+        ("constant", [x]) => *x,
+        // Any other condition: Apalache has too many rules for sets and quantifiers.
+        _ if e.ty == Ty::Bool => node.open(),
+        _ => node,
+    }
+}
+
+/// Is it a variable, or a part of one?
+fn is_path(e: &E, env: &Env) -> bool {
+    match &e.k {
+        K::Name(n) => definition(env, n).is_none_or(|(e, env)| is_path(&e, &env)),
+        K::Op(o, a) => matches!(&**o, "FUN_APP" | "PRIME") && is_path(&a[0], env),
+        _ => false,
     }
 }
 
@@ -1857,7 +2046,7 @@ impl Engine {
             }
             (QUOTIENT | REMAINDER, [x, y]) => {
                 let (x, y) = (self.integer(x, env)?, self.integer(y, env)?);
-                let r = self.divide(o == QUOTIENT, &x, &y, || is_constant(e, env))?;
+                let r = self.divide(o == QUOTIENT, &x, &y, || [&a[0], &a[1]].iter().all(|x| folded(x, env).constant))?;
                 self.add(V::I(r))
             }
             ("UNARY_MINUS", [x]) => {

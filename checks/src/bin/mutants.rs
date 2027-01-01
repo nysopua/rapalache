@@ -934,6 +934,30 @@ const MUTANTS: &[Mutant] = &[
         new: "if false && constant() &&",
     },
     Mutant {
+        name: "Quint: a product with 0 is no constant",
+        file: "engine",
+        old: "(Some(0), _) | (_, Some(0)) => Folded::int(Some(0)),",
+        new: "",
+    },
+    Mutant {
+        name: "Quint: a difference of the same is no constant",
+        file: "engine",
+        old: "_ => open_if(x.may_equal(y)),",
+        new: "_ => node,",
+    },
+    Mutant {
+        name: "Quint: a condition about sets is never a constant",
+        file: "engine",
+        old: "_ if e.ty == Ty::Bool => node.open(),",
+        new: "",
+    },
+    Mutant {
+        name: "Quint: a field of a known record is no constant",
+        file: "engine",
+        old: "field(&args[0], key, env).unwrap_or_else(|| {",
+        new: "None.unwrap_or_else(|| { let _ = (key, field);",
+    },
+    Mutant {
         name: "Quint: % with a negative divisor in TLC",
         file: "engine",
         old: "self.note(b_neg.clone());",

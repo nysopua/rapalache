@@ -102,7 +102,8 @@ such a value. A condition such as `x \in DOMAIN f` before `f[x]` avoids this.
   `x / 2` with x = -7. If a spec can have such a division, rapalache checks it once for each way to round. So "no error" holds for all of them. If only one
   way gives a violation, the result says which one. An observation has to be reached for each of them.
   `7 % -2`, where TLC stops, is refused if the result depends on it. A division of two constants such as `-7 / 2` is always refused, since Apalache rounds
-  only some of them to 0. Write the result as a number. Apalache also takes some expressions with a variable for a constant, such as `(x * 0 - 7) / 2`. This is not covered.
+  only some of them to 0. Write the result as a number. The same goes for an expression with a variable
+  that Apalache could turn into a number before its search, such as `(x * 0 - 7) / 2` or `(if (x == x) -7 else x) / 2`. In doubt, it is refused, too.
   In TLA+, `\div` and `%` are only as in Apalache, see below.
 - **`nondet` in a value**, such as an invariant or the condition of an `if`. `quint run` picks one element, and Apalache and TLC ask if there is one
   that makes the value true. So "no error" could hide that the other elements break it. This is refused. Use `nondet` in an action, where each element
