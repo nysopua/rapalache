@@ -290,7 +290,7 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
             c.args([format!("--view=View_{view}"), format!("--max-error={MOST}")]);
             let Some(q) = run(&mut c, Duration::from_secs(60)) else { return ("timeout".into(), None) };
             let text = String::from_utf8_lossy(&q.stdout);
-            result += " with a count";
+            result += " + counts for a view";
             // An `assert` can fail after them, which ends the search.
             let got = text.lines().filter(|l| l.ends_with(": Inv is violated")).count();
             if q.status.code() != Some(12) || got != want.min(MOST) {
@@ -309,7 +309,7 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
             Some(12) => match search::replay(&spec, &trace(&spec, &itf).0, None, true, text.contains("an assert fails")) {
                 Ok(Some(wrong)) => Some(wrong),
                 _ => {
-                    result += ", also in a simulation";
+                    result += " + failures in a simulation";
                     None
                 }
             },
@@ -379,7 +379,10 @@ fn main() {
                 }
                 let (kind, bad) = check(&o, seed, &dir);
                 let mut c = counts.lock().unwrap();
-                *c.0.entry(kind).or_default() += 1;
+                // The first part is the answer, once for each spec. The others are further comparisons.
+                for k in kind.split(" + ") {
+                    *c.0.entry(k.into()).or_default() += 1;
+                }
                 if let Some(bad) = bad {
                     c.1 += 1;
                     println!("seed {seed}: {bad}");
