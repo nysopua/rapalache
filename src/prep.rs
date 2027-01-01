@@ -44,6 +44,8 @@ pub struct Prep<'a> {
     depth: usize,
     /// The definitions without parameters whose value is the same in all states.
     constant: HashMap<Rc<str>, E>,
+    /// Mark `[A]_v` and `<A>_v`, see `KEEP_OR`.
+    brackets: bool,
 }
 
 /// Can two evaluations of an expression give different results in the same state?
@@ -58,6 +60,8 @@ fn has_choice(e: &Ex) -> bool {
 /// `foldr` of Quint, which Apalache does not have: the operator takes the element first.
 pub const FOLD_RIGHT: &str = "rapalache!FoldRight";
 
+/// `any { a, b }` of Quint: like OR, but each of them can be the first one that is evaluated.
+pub const ANY: &str = "rapalache!Any";
 /// `assert(x)` of Quint. It has the value of x, and it is a mistake in the spec if this is false.
 pub const ASSERT: &str = "rapalache!Assert";
 /// Like `EXCEPT`, `SubSeq` and `Tail`, for the operators of Quint. There, it is a mistake if the place does not exist.
@@ -69,6 +73,10 @@ pub const RANGE: &str = "rapalache!Range";
 
 /// The body of a definition that could not be read. Its only argument says why.
 pub const UNREADABLE: &str = "rapalache!Unreadable";
+
+/// `[A]_v` and `<A>_v` in a temporal property, where it matters that it has this form. The only argument is what it means.
+pub const KEEP_OR: &str = "STUTTER";
+pub const MUST_CHANGE: &str = "NO_STUTTER";
 
 const MAX_DEPTH: usize = 2_000;
 
@@ -98,6 +106,22 @@ pub fn has_prime(e: &Ex) -> bool {
     }
 }
 
+/// `e` without the marks of `KEEP_OR` and `MUST_CHANGE`.
+fn without_brackets(e: &E) -> E {
+    if !has_prime(e) {
+        return e.clone();
+    }
+    match &e.k {
+        K::Op(o, a) if matches!(&**o, KEEP_OR | MUST_CHANGE) => without_brackets(&a[0]),
+        K::Op(o, a) => mk(e.ty.clone(), K::Op(o.clone(), a.iter().map(without_brackets).collect())),
+        K::Let(ds, b) => {
+            let ds = ds.iter().map(|d| Rc::new(Def { body: without_brackets(&d.body), ..(**d).clone() })).collect();
+            mk(e.ty.clone(), K::Let(ds, without_brackets(b)))
+        }
+        _ => e.clone(),
+    }
+}
+
 impl<'a> Prep<'a> {
     pub fn new(module: &'a Module) -> Self {
         Prep {
@@ -107,6 +131,7 @@ impl<'a> Prep<'a> {
             fresh: 0,
             depth: 0,
             constant: HashMap::new(),
+            brackets: false,
         }
     }
 
@@ -119,6 +144,14 @@ impl<'a> Prep<'a> {
             }
             Some(d) => self.apply_def(&d, &None),
         }
+    }
+
+    /// As `operator`, for a temporal property.
+    pub fn property(&mut self, name: &str) -> Res<E> {
+        self.brackets = true;
+        let r = self.operator(name);
+        self.brackets = false;
+        r
     }
 
     pub fn expr(&mut self, e: &E) -> Res<E> {
@@ -402,16 +435,17 @@ impl<'a> Prep<'a> {
                     let x = self.go(&a[0], env)?;
                     self.unchanged(&x)
                 }
-                // [A]_v and <A>_v
-                "STUTTER" | "NO_STUTTER" => {
-                    let act = self.go(&a[0], env)?;
+                KEEP_OR | MUST_CHANGE => {
+                    // It can have others inside, also from a LET definition or an argument.
+                    let act = without_brackets(&self.go(&a[0], env)?);
                     let v = self.go(&a[1], env)?;
                     let same = self.unchanged(&v)?;
-                    Ok(if &**o == "STUTTER" {
+                    let e = if &**o == KEEP_OR {
                         op(Ty::Bool, "OR", vec![act, same])
                     } else {
                         op(Ty::Bool, "AND", vec![act, op(Ty::Bool, "NOT", vec![same])])
-                    })
+                    };
+                    Ok(if self.brackets { op(Ty::Bool, o, vec![e]) } else { e })
                 }
                 _ => {
                     let args = a.iter().map(|x| self.go(x, env)).collect::<Res<_>>()?;

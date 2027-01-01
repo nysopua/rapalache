@@ -76,6 +76,25 @@ pub const NO_CONSTANTS: &str = "no values of the constants satisfy the ASSUMEs";
 /// How a violation starts that is not one of a property.
 const ASSERT_FAILS: &str = "an assert fails";
 
+#[derive(Default)]
+struct Mistakes {
+    failed: Vec<Bool>,
+    vague: Vec<Bool>,
+}
+
+impl Mistakes {
+    /// How many there are so far
+    fn count(&self) -> (usize, usize) {
+        (self.failed.len(), self.vague.len())
+    }
+    /// Those after the first ones only matter if the parts before them hold.
+    fn only_if(&mut self, (f, v): (usize, usize), before: &[Bool]) {
+        for x in self.failed[f..].iter_mut().chain(&mut self.vague[v..]) {
+            *x = and(before.iter().cloned().chain([x.clone()]));
+        }
+    }
+}
+
 struct Run<'a> {
     opt: &'a Options,
     /// The invariants are known to hold in the first state, because `init` is one of them.
@@ -88,13 +107,12 @@ struct Run<'a> {
     /// Where the states depend on a value of which only a part is translated (see `Engine::note`), and where an invariant does.
     vague_states: Option<String>,
     vague_inv: Option<String>,
-    /// Where a temporal property may be violated whatever the next state is, but this is not known.
-    undecided: Option<String>,
     /// This temporal property says that something happens at some time, no execution of up to `length` steps comes back to one
     /// of its states, and in one of them it is still open whether it happens. So nothing could show a violation.
     no_loop: Option<String>,
-    /// When an `assert` fails in the transition that is being executed.
-    failed: Vec<Bool>,
+    /// For a transition with an `assert`, which comes from Quint: when it fails, and when a part that is evaluated needs something
+    /// that is not specified. Then `quint run` stops, even if a later part makes the transition impossible.
+    mistakes: Option<Mistakes>,
     /// During a question about loops: when the last state is the same as each of the earlier ones.
     loops: Vec<Bool>,
 }
@@ -172,7 +190,8 @@ fn check_inductive(m: &Module, opt: &Options, name: &str) -> Res<Outcome> {
         )),
         e => e,
     };
-    let start = Options { init: name.to_string(), ..base };
+    // `inductive` only says here that `init` is the invariant.
+    let start = Options { init: name.to_string(), inductive: Some(name.to_string()), ..base };
     log("Does each step keep the inductive invariant?");
     match check_bounded(m, &Options { length: 1, ..start.clone() }, true).map_err(from)? {
         Outcome::NoError | Outcome::TooShort(_) => (),
@@ -271,7 +290,7 @@ fn check_once(m: &Module, opt: &Options, assumed: bool, strict: bool) -> Res<(Ou
 
     let mut props = vec![];
     for n in &opt.temporal {
-        let e = prep.operator(n)?;
+        let e = prep.property(n)?;
         if e.ty != Ty::Bool {
             return input(format!("the temporal property {n} is not Boolean"));
         }
@@ -287,7 +306,7 @@ fn check_once(m: &Module, opt: &Options, assumed: bool, strict: bool) -> Res<(Ou
     solver.set_params(&p).map_err(|e| Error::Input(format!("Z3 refuses its parameters: {e:?}")))?;
     let mut r = Run {
         opt, assumed, e: Engine::default(), solver, path: vec![], vars: m.vars.clone(), consts: m.consts.clone(),
-        vague_states: None, vague_inv: None, undecided: None, no_loop: None, failed: vec![], loops: vec![],
+        vague_states: None, vague_inv: None, no_loop: None, mistakes: None, loops: vec![],
     };
     r.e.variants = m.variants();
     r.e.strict = strict;
@@ -307,20 +326,13 @@ fn check_once(m: &Module, opt: &Options, assumed: bool, strict: bool) -> Res<(Ou
              It matters for {place}. A condition before it helps, such as x \\in DOMAIN f (in Quint: f.keys().contains(x)). \
              To add a key to a map in Quint, use put"
         )),
-        None => match (&result, r.undecided) {
-            (Ok(Outcome::NoError | Outcome::TooShort(_)), Some(place)) => unsupported(format!(
-                "a temporal property that may be wrong in the last state whatever comes next, where this cannot be worked out. \
-                 It matters for {place}. It helps to move conditions about the current state out of values, sets and guards, \
-                 as in `x < 3 /\\ x' > x`"
+        None => match r.no_loop {
+            Some(name) => unsupported(format!(
+                "a property that something happens at some time, if no execution of up to {} steps comes back to one of its states. \
+                 So {name} was not checked. A larger --length can help, or fewer values for the variables",
+                opt.length
             )),
-            _ => match r.no_loop {
-                Some(name) => unsupported(format!(
-                    "a property that something happens at some time, if no execution of up to {} steps comes back to one of its states. \
-                     So {name} was not checked. A larger --length can help, or fewer values for the variables",
-                    opt.length
-                )),
-                None => result.map(|x| (x, r.e.guessed)),
-            },
+            None => result.map(|x| (x, r.e.guessed)),
         },
     }
 }
@@ -421,7 +433,7 @@ impl Run<'_> {
             self.e.cur = s.clone();
             self.path.push(s);
             for p in &mut props {
-                if let Err(o) = self.check_temporal(p, next)? {
+                if let Err(o) = self.check_temporal(p)? {
                     return Ok(o);
                 }
             }
@@ -472,7 +484,7 @@ impl Run<'_> {
     }
 
     /// Is there an execution up to the last state that violates the property?
-    fn check_temporal(&mut self, p: &mut Search, next: &[T]) -> Res<Result<(), Outcome>> {
+    fn check_temporal(&mut self, p: &mut Search) -> Res<Result<(), Outcome>> {
         let last = self.path.len() - 1;
         p.extend(&mut self.e, &self.path)?;
         let whole = and(self.e.cut.iter().map(not));
@@ -502,16 +514,6 @@ impl Run<'_> {
                     if let Err(o) = self.note(&maybe, false, || format!("the temporal property {} after step {last}", p.name)) {
                         return Ok(Err(o));
                     }
-                }
-            }
-        }
-        if self.undecided.is_none() {
-            let open = p.undecided(&mut self.e, &self.path, next)?;
-            if open.as_bool() != Some(false) {
-                match self.ask(&open, None) {
-                    Query::No => (),
-                    Query::Yes(_) => self.undecided = Some(format!("the temporal property {} after step {last}", p.name)),
-                    Query::Unknown(w) => return Ok(Err(Outcome::Unknown(w))),
                 }
             }
         }
@@ -656,19 +658,26 @@ impl Run<'_> {
             self.e.next = State::new();
             self.e.vague_next.clear();
             let cuts = self.e.cut.len();
-            self.failed.clear();
-            let (mut cond, mut vague) = self.watch_exec(tr, &None)?;
-            let whole = and(self.e.cut.iter().map(not));
-            let f = and([or(self.failed.drain(..)), whole]);
-            let place = if step == 0 { "at the start" } else { "in the step after the last state" };
-            match self.ask(&f, None) {
-                Query::No => (),
-                Query::Yes(t) if self.opt.observe.is_empty() => {
-                    return Ok(Err(Outcome::Violation(*t, format!("{ASSERT_FAILS} {place}"))));
+            // In the first state of an induction, an `assert` is a part of the invariant like any other.
+            self.e.trust = step == 0 && self.opt.inductive.as_ref() == Some(&self.opt.init);
+            self.mistakes = (!self.e.trust && tr.has_assert()).then(Mistakes::default);
+            let executed = self.watch_exec(tr, &None);
+            self.e.trust = false;
+            let (mut cond, mut vague) = executed?;
+            if let Some(m) = self.mistakes.take() {
+                match self.ask(&or(m.failed), None) {
+                    Query::No => (),
+                    Query::Yes(t) if self.opt.observe.is_empty() => {
+                        let place = if step == 0 { "at the start" } else { "in the step after the last state" };
+                        return Ok(Err(Outcome::Violation(*t, format!("{ASSERT_FAILS} {place}"))));
+                    }
+                    // A search for an observation reports no mistakes. But then it cannot say that nothing reaches it.
+                    Query::Yes(_) => drop(self.vague_states.get_or_insert(format!("step {step}, where {ASSERT_FAILS}"))),
+                    Query::Unknown(w) => return Ok(Err(Outcome::Unknown(w))),
                 }
-                // A search for an observation reports no mistakes. But then it cannot say that nothing reaches it.
-                Query::Yes(_) => drop(self.vague_states.get_or_insert(format!("step {step}, where {ASSERT_FAILS}"))),
-                Query::Unknown(w) => return Ok(Err(Outcome::Unknown(w))),
+                if let Err(o) = self.note(&or(m.vague), true, || format!("step {step}, next to an assert")) {
+                    return Ok(Err(o));
+                }
             }
             if self.e.strict {
                 // So the states never depend on such a value.
@@ -789,26 +798,36 @@ impl Run<'_> {
         Ok((r?, vague))
     }
 
+    /// Evaluates a part of a transition, and remembers when it needs something that is not specified.
+    fn part<R>(&mut self, f: impl FnOnce(&mut Engine) -> Res<R>) -> Res<(R, Bool)> {
+        let (r, vague) = self.e.watch(f)?;
+        self.e.note(vague.clone());
+        if let Some(m) = &mut self.mistakes {
+            m.vague.push(vague.clone());
+        }
+        Ok((r, vague))
+    }
+
     /// Executes a transition: sets the next values, and returns the condition under which it is possible.
     fn exec(&mut self, tr: &T, env: &Env) -> Res<Bool> {
         match tr {
             T::Cond(e) => {
-                let cuts = self.e.cut.len();
-                let (f, _) = self.e.watch(|x| x.fails(e, env))?;
-                let whole = and(self.e.cut.drain(cuts..).map(|c| not(&c)));
-                self.failed.push(and([f, whole]));
-                self.e.holds(e, env, false, true)
+                if self.mistakes.is_some() {
+                    let (f, _) = self.e.watch(|x| x.fails(e, env))?;
+                    // Without the elements that are missing, this may not be real.
+                    let whole = and(self.e.cut.iter().map(not));
+                    self.mistakes.as_mut().unwrap().failed.push(and([f, whole]));
+                }
+                Ok(self.part(|x| x.holds(e, env, false, true))?.0)
             }
             T::Assign(v, x) => {
-                let (c, vague) = self.e.watch(|e| e.eval(x, env))?;
-                self.e.note(vague.clone());
+                let (c, vague) = self.part(|e| e.eval(x, env))?;
                 self.e.next.insert(v.clone(), c);
                 self.e.vague_next.insert(v.clone(), vague);
                 Ok(Bool::from_bool(true))
             }
             T::AssignIn(v, s) => {
-                let (c, vague) = self.e.watch(|e| e.pick(s, env))?;
-                self.e.note(vague.clone());
+                let (c, vague) = self.part(|e| e.pick(s, env))?;
                 let Some((c, g)) = c else { return Ok(Bool::from_bool(false)) };
                 self.e.next.insert(v.clone(), c);
                 self.e.vague_next.insert(v.clone(), vague);
@@ -817,10 +836,11 @@ impl Run<'_> {
             T::And(ts) => {
                 let (mut r, mut vague) = (vec![], vec![]);
                 for x in ts {
-                    let failed = self.failed.len();
+                    let before = self.mistakes.as_ref().map(Mistakes::count);
                     let (b, v) = self.watch_exec(x, env)?;
-                    // Only if all before it holds, this part is evaluated.
-                    self.failed[failed..].iter_mut().for_each(|f| *f = and(r.iter().cloned().chain([f.clone()])));
+                    if let Some((m, before)) = self.mistakes.as_mut().zip(before) {
+                        m.only_if(before, &r);
+                    }
                     vague.push((b.clone(), v));
                     if b.as_bool() == Some(false) {
                         self.e.note(vague_junction(true, &vague));
@@ -832,16 +852,17 @@ impl Run<'_> {
                 Ok(and(r))
             }
             T::Exists(x, s, body) => {
-                let (c, vague) = self.e.watch(|e| e.pick(s, env))?;
-                self.e.note(vague.clone());
+                let (c, vague) = self.part(|e| e.pick(s, env))?;
                 let Some((c, g)) = c else { return Ok(Bool::from_bool(false)) };
                 if g.as_bool() == Some(false) {
                     return Ok(g);
                 }
                 // A next value that comes from x is as vague as x.
-                let failed = self.failed.len();
+                let before = self.mistakes.as_ref().map(Mistakes::count);
                 let (b, v) = self.watch_exec(body, &bind_vague(env, x, c, vague))?;
-                self.failed[failed..].iter_mut().for_each(|f| *f = and([g.clone(), f.clone()]));
+                if let Some((m, before)) = self.mistakes.as_mut().zip(before) {
+                    m.only_if(before, &[g.clone()]);
+                }
                 self.e.note(and([g.clone(), v]));
                 Ok(and([g, b]))
             }

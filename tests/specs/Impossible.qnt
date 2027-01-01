@@ -7,6 +7,6 @@ module Impossible {
   action up = all { x < 3, x' = x + 1, s' = s }
   action impossible = all { s' = Map(1 -> Set(1)).get(9), x' = x, false }
   action step = any { up, impossible }
-  temporal same = always(next(s) == s)
-  temporal differs = always(next(s) != s)
+  temporal same = always((next(s) == s).orKeep(x))
+  temporal differs = always((next(s) != s).orKeep(x))
 }

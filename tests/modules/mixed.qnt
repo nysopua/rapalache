@@ -45,3 +45,26 @@ module named {
   action step = all { keep, p::stay }
   val apart = x == p::value
 }
+
+module wrapped {
+  import counter.*
+  action first(n) = startAt(n)
+  action again = keep
+  val now = x
+}
+
+module uses {
+  const N: int
+  import wrapped.*
+  action begin = first(N)
+  action stay = again
+  val value = now
+}
+
+module far {
+  import counter.*
+  import uses(N = 5).*
+  action init = all { reset, begin }
+  action step = all { keep, stay }
+  val apart = x == value
+}

@@ -103,3 +103,37 @@ module open {
   action init = w' = one
   action step = w' = w
 }
+
+module signs {
+  pure def positive(i) = i > 0
+}
+
+module passes {
+  import signs.*
+  export signs.*
+}
+
+module literals {
+  import passes.*
+  const N: int
+  assume passed = positive(N)
+  assume two = [1, N].length() == 2
+  assume sides = (1, N)._2 == N
+  assume keys1 = Map(1 -> N).keys() == Set(1)
+  assume second = [1, N][1] == 2
+  var v: int
+  action go = v' = N
+  action on = v' = v
+}
+
+module right {
+  import literals(N = 2) as p
+  action init = p::go
+  action step = p::on
+}
+
+module wrong {
+  import literals(N = 3) as p
+  action init = p::go
+  action step = p::on
+}

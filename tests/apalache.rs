@@ -45,13 +45,14 @@ fn own_specs() {
 }
 
 /// An invariant I and the temporal property []I are the same. So the results of Apalache for the invariants above are also the
-/// ones for this property, although Apalache itself misses some of them, since it needs a loop.
+/// ones for this property, although Apalache itself misses some of them, since it needs a loop. If I is about a step, the property
+/// is [][I]_vars, since []I is not allowed.
 #[test]
 fn always_is_an_invariant() {
     let tests = format!("{}/tests", env!("CARGO_MANIFEST_DIR"));
     let tmp = std::env::temp_dir().join(format!("rapalache-always-{}", std::process::id()));
     std::fs::create_dir_all(&tmp).unwrap();
-    let (mut n, mut bad) = (0, vec![]);
+    let (mut n, mut steps, mut bad) = (0, 0, vec![]);
     for dir in ["apalache", "specs"] {
         let list = std::fs::read_to_string(format!("{tests}/{dir}/expected.txt")).unwrap();
         // 255 is for a temporal property as an invariant. Inside of [], it is fine. An inductive invariant starts from other states.
@@ -61,22 +62,38 @@ fn always_is_an_invariant() {
             let mut j: J = serde_json::from_str(&std::fs::read_to_string(format!("{tests}/{dir}/{}.json", words[1])).unwrap()).unwrap();
             let declarations = j["modules"][0]["declarations"].as_array_mut().unwrap();
             let Some(mut d) = declarations.iter().find(|d| d["name"] == inv).cloned() else { continue };
+            let vars = declarations.iter().filter(|d| d["kind"] == "TlaVarDecl");
+            let vars: Vec<J> = vars.map(|d| json!({"type": d["type"], "kind": "NameEx", "name": d["name"]})).collect();
+            let types: Vec<&str> = vars.iter().map(|v| v["type"].as_str().unwrap()).collect();
+            let all = json!({"type": format!("<<{}>>", types.join(", ")), "kind": "OperEx", "oper": "TUPLE", "args": vars});
+            let op = |o: &str, args: Vec<J>| json!({"type": "Bool", "kind": "OperEx", "oper": o, "args": args});
+            let body = d["body"].take();
             d["name"] = json!("Always");
-            if d["expr"].is_null() {
-                d["body"] = json!({"type": "Bool", "kind": "OperEx", "oper": "GLOBALLY", "args": [d["body"].take()]});
-                declarations.push(d);
-            } else {
-                // From Quint
+            let quint = !d["expr"].is_null();
+            if quint {
                 d["expr"] = json!({"id": "always", "kind": "app", "opcode": "always", "args": [d["expr"].take()]});
                 declarations.push(d);
                 j["types"][json!("always").to_string()] = json!({"type": {"kind": "bool"}});
+            } else {
+                d["body"] = op("GLOBALLY", vec![body.clone()]);
+                declarations.push(d.clone());
+                d["name"] = json!("AlwaysStep");
+                d["body"] = op("GLOBALLY", vec![op("STUTTER", vec![body, all])]);
+                declarations.push(d);
             }
             let file = tmp.join("spec.json");
             std::fs::write(&file, j.to_string()).unwrap();
-            let options = words[2..].iter().filter(|w| !w.starts_with("--inv="));
-            let mut c = Command::new(env!("CARGO_BIN_EXE_rapalache"));
-            c.args(["check", "--quiet", "--timeout=60", "--temporal=Always"]).args(options).arg(&file);
-            let r = c.output().unwrap();
+            let run = |property: &str| {
+                let options = words[2..].iter().filter(|w| !w.starts_with("--inv="));
+                let mut c = Command::new(env!("CARGO_BIN_EXE_rapalache"));
+                c.args(["check", "--quiet", "--timeout=60", property]).args(options).arg(&file);
+                c.output().unwrap()
+            };
+            let mut r = run("--temporal=Always");
+            if String::from_utf8_lossy(&r.stderr).contains("always(A.orKeep(e))") {
+                r = run("--temporal=AlwaysStep");
+                steps += 1;
+            }
             n += 1;
             if r.status.code() != Some(words[0].parse().unwrap()) {
                 bad.push(format!("{line}: {:?} {}", r.status.code(), String::from_utf8_lossy(&r.stderr)));
@@ -84,7 +101,7 @@ fn always_is_an_invariant() {
         }
     }
     std::fs::remove_dir_all(&tmp).unwrap();
-    assert!(n >= 100, "only {n} tests found");
+    assert!(n >= 100 && steps >= 28, "only {n} tests found, {steps} of them about steps");
     assert!(bad.is_empty(), "{} of {n} differ:\n{}", bad.len(), bad.join("\n"));
 }
 

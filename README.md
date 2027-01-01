@@ -89,8 +89,9 @@ such a value. A condition such as `x \in DOMAIN f` before `f[x]` avoids this.
 ### Mistakes that Quint sees when it runs a spec
 
 - An `assert` that is false in a step is a violation. The trace ends with the state before this step. The parts of an action count in their order,
-  as in `quint run`: in `all { x > 0, assert(x < 9) }`, the `assert` only matters for x > 0. In an invariant, and inside of another value,
-  rapalache refuses the spec if the result depends on such an `assert`.
+  as in `quint run`: in `all { x > 0, assert(x < 9) }`, the `assert` only matters for x > 0.
+  In `any`, each part can be the first one. Inside of another value, an `assert` that fails in a step is refused.
+  In an invariant, the spec is refused if the result depends on such an `assert`.
 - `set` and `setBy` for a key that the map does not have, `replaceAt` and `slice` for a place that the list does not have, `tail` of an empty list, and
   `range(5, 2)`: if the result can depend on one of them, rapalache refuses the spec. To add a key to a map, use `put`.
 
@@ -98,7 +99,7 @@ such a value. A condition such as `x \in DOMAIN f` before `f[x]` avoids this.
 
 `quint compile` 0.35.1 loses two things when one module uses another one. rapalache asks `quint typecheck` for them:
 
-- It mixes up two variables if a module imports `Counter.*` and also `Proto(N = 5).*`, where `Proto` imports `Counter.*` itself. Then each of the two has its own x.
+- It mixes up two variables if a module imports `Counter.*` and also `Proto(N = 5).*`, where `Proto` uses `Counter` itself, also through other modules. Then each of the two has its own x.
   rapalache refuses this. With a name for the instance, as in `import Proto(N = 5) as p`, all is fine.
 - It leaves out each `assume` that is not in the main module. rapalache checks them for the constants of each instance, and a false one is a
   mistake in the spec. One in a module that is not an instance is skipped if it needs a constant of this module, which has no value then.
@@ -114,7 +115,7 @@ rapalache check --temporal=liveness --max-steps=10 spec.qnt
 ```
 
 A violation is an execution of up to so many steps that either breaks the property whatever comes after it, or comes back to an
-earlier state, so that the steps between them can repeat forever. Five things to know:
+earlier state, so that the steps between them can repeat forever. Six things to know:
 
 - Each step is one of `step` (or `Next`), as in Apalache. TLA+ and TLC also allow that nothing happens any more, and then
   hardly any `eventually` holds without fairness. An execution that cannot go on does not violate an `eventually` here either.
@@ -124,17 +125,15 @@ earlier state, so that the steps between them can repeat forever. Five things to
   A larger `--length` can help. A counter that only grows is a common reason, and then there is no way back at all.
   If at least one execution comes back, "no error" only says that none of those violates the property. That the others are still open is
   part of any search up to some number of steps.
-- The last state has no step after it, but it can already break the property. `always(x < 3 and next(x) > x)` is wrong at x = 3,
-  whatever the next state is. rapalache reports it, while Apalache needs a step. Where this may be so but is not certain, as for
-  `always((if (x < 3) next(x) else 0) > x)`, the result is "unsupported". To find this out, it tries some next states, such as those that
-  `step` gives. If one of them agrees with the property, all is fine. So it can refuse a property without need, but does not say "no error" for
-  one that the last state and the one next state break.
-  An `eventually` is not part of this. `always(x < 3 or eventually(1 > 2))` is a violation after x = 3, since `1 > 2` is the same in all states.
-  But if the condition reads a variable and contradicts itself, as `x > 2 and x < 1` does, rapalache does not see that it can never hold.
-  Only the one next state counts here: that something goes wrong two steps later is found when the search gets there.
-- `next(x) == 1` by itself, outside of `always` and `eventually`, is about the first step. TLA+ and TLC refuse this, but Quint allows it.
-  Apalache 0.62.3 reads it wrongly, and also conditions that are joined to a temporal operator, as in `always(p implies (q and eventually(r)))`.
-  So the results can differ there. `tests/specs/Joined.qnt` has examples.
+- A condition about a step, such as `next(x) > x`, can only be in `always(A.orKeep(e))` or `eventually(A.mustChange(e))`, which are `[][A]_e` and
+  `<><<A>>_e` in TLA+. Everywhere else, the result is "unsupported", with a hint how to write it. Otherwise, the result could depend on
+  steps that change nothing, which checkers treat in different ways: TLA+ and TLC refuse it, and Apalache 0.62.3 can read it wrongly.
+  Examples are in `tests/specs/Forms.qnt`. An invariant with `next(x)` is something else, and is still allowed: it is about each step of the spec.
+- A violation by the last state alone needs a condition that this state breaks. `always(x < 3 or eventually(1 > 2))` is violated after x = 3,
+  since `1 > 2` is the same in all states. But if the condition reads a variable and contradicts itself, as `x > 2 and x < 1` does,
+  rapalache does not see that it can never hold.
+- Apalache 0.62.3 takes conditions that are joined to a temporal operator one step too late, as in `always((p and eventually(q)) implies p)`. So the
+  results can differ there.
 
 A quantifier with a temporal operator inside needs a set that is the same in all states.
 
@@ -188,7 +187,7 @@ The original is the referee: expected results come from Apalache, never from rap
 `quint verify --observation` also checks the invariants, and stops at a violation. rapalache answers one question at a time, so it refuses `--observation` with `--inv` or `--temporal`.
 
 Some results differ from **Apalache 0.62.3**, which is wrong there. The random specs found the first and the last, and the explicit search
-agrees with rapalache. The one about `f[x]` follows from the meaning of TLA+. The others are findings of the authors of Apalache and its users,
+agrees with rapalache there. The one about `f[x]` follows from the meaning of TLA+. The others are findings of the authors of Apalache and its users,
 and `tests/specs/Unspecified.tla` checks them:
 
 - `VariantFilter` can make the constraints contradictory, so that violations are missed. It happens if the value of a variant is the constant
@@ -200,8 +199,6 @@ and `tests/specs/Unspecified.tla` checks them:
 - If `f[x]` outside of the domain is a set or a function, it has only about as many elements as the values of `f`, so that violations are missed,
   and a deadlock can be reported where a step is possible. rapalache finds or refuses these (`tests/specs/Outside.tla`).
   On the other hand, Apalache finds violations that need a longer sequence or a longer `1..f[x]` there, where rapalache only refuses.
-- If a temporal property has an action outside of all `[]` and `<>`, such as `x' = x + 1` alone, Apalache reads `x'` as `x` at the start.
-  So it reports violations that are none (`FirstStep` in `tests/specs/Temporal.tla`, and `Progress` in Quint's `BinSearch.qnt`).
 - It computes `(-2) % (-3)` as -2, but `x % (-3)` for x = -2 as 1. The source of its development version gives 1 for both, as rapalache does.
 
 ## How it works

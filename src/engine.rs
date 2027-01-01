@@ -9,7 +9,7 @@
 //! constrain the solver by accident.
 
 use crate::ir::*;
-use crate::prep::{has_assert, ASSERT, FOLD_RIGHT, RANGE, REPLACE, SLICE, TAIL};
+use crate::prep::{ANY, ASSERT, FOLD_RIGHT, RANGE, REPLACE, SLICE, TAIL};
 use crate::trans::ONE_ARM;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
@@ -77,6 +77,16 @@ pub fn bind_defs(env: &Env, defs: &[Rc<Def>]) -> Env {
         env = Some(Rc::new(Bind { name: d.name.clone(), slot, next: env }));
     }
     env
+}
+
+/// Can `e` have an `assert`, maybe in a definition that it uses? This can say yes too often.
+fn may_assert(e: &E, env: &Env) -> bool {
+    match &e.k {
+        K::Name(n) => definition(env, n).is_some_and(|(d, env)| may_assert(&d, &env)),
+        K::Op(o, a) => &**o == ASSERT || a.iter().any(|x| may_assert(x, env)),
+        K::Let(ds, b) => may_assert(b, env) || ds.iter().any(|d| may_assert(&d.body, env)),
+        _ => false,
+    }
 }
 
 /// The expression of a LET definition, and what it can see.
@@ -152,6 +162,8 @@ pub struct Engine {
     /// Makes each value vague that TLA+ does not specify, also a number. What holds and is not vague then holds for all meanings
     /// of the spec, while otherwise a violation is one for some meaning.
     pub strict: bool,
+    /// Takes an `assert` for the condition in it.
+    pub trust: bool,
     /// Whether there was such a value that can matter.
     pub guessed: bool,
     /// When a range or a sequence does not have elements that it must have, since nothing limits its length. This is not one of
@@ -2237,12 +2249,13 @@ impl Engine {
     /// When does an `assert` in `e` fail, if the parts of `e` are evaluated in their order, as `quint run` does it? This only
     /// looks where Boolean operators lead to the `assert`. For one inside of another value, `holds` has a note.
     pub fn fails(&mut self, e: &E, env: &Env) -> Res<Bool> {
-        if !has_assert(e) {
-            return Ok(t(false));
-        }
         let (o, a) = match &e.k {
             K::Let(ds, b) => return self.fails(b, &bind_defs(env, ds)),
             K::Op(o, a) => (&**o, &a[..]),
+            K::Name(n) => match definition(env, n) {
+                Some((d, env)) => return self.fails(&d, &env),
+                None => return Ok(t(false)),
+            },
             _ => return Ok(t(false)),
         };
         match (o, a) {
@@ -2252,7 +2265,9 @@ impl Engine {
                 Ok(or([inner, bad]))
             }
             ("NOT", [x]) => self.fails(x, env),
-            ("AND" | "OR" | "IMPLIES", _) => {
+            // Each of them can be the first one.
+            (ANY, _) => Ok(or(a.iter().map(|x| self.fails(x, env)).collect::<Res<Vec<_>>>()?)),
+            ("AND" | "OR" | "IMPLIES", _) if a.iter().any(|x| may_assert(x, env)) => {
                 let (mut all, mut before) = (vec![], t(true));
                 for (i, x) in a.iter().enumerate() {
                     let f = self.fails(x, env)?;
@@ -2263,12 +2278,12 @@ impl Engine {
                 }
                 Ok(or(all))
             }
-            ("IF_THEN_ELSE", [c, x, y]) => {
+            ("IF_THEN_ELSE", [c, x, y]) if may_assert(e, env) => {
                 let (f, g) = (self.fails(c, env)?, self.holds(c, env, false, false)?);
                 let (x, y) = (self.fails(x, env)?, self.fails(y, env)?);
                 Ok(or([f, and([g.clone(), x]), and([not(&g), y])]))
             }
-            ("EXISTS3" | "FORALL3", [x, s, p]) => {
+            ("EXISTS3" | "FORALL3", [x, s, p]) if may_assert(p, env) => {
                 let s = self.eval(s, env)?;
                 let mut all = vec![];
                 for (c, g) in self.elems(s)? {
@@ -2360,12 +2375,14 @@ impl Engine {
         };
         let atom = match (o, a) {
             ("AND", _) => return parts(self, true, &a.iter().map(|x| (x, false)).collect::<Vec<_>>()),
-            ("OR", _) => return parts(self, false, &a.iter().map(|x| (x, false)).collect::<Vec<_>>()),
+            ("OR" | ANY, _) => return parts(self, false, &a.iter().map(|x| (x, false)).collect::<Vec<_>>()),
             ("IMPLIES", [x, y]) => return parts(self, false, &[(x, true), (y, false)]),
             ("NOT", [x]) => return self.holds(x, env, !neg, witness),
             (ASSERT, [x]) => {
                 let b = self.holds(x, env, false, false)?;
-                self.note(not(&b));
+                if !self.trust {
+                    self.note(not(&b));
+                }
                 b
             }
             (ONE_ARM, guards) => {
@@ -2548,7 +2565,7 @@ fn is_specified(e: &E) -> bool {
         K::Op(o, a) => {
             let ok = match &**o {
                 "FUN_APP" => matches!(a[0].ty, Ty::Tup(_) | Ty::Rec(_)),
-                "EQ" | "NE" | "AND" | "OR" | "NOT" | "LT" | "LE" | "GT" | "GE" | "PLUS" | "MINUS" | "SET_IN" | "SET_NOT_IN"
+                "EQ" | "NE" | "AND" | "OR" | ANY | "NOT" | "LT" | "LE" | "GT" | "GE" | "PLUS" | "MINUS" | "SET_IN" | "SET_NOT_IN"
                 | "TUPLE" | "RECORD" | "SET_ENUM" | "SET_MAP" | "SET_FILTER" | "SET_TIMES" | "SET_UNION2" | "RECORD_SET"
                 | "FUN_SET" | "INT_RANGE" | "SET_POWERSET" | "Variants!Variant" | "constant" => true,
                 _ => false,

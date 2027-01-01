@@ -101,9 +101,17 @@ impl Linked {
         ds.filter(|d| d["kind"] == "instance" && d["qualifiedName"].is_null()).map(|d| str_of(d, "protoName"))
     }
 
-    fn inside(&self, module: &str) -> BTreeSet<String> {
-        let mut all = self.plain(module);
-        self.unnamed(module).for_each(|p| all.extend(self.inside(p)));
+    /// The variables of a module and of all modules that it uses, without what stands before `::` in their names.
+    /// It need not be able to name them itself: a definition from another module can have them.
+    fn inside<'a>(&'a self, module: &'a str) -> HashSet<&'a str> {
+        let (mut all, mut seen, mut todo) = (HashSet::new(), HashSet::new(), vec![module]);
+        while let Some(m) = todo.pop() {
+            if seen.insert(m) {
+                let ds = self.declarations(m);
+                all.extend(ds.iter().filter(|d| d["kind"] == "var").map(|d| str_of(d, "name")));
+                todo.extend(ds.iter().filter_map(|d| d["protoName"].as_str()));
+            }
+        }
         all
     }
 
@@ -121,7 +129,8 @@ impl Linked {
             }
             let plain = self.plain(m);
             for p in self.unnamed(m) {
-                if let Some(x) = self.inside(p).intersection(&plain).next() {
+                let inside = self.inside(p);
+                if let Some(x) = plain.iter().find(|x| inside.contains(x.rsplit("::").next().unwrap())) {
                     return unsupported(format!(
                         "the variable {x} in module {m}. {p} has an {x} of its own, and quint compile mixes up the two. \
                          Give the instance a name, as in `import {p}(...) as p`"
@@ -249,13 +258,13 @@ impl Resolver<'_> {
             J::Object(o) => o,
             _ => return Ok(j.clone()),
         };
-        if let Some(t) = self.linked.types.get(id(j)) {
-            let t = json!({ "type": self.inline(&t["type"])? });
-            self.types.borrow_mut().insert(id(j), t);
-        }
         let mut new = serde_json::Map::new();
         for (k, x) in o.iter().filter(|(k, _)| *k != "typeAnnotation") {
             new.insert(k.clone(), self.copy(x, c, needed)?);
+        }
+        if let Some(t) = self.linked.types.get(id(j)) {
+            let t = self.inline(&self.literal(j).unwrap_or_else(|| t["type"].clone()))?;
+            self.types.borrow_mut().insert(id(j), json!({ "type": t }));
         }
         let key = if j["kind"] == "app" { "opcode" } else { "name" };
         let Some(n) = j[key].as_str() else { return Ok(J::Object(new)) };
@@ -271,19 +280,49 @@ impl Resolver<'_> {
         Ok(J::Object(new))
     }
 
+    fn plain(&self, module: &str) -> Option<usize> {
+        self.found.get(&(module.to_string(), usize::MAX)).copied()
+    }
+    fn instance(&self, d: &J, c: usize) -> Option<usize> {
+        self.found.get(&(id(d), c)).copied()
+    }
+
+    /// What an `export` in this context can mean: the instances of this module that are there, or else the module itself.
+    fn exported(&self, export: &J, c: usize) -> Vec<usize> {
+        let proto = &export["protoName"];
+        let ds = self.linked.declarations(&self.contexts[c].module).iter();
+        let uses: Vec<&J> = ds.filter(|d| d["protoName"] == *proto && d["kind"] != "export").collect();
+        let instances = uses.iter().filter(|d| d["kind"] == "instance").filter_map(|d| self.instance(d, c));
+        let plain = uses.is_empty() || uses.iter().any(|d| d["kind"] == "import");
+        instances.chain(plain.then(|| self.plain(str_of(export, "protoName"))).flatten()).collect()
+    }
+
+    /// The contexts of `module` that this one is, or that it exports, maybe through others.
+    fn owners(&self, module: &str, c: usize, all: &mut BTreeSet<usize>) {
+        let own = &self.contexts[c].module;
+        if own == module {
+            all.insert(c);
+            return;
+        }
+        for d in self.linked.declarations(own).iter().filter(|d| d["kind"] == "export") {
+            self.exported(d, c).into_iter().for_each(|c| self.owners(module, c, all));
+        }
+    }
+
     /// The new name of what a name means, which becomes one of the `needed` definitions.
     fn meaning(&self, of: &J, c: usize, needed: &mut Needed) -> Result<String, Stop> {
         let n = str_of(of, "name");
         let Some((module, place)) = self.linked.places.get(&id(of)) else { return Ok(local(of)) };
         let from = &of["importedFrom"];
-        let direct = from["protoName"] == **module;
-        let c = match from["kind"].as_str() {
-            None if *module == self.contexts[c].module => Some(c),
-            Some("instance") if direct => self.found.get(&(id(from), c)).copied(),
-            Some("import" | "export") if direct => self.found.get(&(module.clone(), usize::MAX)).copied(),
-            _ => None,
+        let first = match from["kind"].as_str() {
+            None => vec![c],
+            Some("instance") => self.instance(from, c).into_iter().collect(),
+            Some("import") => self.plain(str_of(from, "protoName")).into_iter().collect(),
+            _ => self.exported(from, c),
         };
-        let Some(c) = c else { return stop(format!("{n}, which comes here through several modules")) };
+        let mut all = BTreeSet::new();
+        first.into_iter().for_each(|c| self.owners(module, c, &mut all));
+        let (Some(c), 1) = (all.pop_first(), all.len() + 1) else { return stop(format!("{n}, which can come from several modules")) };
         let name = format!("{c}::{n}");
         if needed.names.contains(&name) {
             return Ok(name);
@@ -312,6 +351,32 @@ impl Resolver<'_> {
         Ok(name)
     }
 
+    /// The type of a literal by its parts, which are copied already. `quint typecheck` leaves type variables in it if it is
+    /// in an ASSUME.
+    fn literal(&self, j: &J) -> Option<J> {
+        if !has_variable(&self.linked.types[id(j)]["type"]) {
+            return None;
+        }
+        let args = j["args"].as_array()?;
+        let types = self.types.borrow();
+        let of = |x: &J| types.get(&id(x)).map(|t| t["type"].clone());
+        let first = args.first().and_then(of)?;
+        match str_of(j, "opcode") {
+            "List" => Some(json!({ "kind": "list", "elem": first })),
+            "Set" => Some(json!({ "kind": "set", "elem": first })),
+            "Tup" => {
+                let fields = args.iter().enumerate().map(|(i, x)| Some(json!({ "fieldName": i.to_string(), "fieldType": of(x)? })));
+                let fields = fields.collect::<Option<Vec<_>>>()?;
+                Some(json!({ "kind": "tup", "fields": { "kind": "row", "fields": fields, "other": { "kind": "empty" } } }))
+            }
+            "Map" => {
+                let pair = first["fields"]["fields"].as_array()?;
+                Some(json!({ "kind": "fun", "arg": pair.first()?["fieldType"], "res": pair.get(1)?["fieldType"] }))
+            }
+            _ => None,
+        }
+    }
+
     /// A type with the meaning of each alias instead of its name.
     fn inline(&self, t: &J) -> Result<J, Stop> {
         Ok(match t {
@@ -330,6 +395,14 @@ impl Resolver<'_> {
             }
             _ => t.clone(),
         })
+    }
+}
+
+fn has_variable(t: &J) -> bool {
+    match t {
+        J::Array(a) => a.iter().any(has_variable),
+        J::Object(o) => t["kind"] == "var" || o.values().any(has_variable),
+        _ => false,
     }
 }
 

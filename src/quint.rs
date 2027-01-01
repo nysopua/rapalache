@@ -2,7 +2,7 @@
 //! The translation is the one of Apalache (`Quint.scala`).
 
 use crate::ir::*;
-use crate::prep::{ASSERT, FOLD_RIGHT, RANGE, REPLACE, SLICE, TAIL, UNREADABLE};
+use crate::prep::{ANY, ASSERT, FOLD_RIGHT, RANGE, REPLACE, SLICE, TAIL, UNREADABLE};
 use serde_json::Value as J;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -78,7 +78,8 @@ fn same(o: &str) -> Option<&'static str> {
         "implies" => "IMPLIES",
         "not" | "fail" => "NOT",
         "and" | "actionAll" => "AND",
-        "or" | "actionAny" => "OR",
+        "or" => "OR",
+        "actionAny" => ANY,
         "iadd" => "PLUS",
         "isub" => "MINUS",
         "imul" => "MULT",
@@ -145,7 +146,7 @@ fn binder(o: &str) -> Option<(&'static str, bool)> {
 fn is_boolean(o: &str) -> bool {
     matches!(
         o,
-        "EQ" | "NE" | "EQUIV" | "IMPLIES" | "NOT" | "AND" | "OR" | "LT" | "GT" | "LE" | "GE" | "SET_IN" | "SET_NOT_IN"
+        "EQ" | "NE" | "EQUIV" | "IMPLIES" | "NOT" | "AND" | "OR" | ANY | "LT" | "GT" | "LE" | "GE" | "SET_IN" | "SET_NOT_IN"
             | "SET_SUBSET_EQ" | "FiniteSets!IsFiniteSet" | "EXISTS3" | "FORALL3" | "STUTTER" | "NO_STUTTER" | "GLOBALLY" | "EVENTUALLY" | "LEADS_TO" | "WEAK_FAIRNESS"
             | "STRONG_FAIRNESS" | "ENABLED"
     )

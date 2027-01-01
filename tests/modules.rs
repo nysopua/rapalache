@@ -219,13 +219,13 @@ fn an_inductive_invariant_of_an_instance() {
     assert_eq!(code, 0, "{out}{err}");
 }
 
-/// `quint run` and goint give a violation for all three modules, and rapalache would not for `near` and `deep`.
+/// `quint run` and goint give a violation for each of these modules, and rapalache would only give one for `named`.
 #[test]
 fn two_variables_that_quint_compile_mixes_up() {
-    for m in ["near", "deep"] {
+    for (m, instance) in [("near", "proto"), ("deep", "proto"), ("far", "uses")] {
         let (code, out, err) = run(&format!("mixed --inv=apart --main={m}"));
         assert_eq!(code, 75, "{out}{err}");
-        assert!(err.contains("as in `import proto(...) as p`"), "{err}");
+        assert!(err.contains(&format!("as in `import {instance}(...) as p`")), "{err}");
     }
     assert_eq!(run("mixed --inv=apart --main=named").0, 12);
 }
@@ -233,11 +233,11 @@ fn two_variables_that_quint_compile_mixes_up() {
 /// goint says the same for each of these modules, but for `unknown`, which it has no time for.
 #[test]
 fn assumes_of_other_modules() {
-    for m in ["good", "two"] {
+    for m in ["good", "two", "right"] {
         let (code, out, err) = run(&format!("assumes --main={m}"));
         assert_eq!(code, 0, "{out}{err}");
     }
-    let wrong = [("zero", "positive", "ring"), ("minus", "more", "ring"), ("one", "several", "ring"), ("plain", "never", "odd")];
+    let wrong = [("zero", "positive", "ring"), ("minus", "more", "ring"), ("one", "several", "ring"), ("plain", "never", "odd"), ("wrong", "second", "literals")];
     for (m, assume, place) in wrong {
         let (code, out, err) = run(&format!("assumes --main={m}"));
         assert_eq!(code, 255, "{out}{err}");
