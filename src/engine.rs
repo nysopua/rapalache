@@ -951,6 +951,15 @@ impl Engine {
         self.merge(&gs, &cs)
     }
 
+    /// The sequence of these states, each as a record with these fields.
+    pub fn history(&mut self, states: &[&State], fields: &[Rc<str>]) -> Id {
+        let record = |s: &&State| V::Rec(fields.iter().map(|f| (f.clone(), s[f])).collect());
+        let records: Vec<V> = states.iter().map(record).collect();
+        let xs: Vec<Id> = records.into_iter().map(|r| self.add(r)).collect();
+        let n = Int::from_u64(xs.len() as u64);
+        self.add(V::Seq(xs, n))
+    }
+
     fn sequence(&mut self, s: Id) -> Res<(Vec<Id>, Int)> {
         match self.cell(s) {
             V::Seq(xs, n) => Ok((xs.clone(), n.clone())),

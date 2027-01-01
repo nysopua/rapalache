@@ -1326,6 +1326,36 @@ const MUTANTS: &[Mutant] = &[
         old: r#"self.side.push(or(is));"#,
         new: r#"let _ = is;"#,
     },
+    Mutant {
+        name: "a history without the last state",
+        file: "checker",
+        old: r#"self.path.iter().chain([next])"#,
+        new: r#"self.path.iter().chain((step == 0).then_some(next))"#,
+    },
+    Mutant {
+        name: "a history from the end to the start",
+        file: "checker",
+        old: r#"let states: Vec<&State> = self.path.iter().chain([next]).collect();"#,
+        new: r#"let states: Vec<&State> = [next].into_iter().chain(self.path.iter().rev()).collect();"#,
+    },
+    Mutant {
+        name: "a trace invariant is only checked at the start",
+        file: "checker",
+        old: r#"inv.trace.is_none() && inv.vars"#,
+        new: r#"inv.vars"#,
+    },
+    Mutant {
+        name: "a trace invariant can have records of other types",
+        file: "checker",
+        old: r#"types.get(*v).is_none_or(|u| u == t)"#,
+        new: r#"{ let _ = (types, t); true }"#,
+    },
+    Mutant {
+        name: "a trace invariant reads the variables of the last state",
+        file: "prep",
+        old: r#"has_prime(&body) || self.mentions_state(&body)"#,
+        new: r#"has_prime(&body)"#,
+    },
 ];
 
 const FAST: [&str; 5] = ["--release", "--config", "profile.release.debug=0", "--config", "profile.release.opt-level=1"];

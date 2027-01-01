@@ -248,15 +248,57 @@ fn decl(&mut self, n: &str, body: &Ex) -> J {
 }
 }
 
+/// `e`, where each variable is the field of a state, which is a record.
+fn in_state(e: &Ex, vars: &[(String, Ty)], state: &Ex) -> Ex {
+    let go = |x: &Ex| in_state(x, vars, state);
+    let k = match &e.k {
+        K::Name(n) if vars.iter().any(|v| v.0 == *n) => {
+            K::Op("FUN_APP", vec![state.clone(), string(n.clone().leak())])
+        }
+        K::Op(o, a) => K::Op(o, a.iter().map(go).collect()),
+        K::Let(n, v, b) => K::Let(n.clone(), Box::new(go(v)), Box::new(go(b))),
+        K::Lambda(ps, b) => K::Lambda(ps.clone(), Box::new(go(b))),
+        k => k.clone(),
+    };
+    Ex { ty: e.ty.clone(), k }
+}
+
+/// How the invariant is written. All ways have the same answer, since a search stops at the first violation.
+#[derive(Clone, Copy, PartialEq)]
+pub enum History {
+    No,
+    /// `Inv(h)` is about the last state of h.
+    Last,
+    /// `Inv(h)` is about all states of h.
+    All,
+}
+
+/// The invariant as a trace invariant
+fn with_history(inv: &Ex, vars: &[(String, Ty)], history: History, j: &mut Json) -> J {
+    let record = Ty::Rec(vars.iter().map(|(n, t)| (&*n.clone().leak(), t.clone())).collect());
+    let h = name(&seq(&record), "h_history");
+    let at = |i: Ex| in_state(inv, vars, &op(&record, "FUN_APP", vec![h.clone(), i]));
+    let body = if history == History::Last {
+        at(op(&Ty::Int, "Sequences!Len", vec![h.clone()]))
+    } else {
+        let i = name(&Ty::Int, "i_history");
+        op(&Ty::Bool, "FORALL3", vec![i.clone(), op(&set(&Ty::Int), "DOMAIN", vec![h.clone()]), at(i)])
+    };
+    let param = json!([{"kind": "OperParam", "name": h.name(), "arity": 0}]);
+    let d = json!({"name": "Inv", "isRecursive": false, "formalParams": param, "body": j.ex(&body)});
+    node(&format!("(({}) => Bool)", show(&h.ty)), "TlaOperDecl", d)
+}
+
 /// `obs` is one more definition, for a search for an observation.
-pub fn module(s: &Spec, obs: Option<&Ex>) -> J {
+pub fn module(s: &Spec, obs: Option<&Ex>, history: History) -> J {
     let mut j = Json::default();
     let mut ds: Vec<J> = s.vars.iter().map(|(n, t)| node(&show(t), "TlaVarDecl", json!({"name": n}))).collect();
     // Temporal properties need all steps at once.
     let next = if s.prop.is_none() { with_gen(&s.next, &mut 0) } else { s.next.clone() };
-    for (n, e) in [("Init", &s.init), ("Next", &next), ("Inv", &s.inv)].into_iter().chain(obs.map(|e| ("Obs", e))) {
+    for (n, e) in [("Init", &s.init), ("Next", &next)].into_iter().chain(obs.map(|e| ("Obs", e))) {
         ds.push(j.decl(n, e));
     }
+    ds.push(if history == History::No { j.decl("Inv", &s.inv) } else { with_history(&s.inv, &s.vars, history, &mut j) });
     ds.extend(s.prop.iter().map(|e| j.decl("Prop", e)));
     ds.extend(s.ind.iter().map(|e| j.decl("Ind", e)));
     ds.extend(j.general);

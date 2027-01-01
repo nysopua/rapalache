@@ -75,10 +75,10 @@ Z3 of your system, or the one in the directory `Z3_LIBRARY_PATH_OVERRIDE`.
 | Logic | quantifiers over sets, `CHOOSE`, `IF`, `CASE`, `LET`, operators with parameters, also with type variables, higher-order operators |
 | Actions | `x' = e`, `x' \in S`, `UNCHANGED`, disjunctions, quantifiers, `IF` and `CASE` over actions |
 | Any value | `Gen(n)` (`apalache::generate(n)`) with a name: `\E x \in {Gen(n)}: ...`, `x' = Gen(n)`, or a whole `LET` definition that is not Boolean |
-| Checks | state invariants, action invariants, inductive invariants, temporal properties, deadlocks, observations, `--cinit`, `ASSUME` |
+| Checks | state invariants, action invariants, trace invariants (`Inv(hist)`, about all states so far), inductive invariants, temporal properties, deadlocks, observations, `--cinit`, `ASSUME` |
 
 **Not yet:** the elements of `a..b` if nothing limits a or b (as for `n \in Int`), recursive operators, fairness (`weakFair`, `WF_x`)
-and `ENABLED`, trace invariants, `--view`, TLC configuration files, simulation, and reading TLA+ without Apalache.
+and `ENABLED`, `--view`, TLC configuration files, simulation, and reading TLA+ without Apalache.
 rapalache refuses a spec that needs one of these. It also refuses `Gen` inside of another expression, such as `Gen(1) + 1`: Apalache copies some
 expressions, so that one `Gen` can have several values there. Write `\E x \in {Gen(1)}: ... x + 1 ...`.
 

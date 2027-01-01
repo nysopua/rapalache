@@ -29,7 +29,7 @@ fn compare(dir: &str, at_least: usize) {
 
 #[test]
 fn same_results_as_apalache() {
-    compare("apalache", 91);
+    compare("apalache", 93);
 }
 
 /// The examples of Quint, compiled by `quint`.
@@ -62,6 +62,9 @@ fn always_is_an_invariant() {
             let mut j: J = serde_json::from_str(&std::fs::read_to_string(format!("{tests}/{dir}/{}.json", words[1])).unwrap()).unwrap();
             let declarations = j["modules"][0]["declarations"].as_array_mut().unwrap();
             let Some(mut d) = declarations.iter().find(|d| d["name"] == inv).cloned() else { continue };
+            if d["formalParams"].as_array().is_some_and(|p| !p.is_empty()) {
+                continue; // a trace invariant
+            }
             let vars = declarations.iter().filter(|d| d["kind"] == "TlaVarDecl");
             let vars: Vec<J> = vars.map(|d| json!({"type": d["type"], "kind": "NameEx", "name": d["name"]})).collect();
             let types: Vec<&str> = vars.iter().map(|v| v["type"].as_str().unwrap()).collect();

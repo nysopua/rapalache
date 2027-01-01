@@ -173,9 +173,7 @@ impl<'a> Prep<'a> {
     pub fn operator(&mut self, name: &str) -> Res<E> {
         match self.defs.get(name).cloned() {
             None => input(format!("operator {name} not found")),
-            Some(d) if !d.params.is_empty() => {
-                unsupported(format!("{name} has parameters (trace invariants are not supported yet)"))
-            }
+            Some(d) if !d.params.is_empty() => input(format!("{name} has parameters. Only an invariant can have one, for the states so far")),
             Some(d) => {
                 let e = self.apply_def(&d, &None)?;
                 if !self.brackets {
@@ -210,6 +208,21 @@ impl<'a> Prep<'a> {
             },
             _ => unsupported(UNNAMED_GEN),
         }
+    }
+
+    /// A trace invariant `Inv(hist) == body`: a fresh name for the parameter, its type, and the body. None if it is another invariant.
+    pub fn trace_invariant(&mut self, name_of: &str) -> Res<Option<(Rc<str>, Ty, E)>> {
+        let Some(d) = self.defs.get(name_of).cloned().filter(|d| !d.params.is_empty()) else { return Ok(None) };
+        let ([(p, 0)], Ty::Oper(ts, _)) = (&d.params[..], &d.ty) else {
+            return input(format!("the invariant {name_of} needs no parameters, or one for the states so far"));
+        };
+        let (n, ty) = (self.fresh(p), ts[0].clone());
+        let body = self.apply_def(&d, &bind(&None, p.clone(), Sub::Ex(name(ty.clone(), &n))))?;
+        self.named_gen(&body)?;
+        if has_prime(&body) || self.mentions_state(&body) {
+            return input(format!("the trace invariant {name_of} can only read the states from its parameter"));
+        }
+        Ok(Some((n, ty, body)))
     }
 
     /// As `operator`, for a temporal property.
