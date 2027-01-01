@@ -165,6 +165,11 @@ fn in_integers(s: Ex, way: usize) -> Ex {
     }
 }
 
+/// An infinite set, which cannot be the argument of a definition
+fn is_endless(e: &Ex) -> bool {
+    matches!(&e.k, K::Op("Int", _)) || matches!(&e.k, K::Op("SET_MINUS", a) if is_endless(&a[0]))
+}
+
 /// Writes every third `x \in S` about integers with an infinite set.
 fn with_infinite(e: &Ex, n: &mut usize) -> Ex {
     let k = match &e.k {
@@ -243,7 +248,7 @@ fn ex(&mut self, e: &Ex) -> J {
         K::Op(o, a) => {
             let args: Vec<J> = a.iter().map(|x| self.ex(x)).collect();
             let plain = json!({"oper": o, "args": args});
-            let Some(u) = element(o, &e.ty, a).filter(|_| is_value(e)) else { return node(&ty, "OperEx", plain) };
+            let Some(u) = element(o, &e.ty, a).filter(|_| is_value(e) && !a.iter().any(is_endless)) else { return node(&ty, "OperEx", plain) };
             self.values += 1;
             if self.values % 5 != 0 {
                 return node(&ty, "OperEx", plain);

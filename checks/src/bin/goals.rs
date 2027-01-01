@@ -10,8 +10,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "Usage: goals --examples=DIR --apalache=DIR --apalache-source=DIR [--count=3000] [--seed=1] [-- options of cargo for the mutants]
+const USAGE: &str = "Usage: goals --examples=DIR --apalache=DIR --apalache-source=DIR [--count=3000] [--seed=1] [--no-mutants] [-- options of cargo for the mutants]
 The directories have the examples of Quint, a release of Apalache, and its source. `quint` and `java` have to be in PATH.
+With --no-mutants, this does not say how many mistakes on purpose no check notices. For a pull request, GitHub tries them.
        goals --pins   prints the versions of these four";
 
 /// The value of a goal, out of how many, and what to say about it.
@@ -206,7 +207,7 @@ fn main() {
         }
         return;
     }
-    let (mut count, mut seed, mut cargo) = (3000, 1, vec![]);
+    let (mut count, mut seed, mut cargo, mut mutants) = (3000, 1, vec![], true);
     let (mut dir, mut release, mut source) = (None, None, None);
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -216,6 +217,7 @@ fn main() {
             Some(("--examples", d)) => dir = Some(PathBuf::from(d)),
             Some(("--apalache", d)) => release = Some(PathBuf::from(d)),
             Some(("--apalache-source", d)) => source = Some(PathBuf::from(d)),
+            _ if a == "--no-mutants" => mutants = false,
             _ if a == "--" => cargo.extend(args.by_ref()),
             _ => {
                 eprintln!("unknown option {a}\n{USAGE}");
@@ -237,6 +239,11 @@ fn main() {
     for g in goals {
         let id = g["id"].as_str().expect("id");
         println!("== {}", g["what"].as_str().expect("what"));
+        if id == "unnoticed" && !mutants {
+            println!("not tried here");
+            report.push(json!({"id": id, "note": "not tried here"}));
+            continue;
+        }
         let r = match id {
             "differences" => differences(&programs, count, seed),
             "unnoticed" => unnoticed(&programs, &cargo),

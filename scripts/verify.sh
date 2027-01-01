@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 # Checks everything that can show a wrong answer of rapalache. Takes about a minute after the first build.
-#   scripts/verify.sh [--count=N] [--seed=N] [--mutants] [--goals] [--apalache=path/to/apalache-mc]
+#   scripts/verify.sh [--count=N] [--seed=N] [--mutants] [--goals [--no-mutants]] [--apalache=path/to/apalache-mc]
 #   --goals measures the goals in goals.json, the mutants among them. It gets Quint and Apalache, so it needs npm, git and Java.
+#   With --no-mutants, it leaves them to GitHub, which tries them for each pull request in less time.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-count=3000 seed=$RANDOM mutants= goals= apalache=
+count=3000 seed=$RANDOM mutants= goals= apalache= without=()
 for a in "$@"; do
   case $a in
     --count=*) count=${a#*=} ;;
     --seed=*) seed=${a#*=} ;;
     --mutants) mutants=1 ;;
     --goals) goals=1 ;;
+    --no-mutants) without=(--no-mutants) ;;
     --apalache=*) apalache=${a#*=} ;;
     *) echo "unknown option $a" >&2; exit 2 ;;
   esac
@@ -65,7 +67,7 @@ if [ -n "$goals" ]; then
     rmdir "$tmp"
   fi
   PATH=$tools/node_modules/.bin:$PATH target/release/goals --count="$count" --seed="$seed" --examples="$examples/examples" \
-    --apalache="$apa" --apalache-source="$apa_source" \
+    --apalache="$apa" --apalache-source="$apa_source" ${without[@]+"${without[@]}"} \
     ${features[@]+-- "${features[@]}"}
   mutants=
 else
