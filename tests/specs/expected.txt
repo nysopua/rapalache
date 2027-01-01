@@ -328,6 +328,8 @@
 0 Steps --length=3 --inv=N24
 0 Steps --length=3 --inv=N25
 0 Steps --length=3 --inv=N26
+0 Steps --length=3 --inv=N27
+12 Steps --length=3 --inv=N28
 # Broken in the first state whatever comes next. By the definition in README.md, only 12 or 75 is right.
 75 Steps --init=Late --next=Dead --no-deadlock --length=2 --temporal=K1
 75 Steps --init=Late --next=Dead --no-deadlock --length=2 --temporal=K2

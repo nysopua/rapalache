@@ -531,8 +531,8 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "no word about a missing loop if all executions end",
         file: "checker",
-        old: "return Ok(self.find_open(&props)?.unwrap_or(Outcome::TooShort(step.saturating_sub(1))));",
-        new: "return Ok(Outcome::TooShort(step.saturating_sub(1)));",
+        old: "return Ok(self.find_open(&props)?.unwrap_or(Outcome::TooShort(step - 1)));",
+        new: "return Ok(Outcome::TooShort(step - 1));",
     },
     Mutant {
         name: "an eventually is taken as decided without a loop",
@@ -627,8 +627,8 @@ const MUTANTS: &[Mutant] = &[
     Mutant {
         name: "an observation without a first state",
         file: "checker",
-        old: "step == 0 && (self.opt.deadlock || observe)",
-        new: "step == 0 && self.opt.deadlock && !observe",
+        old: "return if self.opt.deadlock || observe {",
+        new: "return if self.opt.deadlock && !observe {",
     },
     Mutant {
         name: "the name of another observation",
