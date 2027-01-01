@@ -16,6 +16,7 @@ fn compare(dir: &str, at_least: usize) {
             .args(["check", "--quiet", "--timeout=60"])
             .args(w)
             .arg(format!("{dir}/{spec}.json"))
+            .current_dir(&dir) // for --config
             .output()
             .unwrap();
         n += 1;
@@ -29,7 +30,7 @@ fn compare(dir: &str, at_least: usize) {
 
 #[test]
 fn same_results_as_apalache() {
-    compare("apalache", 93);
+    compare("apalache", 105);
 }
 
 /// The examples of Quint, compiled by `quint`.
@@ -56,7 +57,7 @@ fn always_is_an_invariant() {
     for dir in ["apalache", "specs"] {
         let list = std::fs::read_to_string(format!("{tests}/{dir}/expected.txt")).unwrap();
         // 255 is for a temporal property as an invariant. Inside of [], it is fine. An inductive invariant starts from other states.
-        for line in list.lines().filter(|l| !l.starts_with('#') && !l.starts_with("255") && !l.contains("--inductive")) {
+        for line in list.lines().filter(|l| !l.starts_with('#') && !l.starts_with("255") && !l.contains("--inductive") && !l.contains("--config")) {
             let words: Vec<&str> = line.split(' ').collect();
             let Some(inv) = words.iter().find_map(|w| w.strip_prefix("--inv=")).filter(|i| !i.contains(',')) else { continue };
             let mut j: J = serde_json::from_str(&std::fs::read_to_string(format!("{tests}/{dir}/{}.json", words[1])).unwrap()).unwrap();
@@ -133,4 +134,43 @@ fn unsupported_is_not_ok() {
     assert_eq!(run("--inv=Inv"), Some(75));
     assert_eq!(run("--inv=Missing"), Some(255));
     std::fs::remove_file(&f).unwrap();
+}
+
+/// What a configuration file of TLC says, and Apalache ignores or reads in another way.
+#[test]
+fn configuration_is_not_ignored() {
+    let tests = format!("{}/tests/specs", env!("CARGO_MANIFEST_DIR"));
+    let constants = std::fs::read_to_string(format!("{tests}/configs/none.cfg")).unwrap().replace("INIT Init NEXT Next", "");
+    let file = std::env::temp_dir().join(format!("rapalache-{}.cfg", std::process::id()));
+    let run = |config: &str, option: &str, want: i32, message: &str| {
+        std::fs::write(&file, format!("{constants} {config}")).unwrap();
+        let mut c = Command::new(env!("CARGO_BIN_EXE_rapalache"));
+        c.args(["check", "--length=4", "--no-deadlock", option]).arg(format!("--config={}", file.display()));
+        let r = c.arg(format!("{tests}/Settings.json")).output().unwrap();
+        let e = String::from_utf8_lossy(&r.stderr).into_owned();
+        assert!(r.status.code() == Some(want) && e.contains(message), "{config} {option}: {:?} {e}", r.status.code());
+    };
+    let names = "INIT Init NEXT Next";
+    run(&format!("{names} CONSTRAINT BelowSmall"), "--inv=Below", 75, "CONSTRAINT");
+    run(&format!("{names} ACTION_CONSTRAINTS BelowSmall"), "--inv=Below", 75, "ACTION_CONSTRAINT");
+    run(&format!("{names} POSTCONDITION Below"), "--inv=Below", 75, "POSTCONDITION");
+    run(&format!("{names} CONSTANT N = 1"), "--inv=Below", 255, "N two values");
+    run(&format!("{names} CONSTANT Foo = 1"), "--inv=Below", 255, "Foo in the configuration");
+    run(&format!("{names} CONSTANT Inc <- Small"), "--inv=Below", 75, "parameters");
+    run(&format!("{names} CONSTANT Limit <- Self"), "--inv=Below", 75, "too deeply");
+    run(&format!("{names} INIT Init2"), "--inv=Below", 255, "INIT twice");
+    run(&format!("{names} SPECIFICATION Spec"), "--inv=Below", 255, "or SPECIFICATION");
+    run("SPECIFICATION Fair", "--temporal=Reach", 75, "fairness");
+    run("SPECIFICATION Fair", "--inv=Below", 0, "");
+    run("SPECIFICATION WithParameter", "--inv=Below", 255, "has parameters");
+    run("SPECIFICATION Long", "--inv=Below", 75, "another form");
+    // [][Next]_x allows every change of `done`.
+    run("SPECIFICATION Other", "--inv=Below", 75, "with the variable done");
+    run("SPECIFICATION Spec CONSTANT vars <- vars", "--inv=Below", 75, "with the variable");
+    run("SPECIFICATION Spec", "--init=Init2", 255, "cannot replace");
+    run("INIT Init INVARIANT Below NEXT Next", "--inv=Below", 0, "");
+    run(&format!("{names} INVARIANT NoneDone"), "--inductive-invariant=Ind", 12, "");
+    run(&format!("{names} PROPERTY AlwaysBelow"), "--inductive-invariant=Ind", 255, "temporal property");
+    run(&format!("{names} CHECK_DEADLOCK TRUE CHECK_DEADLOCK FALSE"), "--inv=Below", 255, "CHECK_DEADLOCK");
+    std::fs::remove_file(&file).unwrap();
 }

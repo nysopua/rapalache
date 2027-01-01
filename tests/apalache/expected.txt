@@ -126,3 +126,17 @@
 12 TestGen --length=1 --init=Prepare --next=Test --inv=Assertion
 0 Invariants --inv=TraceInv
 12 Invariants --inv=BuggyTraceInv
+0 HandshakeWithTypes --length=5 --config=configs/HandshakeWithTypes_no_deadlock.cfg
+12 HandshakeWithTypes --length=5 --config=configs/HandshakeWithTypes_deadlock.cfg --inv=Inv
+0 Config --config=configs/Config1.cfg
+12 Config --config=configs/Config1.cfg --init=Init2 --next=Next2
+255 Config --config=configs/Config3.cfg
+0 Config --config=configs/Config2.cfg
+0 Config --config=configs/Config4.cfg
+0 Config --config=configs/Config5.cfg
+0 ConfigParams --config=configs/ConfigParams.cfg
+0 ConfigReplacements --config=configs/ConfigReplacements2.cfg
+255 ConfigReplacements --inv=Inv --config=configs/ThisConfigDoesNotExist.cfg
+255 Bug2750 --config=configs/Bug2750.cfg
+0 Test2750 --config=configs/Test2750.cfg
+0 Test1623 --length=3 --config=configs/Test1623.cfg --inv=Inv

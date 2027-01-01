@@ -730,3 +730,49 @@
 # Apalache crashes here. By hand: N is 2 or 3, and x grows by N
 12 TracesConstant --cinit=CInit --length=3 --inv=Bad
 0 TracesConstant --cinit=CInit --length=3 --inv=Ok
+# Configuration files of TLC
+12 Settings --length=4 --config=configs/bad.cfg
+0 Settings --length=4 --config=configs/basic.cfg
+255 Settings --length=4 --config=configs/both.cfg
+0 Settings --length=4 --config=configs/cinit.cfg --cinit=CInit
+12 Settings --length=4 --config=configs/cinitfree.cfg --cinit=CInit
+255 Settings --length=4 --config=configs/empty.cfg
+12 Settings --length=4 --config=configs/fair.cfg
+12 Settings --length=4 --config=configs/init2.cfg
+255 Settings --length=4 --config=configs/junk.cfg
+255 Settings --length=4 --config=configs/missing2.cfg
+0 Settings --length=4 --config=configs/model.cfg --cinit=Any
+0 Settings --length=4 --config=configs/model2.cfg --cinit=Any
+0 Settings --length=4 --config=configs/nodead.cfg
+255 Settings --length=4 --config=configs/noinv.cfg
+0 Settings --length=4 --config=configs/none.cfg
+255 Settings --length=4 --config=configs/nospec.cfg
+255 Settings --length=4 --config=configs/onlyinit.cfg
+255 Settings --length=4 --config=configs/param2.cfg
+0 Settings --length=4 --config=configs/prop.cfg
+0 Settings --length=4 --config=configs/small.cfg
+0 Settings --length=4 --config=configs/smallval.cfg
+12 Settings --length=4 --config=configs/spec.cfg
+0 Settings --length=4 --config=configs/sym.cfg
+12 Settings --length=4 --config=configs/three.cfg --cinit=CInit
+255 Settings --length=4 --config=configs/true.cfg
+255 Settings --length=4 --config=configs/type.cfg
+255 Settings --length=4 --config=configs/type2.cfg
+12 Settings --length=4 --config=configs/none.cfg --inv=BelowSmall
+0 Settings --length=4 --config=configs/bad.cfg --inv=Below
+12 Settings --length=4 --config=configs/basic.cfg --init=Init2
+0 Settings --length=4 --config=configs/basic.cfg --next=Stay
+0 Settings --length=4 --config=configs/none.cfg --no-deadlock
+255 Settings --length=4 --config=configs/cinit.cfg --cinit=Init
+0 Settings --length=4 --config=configs/cinit.cfg
+12 Settings --length=4 --config=configs/prop.cfg --inv=BelowSmall
+255 Settings --length=4 --config=configs/nofile.cfg
+12 Settings --length=6 --config=configs/basic.cfg
+12 Settings --length=6 --config=configs/none.cfg
+0 Settings --length=6 --config=configs/nodead.cfg
+255 Settings --length=4 --config=configs/cinitfree.cfg
+12 Settings --length=4 --config=configs/two.cfg --cinit=Any
+12 Settings --length=6 --config=configs/comment.cfg
+12 Settings --length=4 --config=configs/comment2.cfg
+12 Settings --length=4 --config=configs/constant.cfg
+0 Settings --length=6 --config=configs/twodead.cfg

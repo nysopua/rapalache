@@ -3,7 +3,7 @@ mod modules;
 
 use modules::{Spec, TEMPORAL};
 use rapalache::checker::{check, Options, Outcome};
-use rapalache::{ir, itf};
+use rapalache::{config, ir, itf};
 use std::process::exit;
 
 const HELP: &str = "\
@@ -33,6 +33,8 @@ Options:
                    It has to say first which values each variable can have. --length does not matter then
   --main=NAME      the main module of a .qnt file [the name of the file, or if there is nothing
                    to check in it, all other modules of the file]
+  --config=FILE    a configuration file of TLC, for the JSON of a TLA+ spec. --init, --next, --inv, --temporal and --no-deadlock
+                   replace what it says
   --cinit=NAME     the predicate that gives the CONSTANTS their values
   --length=N       the maximal number of steps, also --max-steps [10]
   --no-deadlock    do not report a deadlock. This is when no execution can go on after some number of steps.
@@ -72,7 +74,7 @@ fn run() -> i32 {
         timeout: 0,
         quiet: false,
     };
-    let (mut file, mut out, mut main, mut init, mut next) = (None, None, None, None, None);
+    let (mut file, mut out, mut main, mut init, mut next, mut config) = (None, None, None, None, None, None);
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
         Some("check") => (),
@@ -98,6 +100,7 @@ fn run() -> i32 {
             "--temporal" => opt.temporal.extend(text().split(',').map(|s| s.trim().to_string())),
             "--observation" => opt.observe.push(text().trim().to_string()),
             "--inductive-invariant" => opt.inductive = Some(text()),
+            "--config" => config = Some(text()),
             "--cinit" => opt.cinit = Some(text()),
             "--length" | "--max-steps" => opt.length = num() as usize,
             "--timeout" => opt.timeout = num(),
@@ -123,10 +126,13 @@ fn run() -> i32 {
     if main.is_some() && !qnt {
         usage("--main is only for .qnt files.");
     }
+    if config.is_some() && qnt {
+        usage("--config is only for the JSON of a TLA+ spec.");
+    }
     if qnt {
         return run_qnt(&Spec { file, main, init, next }, &opt, out.as_deref());
     }
-    let module = match std::fs::read_to_string(&file) {
+    let mut module = match std::fs::read_to_string(&file) {
         Ok(s) => ir::read_module(&s),
         Err(e) => return report(Err(ir::Error::Input(format!("Cannot read {file}: {e}"))), &opt, true, None),
     };
@@ -141,12 +147,51 @@ fn run() -> i32 {
             opt.temporal = vec![TEMPORAL.into()];
         }
     }
+    if let (Some(c), Ok(m)) = (config, &mut module) {
+        if let Err(e) = use_config(&c, m, &mut opt, init.is_some() || next.is_some()) {
+            return report(Err(e), &opt, true, None);
+        }
+    }
     opt.init = init.unwrap_or(opt.init);
     opt.next = next.unwrap_or(opt.next);
     let result = module.and_then(|m| check(&m, &opt));
     // The inductive invariant can be `q::inv` itself. Then there is no other one.
     let inv = !opt.temporal.is_empty() || opt.inv.iter().any(|i| Some(i) != opt.inductive.as_ref());
     report(result, &opt, inv, out.as_deref())
+}
+
+/// Reads a configuration file of TLC, and uses it for what the command line does not say.
+fn use_config(file: &str, m: &mut ir::Module, opt: &mut Options, other_names: bool) -> Result<(), ir::Error> {
+    let input = |m: String| Err(ir::Error::Input(m));
+    if m.quint {
+        return input("--config is only for the JSON of a TLA+ spec".into());
+    }
+    let c = match std::fs::read_to_string(file) {
+        Ok(s) => config::parse(&s)?,
+        Err(e) => return input(format!("Cannot read {file}: {e}")),
+    };
+    if c.spec.is_some() && other_names {
+        return input(format!("--init and --next cannot replace the SPECIFICATION of {file}"));
+    }
+    let names = config::configure(&c, m, opt.cinit.as_deref())?;
+    (opt.init, opt.next, opt.cinit) = (names.init, names.next, names.cinit);
+    // --observation checks nothing else.
+    if opt.observe.is_empty() {
+        if opt.inv.is_empty() {
+            opt.inv = c.inv;
+        }
+        if opt.temporal.is_empty() {
+            opt.temporal = c.temporal;
+        }
+        if names.fair && !opt.temporal.is_empty() {
+            return Err(ir::Error::Unsupported("a temporal property with the fairness conditions of SPECIFICATION".into()));
+        }
+    }
+    opt.deadlock &= c.deadlock.unwrap_or(true);
+    if !c.ignored.is_empty() && !opt.quiet {
+        println!("{file}: {} changes nothing here", c.ignored.join(" and "));
+    }
+    Ok(())
 }
 
 /// Prints the outcome for one module, and gives the exit code.

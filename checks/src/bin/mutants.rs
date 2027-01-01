@@ -1356,6 +1356,60 @@ const MUTANTS: &[Mutant] = &[
         old: r#"has_prime(&body) || self.mentions_state(&body)"#,
         new: r#"has_prime(&body)"#,
     },
+    Mutant {
+        name: "a configuration file with a v of [][Next]_v that is too small",
+        file: "config",
+        old: r#"!same.contains(*x)"#,
+        new: r#"false && !same.contains(*x)"#,
+    },
+    Mutant {
+        name: "the fairness in a configuration file is ignored",
+        file: "config",
+        old: r#"fair = true;"#,
+        new: r#"fair = false;"#,
+    },
+    Mutant {
+        name: "a definition of the configuration file is ignored",
+        file: "config",
+        old: r#"m.defs[i] = Rc::new(Def { body: e, recursive: false, ..(*m.defs[i]).clone() });"#,
+        new: r#"let _ = (e, i);"#,
+    },
+    Mutant {
+        name: "the constants of the configuration file are ignored",
+        file: "config",
+        old: r#"values.extend(definitions);"#,
+        new: r#"values = definitions;"#,
+    },
+    Mutant {
+        name: "a configuration file replaces CInit",
+        file: "config",
+        old: r#"values.insert(0, d.body.clone());"#,
+        new: r#""#,
+    },
+    Mutant {
+        name: "the deadlock of the configuration file is turned around",
+        file: "config",
+        old: r#"r.deadlock.replace(w == "TRUE")"#,
+        new: r#"r.deadlock.replace(w != "TRUE")"#,
+    },
+    Mutant {
+        name: "the invariants of the configuration file are ignored",
+        file: "main",
+        old: r#"opt.inv = c.inv;"#,
+        new: r#"let _ = c.inv;"#,
+    },
+    Mutant {
+        name: "the properties of the configuration file are ignored",
+        file: "main",
+        old: r#"opt.temporal = c.temporal;"#,
+        new: r#"let _ = c.temporal;"#,
+    },
+    Mutant {
+        name: "only the first invariant of the configuration file",
+        file: "config",
+        old: r#""INVARIANT" | "INVARIANTS" => r.inv.extend(p.names(&key)?),"#,
+        new: r#""INVARIANT" | "INVARIANTS" => r.inv.extend(p.names(&key)?.into_iter().take(1)),"#,
+    },
 ];
 
 const FAST: [&str; 5] = ["--release", "--config", "profile.release.debug=0", "--config", "profile.release.opt-level=1"];
