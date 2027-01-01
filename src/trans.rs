@@ -166,6 +166,54 @@ fn split(e: &E, done: &Vars, all: &Vars) -> R<Vec<(T, Vars)>> {
     }
 }
 
+/// A condition about one state: is one of these transitions possible there? This is ENABLED of TLA+.
+pub fn possible(ts: &[T]) -> E {
+    op(Ty::Bool, "OR", ts.iter().map(|t| possible_then(&[t])).collect())
+}
+
+/// Are these parts of a transition possible, one after the other? The next value of x gets a name of its own.
+fn possible_then(ts: &[&T]) -> E {
+    let Some((t, rest)) = ts.split_first() else { return boolean(true) };
+    let then = |first: &[&T]| possible_then(&[first, rest].concat());
+    let some = |x: &Rc<str>, s: &E, body: E| {
+        let Ty::Set(ty) = &s.ty else { unreachable!("a quantifier needs a set") };
+        op(Ty::Bool, "EXISTS3", vec![name((**ty).clone(), x), name_next(s), body])
+    };
+    match t {
+        T::Cond(e) => and(vec![name_next(e), then(&[])]),
+        T::Assign(n, e) => {
+            let d = Def { name: next_name(n), params: vec![], body: name_next(e), recursive: false };
+            mk(Ty::Bool, K::Let(vec![Rc::new(d)], then(&[])))
+        }
+        T::AssignIn(n, s) => some(&next_name(n), s, then(&[])),
+        T::And(ts) => then(&ts.iter().collect::<Vec<_>>()),
+        T::Exists(x, s, t) => some(x, s, then(&[t])),
+        T::Let(ds, t) => {
+            let ds = ds.iter().map(|d| Rc::new(Def { body: name_next(&d.body), ..(**d).clone() })).collect();
+            mk(Ty::Bool, K::Let(ds, then(&[t])))
+        }
+    }
+}
+
+fn next_name(n: &str) -> Rc<str> {
+    format!("{n}$next").into()
+}
+
+/// `e` with `next_name(x)` in place of x'.
+fn name_next(e: &E) -> E {
+    if let Some(n) = primed(e) {
+        return name(e.ty.clone(), &next_name(n));
+    }
+    match &e.k {
+        K::Op(o, a) => mk(e.ty.clone(), K::Op(o.clone(), a.iter().map(name_next).collect())),
+        K::Let(ds, b) => {
+            let ds = ds.iter().map(|d| Rc::new(Def { body: name_next(&d.body), ..(**d).clone() })).collect();
+            mk(e.ty.clone(), K::Let(ds, name_next(b)))
+        }
+        _ => e.clone(),
+    }
+}
+
 /// Always true. It has the guards of the CASE of an action, and says where TLA+ does not specify which of its arms is taken.
 pub const ONE_ARM: &str = "rapalache!OneArm";
 fn one_arm(arms: &[E]) -> E {

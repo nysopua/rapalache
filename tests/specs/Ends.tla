@@ -1,0 +1,29 @@
+---- MODULE Ends ----
+\* Executions that stop while others go on. The results are in expected.txt.
+EXTENDS Integers
+VARIABLES
+    \* @type: Int;
+    x,
+    \* @type: Int;
+    n
+
+\* Stops at once from x = 0. From x = 5, one step leads to 6, which is the end.
+Init == x \in {0, 5} /\ n = 0
+Next == x = 5 /\ x' = 6 /\ n' = n + 1
+Only5 == x = 5 /\ n = 0
+\* From x = 5, it goes on forever, and n makes each state new.
+Count == x >= 5 /\ x' = 6 /\ n' = n + 1
+\* The same with a way back
+Back == x >= 5 /\ x' = 11 - x /\ UNCHANGED n
+\* Possible from 5, but not from 0. This depends on a value that the step chooses, and that it reads again.
+Jump == \E k \in 1..2: x' = x + k /\ x' = 7 /\ n' \in {i \in 0..9: i = x'}
+JumpIn == x' \in {i \in 1..9: i = x + 2} /\ x' = 7 /\ n' = n
+\* Possible from 5. From 0, there is nothing to choose.
+None == n' = n + 1 /\ x' \in {i \in {7}: i = x + 2}
+Second == (x = 9 /\ x' = 1 /\ n' = n) \/ (x = 5 /\ x' = 6 /\ n' = n)
+Any == x = 5 /\ x' \in Int /\ x' > 5 /\ n' = n + 1
+Gets6 == <>(x = 6)
+Gets6OrNone == x = 5 => <>(x = 6)
+Gets7 == <>(x = 7)
+Moves == <>(x > 5)
+====

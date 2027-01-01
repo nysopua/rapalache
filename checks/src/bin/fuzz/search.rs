@@ -798,6 +798,8 @@ fn search_paths(spec: &Spec, prop: &Ex, length: usize) -> Res<Answer> {
     if paths.is_empty() {
         return Ok(Answer::Empty);
     }
+    // Executions that stop, while others may go on
+    let mut ended = vec![];
     let mut open = false;
     for step in 0..=length {
         if paths.len() > MAX_PATHS {
@@ -809,19 +811,23 @@ fn search_paths(spec: &Spec, prop: &Ex, length: usize) -> Res<Answer> {
             }
         }
         if step == length {
-            open = open || pending(spec, prop, &paths)?;
+            ended.extend(paths);
+            open = pending(spec, prop, &ended)?;
             break;
         }
         let mut longer = vec![];
         for p in &paths {
             let next: BTreeSet<State> = successors(spec, &p[step])?.into_iter().collect();
+            if next.is_empty() {
+                ended.push(p.clone());
+            }
             longer.extend(next.into_iter().map(|s| [&p[..], &[s]].concat()));
         }
         if longer.is_empty() {
             if spec.deadlock {
                 return Ok(Answer::Deadlock(step));
             }
-            open = open || pending(spec, prop, &paths)?;
+            open = pending(spec, prop, &ended)?;
             break;
         }
         paths = longer;

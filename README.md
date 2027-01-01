@@ -103,6 +103,7 @@ earlier state, so that the steps between them can repeat forever. Six things to 
 - An `eventually` needs such a way back to be violated: without one, it could still happen later. If no execution of up to `--length` steps
   comes back to an earlier state, and something still has to happen in one of them, the result is "unsupported". Apalache says "no error" there.
   A larger `--length` can help. A counter that only grows is a common reason, and then there is no way back at all.
+  This also counts executions that end before the others do.
   If at least one execution comes back, "no error" only says that none of those violates the property. That the others are still open is
   part of any search up to some number of steps.
 - A condition about a step, such as `next(x) > x`, can only be in `always(A.orKeep(e))` or `eventually(A.mustChange(e))`, which are `[][A]_e` and

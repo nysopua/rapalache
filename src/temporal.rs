@@ -366,6 +366,11 @@ impl N {
     }
 }
 
+/// Can `body` be false in the state `cur`? It is about this state only.
+pub fn can_fail(e: &mut Engine, body: &E, cur: &State) -> Res<Bool> {
+    Ok(Part::new(e, body, &None, true, cur, State::new())?.maybe)
+}
+
 impl Part {
     /// What `body`, or its negation, says about the state `cur` and the step to `next`.
     fn new(e: &mut Engine, body: &E, env: &Env, neg: bool, cur: &State, next: State) -> Res<Part> {

@@ -541,6 +541,36 @@ const MUTANTS: &[Mutant] = &[
         new: "N::Always(n) => until_end(n.pending(last, true), b(false), |a, b| and([a, b])),",
     },
     Mutant {
+        name: "an execution that ends before the others is forgotten",
+        file: "checker",
+        old: "self.find_end(&props, &possible);",
+        new: "let _ = &possible;",
+    },
+    Mutant {
+        name: "a step is possible even if there is no next value to choose",
+        file: "trans",
+        old: "T::AssignIn(n, s) => some(&next_name(n), s, then(&[])),",
+        new: "T::AssignIn(..) => then(&[]),",
+    },
+    Mutant {
+        name: "a step is possible whatever its conditions say",
+        file: "trans",
+        old: "T::Cond(e) => and(vec![name_next(e), then(&[])]),",
+        new: "T::Cond(_) => then(&[]),",
+    },
+    Mutant {
+        name: "only the first transition counts for whether a step is possible",
+        file: "trans",
+        old: "ts.iter().map(|t| possible_then(&[t])).collect()",
+        new: "ts.iter().take(1).map(|t| possible_then(&[t])).collect()",
+    },
+    Mutant {
+        name: "an execution counts as ended although it may go on",
+        file: "checker",
+        old: "self.ask(&and([open, end]), None)",
+        new: "{ let _ = end; self.ask(&open, None) }",
+    },
+    Mutant {
         name: "only the first property counts without a loop",
         file: "checker",
         old: "for p in props.iter().filter(|p| p.needs_loop()) {",
