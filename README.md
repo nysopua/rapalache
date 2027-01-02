@@ -251,6 +251,7 @@ a set is a list of cells that can be its elements, each with a condition for bei
 | File | Its job | In Apalache |
 |---|---|---|
 | `src/ir.rs` | reads the IR | `tlair`, `tla-io` |
+| `src/operator.rs` | all operators of an expression, and their names in the IR | `TlaOper` in `tlair` |
 | `src/modules.rs` | calls `quint`, and finds the modules to check in a `.qnt` file | |
 | `src/quint.rs` | reads the output of `quint compile` | `Quint.scala` in `tla-io` |
 | `src/prep.rs` | applies operators, moves primes to variables | `tla-pp` |

@@ -20,26 +20,15 @@
 
 use crate::engine::*;
 use crate::ir::*;
-use crate::prep::{ANY, has_prime, mentions, KEEP_OR, MUST_CHANGE};
+use crate::prep::{has_prime, mentions};
 use std::collections::HashSet;
 use std::rc::Rc;
 use z3::ast::Bool;
 
-const ALWAYS: &str = "GLOBALLY";
-const EVENTUALLY: &str = "EVENTUALLY";
-const LEADS_TO: &str = "LEADS_TO";
-
-/// Does the operator talk about more than one step?
-pub fn is_temporal_operator(o: &str) -> bool {
-    matches!(
-        o,
-        ALWAYS | EVENTUALLY | LEADS_TO | "GUARANTEES" | "WEAK_FAIRNESS" | "STRONG_FAIRNESS" | "TEMPORAL_EXISTS" | "TEMPORAL_FORALL"
-    )
-}
 
 pub fn is_temporal(e: &Ex) -> bool {
     match &e.k {
-        K::Op(o, a) => is_temporal_operator(o) || a.iter().any(|x| is_temporal(x)),
+        K::Op(o, a) => matches!(o, Op::Temporal(_)) || a.iter().any(|x| is_temporal(x)),
         K::Let(ds, b) => is_temporal(b) || ds.iter().any(|d| is_temporal(&d.body)),
         _ => false,
     }
@@ -163,9 +152,9 @@ fn reads_state(e: &E, vars: &HashSet<Rc<str>>) -> bool {
 }
 
 /// The action in `[A]_v` or `<A>_v`, together with what the brackets say. `form` is which of them.
-fn bracket(e: &E, form: &str) -> Option<E> {
+fn bracket(e: &E, form: Op) -> Option<E> {
     match &e.k {
-        K::Op(o, a) if &**o == form => Some(a[0].clone()),
+        K::Op(o, a) if *o == form => Some(a[0].clone()),
         K::Let(ds, b) => Some(mk(e.ty.clone(), K::Let(ds.clone(), bracket(b, form)?))),
         _ => None,
     }
@@ -191,31 +180,31 @@ fn build(e: &E, neg: bool, lets: &[Rc<Def>], vars: &HashSet<Rc<str>>) -> Res<F> 
     let eventually = |x: F| if neg { F::Always(Box::new(x)) } else { F::Eventually(Box::new(x)) };
     let (o, a) = match &e.k {
         K::Let(ds, b) if !ds.iter().any(|d| is_temporal(&d.body)) => return build(b, neg, &[lets, ds].concat(), vars),
-        K::Op(o, a) => (&**o, &a[..]),
+        K::Op(o, a) => (*o, &a[..]),
         _ => return unsupported("a temporal operator inside of a value"),
     };
-    let part = |x: &E, form: &str| match bracket(x, form) {
+    let part = |x: &E, form: Op| match bracket(x, form) {
         Some(a) if !is_temporal(&a) => Ok(F::Atom { body: close(&a, lets), neg, constant: false, step: true }),
         _ => go(x, false),
     };
     Ok(match (o, a) {
-        (ALWAYS, [x]) => always(part(x, KEEP_OR)?),
-        (EVENTUALLY, [x]) => eventually(part(x, MUST_CHANGE)?),
-        (LEADS_TO, [x, y]) => always(one(go(x, true)?, eventually(go(y, false)?))),
-        ("NOT", [x]) => go(x, true)?,
-        ("AND" | "OR" | ANY, _) => {
+        (Op::Temporal(Temporal::Always), [x]) => always(part(x, Op::KeepOr)?),
+        (Op::Temporal(Temporal::Eventually), [x]) => eventually(part(x, Op::MustChange)?),
+        (Op::Temporal(Temporal::LeadsTo), [x, y]) => always(one(go(x, true)?, eventually(go(y, false)?))),
+        (Op::Not, [x]) => go(x, true)?,
+        (Op::And | Op::Or | Op::Any, _) => {
             let parts = a.iter().map(|x| go(x, false)).collect::<Res<_>>()?;
-            if (o == "AND") != neg { F::And(parts) } else { F::Or(parts) }
+            if (o == Op::And) != neg { F::And(parts) } else { F::Or(parts) }
         }
-        ("IMPLIES", [x, y]) => one(go(x, true)?, go(y, false)?),
+        (Op::Implies, [x, y]) => one(go(x, true)?, go(y, false)?),
         // Both true or both false, or one of each. Never `x \/ ~x` with two copies of x: a CHOOSE can differ between them.
-        ("EQUIV" | "EQ" | "NE", [x, y]) if x.ty == Ty::Bool => {
-            let differ = (o == "NE") != neg;
+        (Op::Equiv | Op::Eq | Op::Ne, [x, y]) if x.ty == Ty::Bool => {
+            let differ = (o == Op::Ne) != neg;
             let pair = |n: bool| Ok(F::And(vec![build(x, n, lets, vars)?, build(y, n != differ, lets, vars)?]));
             F::Or(vec![pair(false)?, pair(true)?])
         }
         // The last case is for a c that is not known yet.
-        ("IF_THEN_ELSE", [c, x, y]) => {
+        (Op::If, [c, x, y]) => {
             let c = |n: bool| build(c, n, lets, vars);
             F::Or(vec![
                 F::And(vec![c(false)?, go(x, false)?]),
@@ -223,21 +212,21 @@ fn build(e: &E, neg: bool, lets: &[Rc<Def>], vars: &HashSet<Rc<str>>) -> Res<F> 
                 F::Copy(Box::new(F::And(vec![go(x, false)?, go(y, false)?]))),
             ])
         }
-        ("EXISTS3" | "FORALL3", [x, s, p]) => {
+        (Op::Exists | Op::Forall, [x, s, p]) => {
             let set = close(s, lets);
             if is_temporal(&set) || has_prime(&set) || mentions(&set, vars) {
                 return unsupported("a quantifier over a set that depends on the state, with a temporal operator inside");
             }
             let x = x.as_name().expect("the preprocessor makes each bound variable a name").clone();
-            F::Each { all: (o == "FORALL3") != neg, x, set, body: Box::new(go(p, false)?) }
+            F::Each { all: (o == Op::Forall) != neg, x, set, body: Box::new(go(p, false)?) }
         }
-        ("WEAK_FAIRNESS" | "STRONG_FAIRNESS", _) => {
+        (Op::Temporal(Temporal::WeakFairness | Temporal::StrongFairness), _) => {
             return unsupported(
                 "fairness, which is weakFair and strongFair in Quint, and WF_x and SF_x in TLA+. Apalache does not support it either. \
                  For Quint, `quint verify --backend tlc` does",
             )
         }
-        _ if is_temporal_operator(o) => return unsupported(format!("the temporal operator {o}")),
+        (Op::Temporal(_), _) => return unsupported(format!("the temporal operator {o}")),
         _ => return unsupported(format!("a temporal operator inside of {o}")),
     })
 }

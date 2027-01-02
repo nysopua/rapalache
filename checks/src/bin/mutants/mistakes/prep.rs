@@ -6,7 +6,7 @@ use crate::mistakes::Mutant;
 pub const ALL: &[Mutant] = &[
     Mutant {
         name: "all cases of --cinit share the definitions",
-        old: r#"K::Op(o, a) if &**o == "constant" => self.prime_names(&a[0], names),"#,
+        old: r#"K::Op(o, a) if *o == Op::Constant => self.prime_names(&a[0], names),"#,
         new: "",
     },
     Mutant {
@@ -16,13 +16,13 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "orKeep is the same as mustChange",
-        old: "let e = if &**o == KEEP_OR {",
+        old: "let e = if *o == Op::KeepOr {",
         new: "let e = if false {",
     },
     Mutant {
         name: "ENABLED is only refused where its value is needed",
-        old: "\"ENABLED\" => unsupported",
-        new: "\"ENABLED!\" => unsupported",
+        old: "Op::Enabled => unsupported",
+        new: "Op::Enabled if false => unsupported",
     },
     Mutant {
         name: "Quint: orKeep of any value",
@@ -31,8 +31,8 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "Quint: orKeep of a set of variables",
-        old: "&**o == \"SET_ENUM\" && a.len() == 1",
-        new: "&**o == \"SET_ENUM\" && !a.is_empty()",
+        old: "*o == Op::Set && a.len() == 1",
+        new: "*o == Op::Set && !a.is_empty()",
     },
     Mutant {
         name: "Quint: an assert in an argument",

@@ -96,7 +96,7 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "an observation is an invariant",
-        old: r#"e = op(Ty::Bool, "NOT", vec![e]);"#,
+        old: r#"e = op(Ty::Bool, Op::Not, vec![e]);"#,
         new: "",
     },
     Mutant {

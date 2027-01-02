@@ -1091,8 +1091,11 @@ pub fn replay(spec: &Spec, trace: &[State], back: Option<usize>, violation: bool
         return Ok(Some("the last state is not the one that the loop starts with".into()));
     }
     if assert {
-        let right = successors(spec, last) == Err(Stop::Assert);
-        return Ok((!right).then(|| "no assert fails after the last state".into()));
+        return match successors(spec, last) {
+            Err(Stop::Assert) => Ok(None),
+            Err(e) => Err(e),
+            Ok(_) => Ok(Some("no assert fails after the last state".into())),
+        };
     }
     if let (true, Some(p)) = (violation, &spec.prop) {
         let ok = Run::new(spec, trace, back).violates(p)?;

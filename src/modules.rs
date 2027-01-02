@@ -6,8 +6,7 @@
 
 use crate::linked::Linked;
 use rapalache::checker::{check, Options, Outcome};
-use rapalache::ir::{self, Def, Error, Module};
-use rapalache::prep::UNREADABLE;
+use rapalache::ir::{self, Def, Error, Module, Op};
 use std::cell::LazyCell;
 use std::collections::HashMap;
 use std::path::Path;
@@ -97,12 +96,12 @@ fn compile(s: &Spec, module: &str, init: &str, next: &str, opt: &Options) -> Res
 /// Defines the observations that `compile` put into the invariant, as `and(not(..), not(..))`, and gives their names.
 fn observations(m: &mut Module, count: usize) -> Result<Vec<String>, Error> {
     let inv = m.defs.iter().find(|d| &*d.name == "q::inv").map(|d| d.body.clone());
-    if let Some((UNREADABLE, [why])) = inv.as_ref().and_then(|e| e.as_op()) {
+    if let Some((Op::Unreadable, [why])) = inv.as_ref().and_then(|e| e.as_op()) {
         let ir::K::Str(why) = &why.k else { unreachable!() };
         return Err(Error::Unsupported(why.trim_start_matches("Unsupported: ").into()));
     }
     let parts = match inv.as_ref().and_then(|e| e.as_op()) {
-        Some(("AND", a)) => a.iter().filter_map(|x| x.as_op().filter(|(o, _)| *o == "NOT").map(|(_, x)| x[0].clone())).collect(),
+        Some((Op::And, a)) => a.iter().filter_map(|x| if let Some((Op::Not, [x])) = x.as_op() { Some(x.clone()) } else { None }).collect(),
         _ => vec![],
     };
     if parts.len() != count {

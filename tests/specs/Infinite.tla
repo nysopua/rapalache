@@ -56,4 +56,7 @@ WholeBad == s \ (Int \ Nat) = s
 \* f["w"] can be any value, but nothing that is negative is in Nat.
 VagueOk == r.a \notin Nat \ {f["w"]}
 VagueBad == x \in Nat \ {f["w"]}
+\* A name for a set that cannot be listed, with a condition about sets
+NamedOk == LET T == {y \in Nat: {y} \subseteq s} IN (1 \in T) = (1 \in s)
+NamedBad == LET T == {y \in Nat: {y} \subseteq s} IN 1 \in T
 ====

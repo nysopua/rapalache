@@ -33,6 +33,8 @@
 0 Infinite --length=2 --inv=MinusOk
 0 Infinite --length=2 --inv=VagueOk
 12 Infinite --length=2 --inv=VagueBad
+0 Infinite --length=2 --inv=NamedOk
+12 Infinite --length=2 --inv=NamedBad
 75 Infinite --length=2 --observation=VagueBad
 0 Infinite --length=2 --observation=VagueOk
 # By hand: the CHOOSE can be x = 3, and then both 1 and 2 go away. It has one value for all elements.

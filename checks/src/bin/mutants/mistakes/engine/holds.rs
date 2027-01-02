@@ -11,7 +11,7 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "a witness for FORALL",
-        old: r#"if (o == "EXISTS3") != neg && witness {"#,
+        old: r#"if (o == Op::Exists) != neg && witness {"#,
         new: "if witness {",
     },
     Mutant {
@@ -52,8 +52,8 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "Quint: any in the order of its parts",
-        old: "return Ok(Vague::or(vec![self.fails_first(ds, &env)?, self.fails(b, &env)?]));\n            }\n            K::Op(o, a) => (&**o, &a[..]),",
-        new: "return Ok(Vague::or(vec![self.fails_first(ds, &env)?, self.fails(b, &env)?]));\n            }\n            K::Op(o, a) => (if &**o == ANY { \"OR\" } else { &**o }, &a[..]),",
+        old: "return Ok(Vague::or(vec![self.fails_first(ds, &env)?, self.fails(b, &env)?]));\n            }\n            K::Op(o, a) => (*o, &a[..]),",
+        new: "return Ok(Vague::or(vec![self.fails_first(ds, &env)?, self.fails(b, &env)?]));\n            }\n            K::Op(o, a) => (if *o == Op::Any { Op::Or } else { *o }, &a[..]),",
     },
     Mutant {
         name: "Quint: an assert in a part of a value",
@@ -67,13 +67,13 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "Quint: an assert in a constant",
-        old: r#"("constant", [x]) => self.fails(x, &None),"#,
-        new: r#"("constant", [_]) => Ok(never()),"#,
+        old: r#"(Op::Constant, [x]) => self.fails(x, &None),"#,
+        new: r#"(Op::Constant, [_]) => Ok(never()),"#,
     },
     Mutant {
         name: "Quint: an assert in the body of a set",
-        old: r#"("SET_MAP" | "FUN_CTOR", [p, sets @ ..]) => self"#,
-        new: r#"("SET_MAP" | "FUN_CTOR", [p, sets @ ..]) if false => self"#,
+        old: r#"(Op::Map | Op::FunCtor, [p, sets @ ..]) => self"#,
+        new: r#"(Op::Map | Op::FunCtor, [p, sets @ ..]) if false => self"#,
     },
     Mutant {
         name: "Quint: an assert in a part of if",

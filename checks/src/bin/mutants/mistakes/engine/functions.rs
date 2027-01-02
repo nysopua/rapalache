@@ -35,7 +35,7 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "a slice can have a negative length",
-        old: r#"let len = ite_int(&self.compare("LT", &len, &zero), &zero, &len);"#,
+        old: r#"let len = ite_int(&self.compare(Compare::Lt, &len, &zero), &zero, &len);"#,
         new: "",
     },
     Mutant {

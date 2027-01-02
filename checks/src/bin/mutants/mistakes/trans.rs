@@ -16,18 +16,18 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "a union has an element even if all its parts are empty",
-        old: "\"SET_UNION2\" => a.iter().any(nonempty),",
-        new: "\"SET_UNION2\" => true,",
+        old: "Op::Union => a.iter().any(nonempty),",
+        new: "Op::Union => true,",
     },
     Mutant {
         name: "there is a function even if it has no value to take",
-        old: "\"FUN_SET\" => nonempty(&a[1]),",
-        new: "\"FUN_SET\" => true,",
+        old: "Op::FunSet => nonempty(&a[1]),",
+        new: "Op::FunSet => true,",
     },
     Mutant {
         name: "{} has an element",
-        old: "\"SET_ENUM\" => !a.is_empty(),",
-        new: "\"SET_ENUM\" => true,",
+        old: "Op::Set => !a.is_empty(),",
+        new: "Op::Set => true,",
     },
     Mutant {
         name: "a..b has an element even if b is less than a",
