@@ -8,6 +8,7 @@
 0 MayFail --length=2 --next=step --inv=lastInv
 0 MayFail --length=2 --next=step --temporal=lastProperty
 75 MayFail --length=2 --next=up --observation=is2
+75 MayFail --length=2 --next=step --inv=gone
 0 MayFail --length=2 --next=step --inv=anyway
 75 MayFail --length=2 --next=step --temporal=other
 0 MayFail --length=2 --next=step --temporal=decided

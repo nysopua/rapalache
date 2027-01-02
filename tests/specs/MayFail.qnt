@@ -23,6 +23,8 @@ module MayFail {
   val view = x
   val firstInv = not(assert(early)) or x > 0
   val lastInv = x > 0 or not(assert(early))
+  // No element of this set is there in the translation, and one that is missing would make the assert fail.
+  val gone = 0.to(Map(1 -> 1).get(x + 1)).exists(i => assert(i > 99)) or x > 0
   temporal steps = always(either.orKeep(x))
   // An assert counts even if another part decides the result, unless that one comes first and is about the same state.
   temporal other = always(assert(x == 5)) or always(x > 0)
