@@ -25,7 +25,7 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "Quint: an assert inside of a value",
-        old: r#"if !self.trust {
+        old: r#"if !self.settings.trust {
                     self.note(Doubt"#,
         new: r#"if false {
                     self.note(Doubt"#,

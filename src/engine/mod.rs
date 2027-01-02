@@ -7,6 +7,7 @@
 //! Unlike the Scala code, this translation has no constants and constraints for intermediate results: a guard is a
 //! term, and Z3 shares equal terms. The only new constants are those for choices, so that a translation cannot
 //! constrain the solver by accident.
+mod arena;
 mod choices;
 mod division;
 mod doubt;
@@ -15,6 +16,7 @@ mod eval;
 mod functions;
 mod holds;
 mod numbers;
+mod results;
 mod sets;
 mod terms;
 mod unspecified;
@@ -27,11 +29,13 @@ use std::rc::Rc;
 use z3::ast::{Ast, AstKind, Bool, Int};
 use z3::{DeclKind, FuncDecl, Sort};
 
+pub use arena::Arena;
 pub use division::*;
 pub use doubt::*;
 use eval::*;
 pub use holds::*;
 use numbers::*;
+use results::Results;
 pub use sets::Code;
 pub use terms::*;
 
@@ -41,7 +45,7 @@ pub type Id = u32;
 pub enum V {
     B(Bool),
     I(Int),
-    /// A string, or a value of an uninterpreted type: an index into `Engine::strings`.
+    /// A string, or a value of an uninterpreted type: an index into the strings of `Arena`.
     S(Int),
     Tup(Vec<Id>),
     /// Fields, sorted by name.
@@ -147,92 +151,82 @@ const MAX_PRODUCT: usize = 200_000;
 /// What an element of a quantifier costs, if the work has a limit. The solver gets a formula for each.
 pub const CHOICE: usize = 20;
 
+/// What the translation depends on besides the expression. The search sets it, and only `watch_strictly` changes it in between.
 #[derive(Default)]
-pub struct Engine {
-    cells: Vec<V>,
-    /// Is the cell a literal, or a tuple of literals? Then it differs from all other cells of this kind.
-    plain: Vec<bool>,
-    ids: HashMap<V, Id>,
-    eqs: HashMap<(Id, Id), Vague<Bool>>,
-    /// Results of `f[x]` and `SetAsFun(S)`, which can have choices, but have to be the same each time.
-    /// The type is in the key if the cells do not say all about it: `<<>>` and `Variant("A", 1)` can have several types.
-    apps: HashMap<(Id, Id, Option<Ty>), Vague<Id>>,
-    /// For each type, elements about which nothing is known. All sets and functions that TLA+ does not specify share them.
-    /// With new ones for each, the sets would double with each step of `f' = [f EXCEPT ![i] = f[i] \union {x}]`.
-    pool: HashMap<Ty, Vec<Id>>,
-    /// With the condition under which TLA+ leaves the choice open
-    as_fun: HashMap<Id, (Id, Bool)>,
-    /// Definitions that are the same in all states, by their address. The expression is kept, so the address stays its own.
-    constants: HashMap<*const Ex, (E, Vague<Id>)>,
-    /// The elements of sets that were written in another way
-    listed: HashMap<Id, Vague<Id>>,
-    pub strings: Vec<String>,
-    /// The variant types of the spec, for values whose own type is not known.
-    pub variants: Vec<Ty>,
-    string_ids: HashMap<String, usize>,
-    /// What is known about the constants for integers, from the place where they were made.
-    known: HashMap<Int, Known>,
-    limits: HashMap<Int, Limits>,
-    /// Does the value depend on one that TLA+ does not specify?
-    unlimited: HashMap<Int, bool>,
-    /// Constraints on the constants for choices. They always have a solution, whatever else holds.
-    pub side: Vec<Bool>,
-    notes: Notes,
+pub struct Settings {
     /// Makes each value vague that TLA+ does not specify, also a number. What holds and is not vague then holds for all meanings
     /// of the spec, while otherwise a violation is one for some meaning.
     pub strict: bool,
     /// With `strict`, CASE still has the arm that Apalache takes, if TLA+ does not say which one it is.
     pub first_arm: bool,
+    pub rounding: Rounding,
+    /// Takes an `assert` for the condition in it. After a change, see `Engine::forget_constants`.
+    pub trust: bool,
     /// The definitions with an `assert`, see `Prep::asserted`
     pub asserted: HashSet<Rc<str>>,
     /// See `Prep::eager`
     pub eager: HashSet<Rc<str>>,
-    pub rounding: Rounding,
+    /// The variant types of the spec, for values whose own type is not known.
+    pub variants: Vec<Ty>,
+}
+
+/// What the translation has seen in the spec so far, for the answer of the search
+#[derive(Default)]
+pub struct Seen {
+    /// There was a value that TLA+ does not specify and that can matter.
+    pub guessed: bool,
     /// A division that Apalache may compute before its search made a value vague.
     pub folds: bool,
     /// The other ways to round that can change a value in this spec
     pub other_rounding: HashSet<Rounding>,
-    /// Takes an `assert` for the condition in it.
-    pub trust: bool,
-    /// Whether there was such a value that can matter.
-    pub guessed: bool,
-    /// How much work is left, if there is a limit. See `spend`.
-    pub budget: Option<usize>,
-    /// How many values `generate` has made
-    generated: usize,
-    pub consts: State,
+}
+
+/// The states that an expression is about
+#[derive(Default, Clone, PartialEq)]
+pub struct Step {
     pub cur: State,
     pub next: State,
     /// The doubts about the values in `next`, for a condition that reads one of them
     pub vague_next: HashMap<Rc<str>, Doubt>,
 }
 
-impl Engine {
-    /// For a change of `trust`, since what was vague about a constant depends on it.
-    pub fn forget_constants(&mut self) {
-        self.constants.clear();
-        self.listed.clear();
-    }
+#[derive(Default)]
+pub struct Engine {
+    pub settings: Settings,
+    pub seen: Seen,
+    pub consts: State,
+    pub at: Step,
+    pub arena: Arena,
+    results: Results,
+    numbers: Numbers,
+    /// For each type, elements about which nothing is known. All sets and functions that TLA+ does not specify share them.
+    /// With new ones for each, the sets would double with each step of `f' = [f EXCEPT ![i] = f[i] \union {x}]`.
+    pool: HashMap<Ty, Vec<Id>>,
+    /// Constraints on the constants for choices. They always have a solution, whatever else holds.
+    pub side: Vec<Bool>,
+    /// The doubts about what is being translated
+    notes: Notes,
+    /// How much work is left, if there is a limit. See `spend`.
+    pub budget: Option<usize>,
+    /// How many values `generate` has made
+    generated: usize,
+}
 
+impl Engine {
     pub fn cell(&self, id: Id) -> &V {
-        &self.cells[id as usize]
+        self.arena.cell(id)
     }
 
     pub fn add(&mut self, v: V) -> Id {
-        if let Some(id) = self.ids.get(&v) {
-            return *id;
-        }
-        let id = self.cells.len() as Id;
-        let plain = match &v {
-            V::B(b) => b.as_bool().is_some(),
-            V::I(i) | V::S(i) => i.kind() == AstKind::Numeral,
-            V::Tup(xs) => xs.iter().all(|x| self.plain[*x as usize]),
-            _ => false,
-        };
-        self.plain.push(plain);
-        self.cells.push(v.clone());
-        self.ids.insert(v, id);
-        id
+        self.arena.add(v)
+    }
+
+    /// Runs `f` about other states.
+    pub fn about<T>(&mut self, at: Step, f: impl FnOnce(&mut Self) -> T) -> T {
+        let before = std::mem::replace(&mut self.at, at);
+        let r = f(self);
+        self.at = before;
+        r
     }
 
     /// A set from possible elements, where a cell can come several times.
@@ -255,14 +249,7 @@ impl Engine {
     }
 
     fn string(&mut self, s: &str) -> Id {
-        let n = match self.string_ids.get(s) {
-            Some(&n) => n,
-            None => {
-                self.strings.push(s.to_string());
-                self.string_ids.insert(s.to_string(), self.strings.len() - 1);
-                self.strings.len() - 1
-            }
-        };
+        let n = self.arena.number_of(s);
         self.add(V::S(Int::from_u64(n as u64)))
     }
 

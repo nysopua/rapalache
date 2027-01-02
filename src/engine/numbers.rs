@@ -20,6 +20,14 @@ pub(super) type Bounds = (Option<i128>, Option<i128>);
 /// `None` if the integer can only be a value that TLA+ does not specify.
 pub(super) type Limits = Option<Bounds>;
 
+/// What is known about the integers of the solver
+#[derive(Default)]
+pub(super) struct Numbers {
+    /// About the constants, from the place where they were made
+    known: HashMap<Int, Known>,
+    spans: HashMap<Int, (Limits, bool)>,
+}
+
 const MAX_EXPONENT: i128 = 4096;
 /// How many values the exponent can have
 const MAX_EXPONENTS: i128 = 300;
@@ -82,7 +90,7 @@ impl Engine {
         if unspecified.as_bool() == Some(false) {
             return Ok(r);
         }
-        self.known.insert(any.clone(), Known::Any);
+        self.numbers.known.insert(any.clone(), Known::Any);
         Ok(ite_int(&unspecified, &any, &r))
     }
 
@@ -122,7 +130,7 @@ impl Engine {
 
     pub(super) fn fresh_int(&mut self, prefix: &str, known: Known) -> Int {
         let c = Int::fresh_const(prefix);
-        self.known.insert(c.clone(), known);
+        self.numbers.known.insert(c.clone(), known);
         c
     }
 
@@ -130,29 +138,43 @@ impl Engine {
     /// a value from `a..b` comes with the condition that it is in there, and without it, nothing depends on the value.
     /// Values that TLA+ does not specify are left out, since they have no limits.
     pub(super) fn limits(&mut self, i: &Int) -> Limits {
+        self.span(i).0
+    }
+
+    /// Does the value depend on one that TLA+ does not specify, so that `limits` may leave it out?
+    pub(super) fn is_unlimited(&mut self, i: &Int) -> bool {
+        self.span(i).1
+    }
+
+    /// The results of `limits` and `is_unlimited`. A term can have the same part in many places, so each is only computed once.
+    fn span(&mut self, i: &Int) -> (Limits, bool) {
         if let Some(n) = literal(i) {
-            return Some((Some(n), Some(n)));
+            return (Some((Some(n), Some(n))), false);
         }
-        if let Some(r) = self.limits.get(i) {
+        if let Some(r) = self.numbers.spans.get(i) {
             return *r;
         }
-        let r = match self.known.get(i).cloned() {
-            Some(Known::Equal(x)) => self.limits(&x),
-            Some(Known::Between(a, b)) => match (self.limits(&a), self.limits(&b)) {
-                (Some(a), Some(b)) => Some((a.0, b.1)),
-                _ => None,
-            },
-            Some(Known::Natural) => Some((Some(0), None)),
-            Some(Known::Any) => None,
-            None => self.limits_of_term(i),
+        let r = match self.numbers.known.get(i).cloned() {
+            Some(Known::Equal(x)) => self.span(&x),
+            Some(Known::Between(a, b)) => {
+                let ((a, unlimited), (b, too)) = (self.span(&a), self.span(&b));
+                (a.zip(b).map(|(a, b)| (a.0, b.1)), unlimited || too)
+            }
+            Some(Known::Natural) => (Some((Some(0), None)), false),
+            Some(Known::Any) => (None, true),
+            None => {
+                let xs: Vec<Int> = i.children().iter().filter_map(|x| x.as_int()).collect();
+                let unlimited = xs.iter().any(|x| self.is_unlimited(x));
+                (self.limits_of_term(i, &xs), unlimited)
+            }
         };
-        self.limits.insert(i.clone(), r);
+        self.numbers.spans.insert(i.clone(), r);
         r
     }
 
-    pub(super) fn limits_of_term(&mut self, i: &Int) -> Limits {
+    /// `xs` are the integers directly inside of it.
+    fn limits_of_term(&mut self, i: &Int, xs: &[Int]) -> Limits {
         const FREE: Limits = Some((None, None));
-        let xs: Vec<Int> = i.children().iter().filter_map(|x| x.as_int()).collect();
         if xs.is_empty() {
             return FREE;
         }
@@ -193,22 +215,6 @@ impl Engine {
             },
             _ => FREE,
         }
-    }
-
-    /// Does the value depend on one that TLA+ does not specify, so that `limits` may leave it out?
-    pub(super) fn is_unlimited(&mut self, i: &Int) -> bool {
-        if let Some(r) = self.unlimited.get(i) {
-            return *r;
-        }
-        let r = match self.known.get(i).cloned() {
-            Some(Known::Equal(x)) => self.is_unlimited(&x),
-            Some(Known::Between(a, b)) => self.is_unlimited(&a) || self.is_unlimited(&b),
-            Some(Known::Natural) => false,
-            Some(Known::Any) => true,
-            None => i.children().iter().filter_map(|x| x.as_int()).any(|x| self.is_unlimited(&x)),
-        };
-        self.unlimited.insert(i.clone(), r);
-        r
     }
 
     /// The numbers from `a` to `b`, each with the condition that it is one of them.

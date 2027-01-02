@@ -1,0 +1,407 @@
+{
+  "name": "ApalacheIR",
+  "version": "1.0",
+  "description": "https://apalache-mc.org/docs/adr/005adr-json.html",
+  "modules": [
+    {
+      "kind": "TlaModule",
+      "name": "Same",
+      "declarations": [
+        {
+          "type": "Int",
+          "kind": "TlaVarDecl",
+          "name": "x"
+        },
+        {
+          "type": "(((Int -> a26), Int, Int) => Seq(a26))",
+          "kind": "TlaOperDecl",
+          "name": "FunAsSeq",
+          "formalParams": [
+            {
+              "kind": "OperParam",
+              "name": "__fn",
+              "arity": 0
+            },
+            {
+              "kind": "OperParam",
+              "name": "__len",
+              "arity": 0
+            },
+            {
+              "kind": "OperParam",
+              "name": "__capacity",
+              "arity": 0
+            }
+          ],
+          "isRecursive": false,
+          "body": {
+            "type": "Seq(a26)",
+            "kind": "LetInEx",
+            "body": {
+              "type": "Seq(a26)",
+              "kind": "OperEx",
+              "oper": "Sequences!SubSeq",
+              "args": [
+                {
+                  "type": "Seq(a26)",
+                  "kind": "OperEx",
+                  "oper": "Apalache!MkSeq",
+                  "args": [
+                    {
+                      "type": "Int",
+                      "kind": "NameEx",
+                      "name": "__capacity"
+                    },
+                    {
+                      "type": "((Int) => a26)",
+                      "kind": "NameEx",
+                      "name": "__FunAsSeq_elem_ctor"
+                    }
+                  ]
+                },
+                {
+                  "type": "Int",
+                  "kind": "ValEx",
+                  "value": {
+                    "kind": "TlaInt",
+                    "value": 1
+                  }
+                },
+                {
+                  "type": "Int",
+                  "kind": "NameEx",
+                  "name": "__len"
+                }
+              ]
+            },
+            "decls": [
+              {
+                "type": "((Int) => a26)",
+                "kind": "TlaOperDecl",
+                "name": "__FunAsSeq_elem_ctor",
+                "formalParams": [
+                  {
+                    "kind": "OperParam",
+                    "name": "__i",
+                    "arity": 0
+                  }
+                ],
+                "isRecursive": false,
+                "body": {
+                  "type": "a26",
+                  "kind": "OperEx",
+                  "oper": "FUN_APP",
+                  "args": [
+                    {
+                      "type": "(Int -> a26)",
+                      "kind": "NameEx",
+                      "name": "__fn"
+                    },
+                    {
+                      "type": "Int",
+                      "kind": "NameEx",
+                      "name": "__i"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "type": "((Int) => (Int -> Int))",
+          "kind": "TlaOperDecl",
+          "name": "Pairs",
+          "formalParams": [
+            {
+              "kind": "OperParam",
+              "name": "y",
+              "arity": 0
+            }
+          ],
+          "isRecursive": false,
+          "body": {
+            "type": "(Int -> Int)",
+            "kind": "OperEx",
+            "oper": "Apalache!SetAsFun",
+            "args": [
+              {
+                "type": "Set(<<Int, Int>>)",
+                "kind": "OperEx",
+                "oper": "SET_ENUM",
+                "args": [
+                  {
+                    "type": "<<Int, Int>>",
+                    "kind": "OperEx",
+                    "oper": "TUPLE",
+                    "args": [
+                      {
+                        "type": "Int",
+                        "kind": "NameEx",
+                        "name": "y"
+                      },
+                      {
+                        "type": "Int",
+                        "kind": "ValEx",
+                        "value": {
+                          "kind": "TlaInt",
+                          "value": 1
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "type": "<<Int, Int>>",
+                    "kind": "OperEx",
+                    "oper": "TUPLE",
+                    "args": [
+                      {
+                        "type": "Int",
+                        "kind": "NameEx",
+                        "name": "y"
+                      },
+                      {
+                        "type": "Int",
+                        "kind": "ValEx",
+                        "value": {
+                          "kind": "TlaInt",
+                          "value": 2
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "type": "(() => Bool)",
+          "kind": "TlaOperDecl",
+          "name": "Init",
+          "formalParams": [],
+          "isRecursive": false,
+          "body": {
+            "type": "Bool",
+            "kind": "OperEx",
+            "oper": "SET_IN",
+            "args": [
+              {
+                "type": "Int",
+                "kind": "NameEx",
+                "name": "x"
+              },
+              {
+                "type": "Set(Int)",
+                "kind": "OperEx",
+                "oper": "INT_RANGE",
+                "args": [
+                  {
+                    "type": "Int",
+                    "kind": "ValEx",
+                    "value": {
+                      "kind": "TlaInt",
+                      "value": 1
+                    }
+                  },
+                  {
+                    "type": "Int",
+                    "kind": "ValEx",
+                    "value": {
+                      "kind": "TlaInt",
+                      "value": 2
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "type": "(() => Bool)",
+          "kind": "TlaOperDecl",
+          "name": "Next",
+          "formalParams": [],
+          "isRecursive": false,
+          "body": {
+            "type": "Bool",
+            "kind": "OperEx",
+            "oper": "EQ",
+            "args": [
+              {
+                "type": "Int",
+                "kind": "OperEx",
+                "oper": "PRIME",
+                "args": [
+                  {
+                    "type": "Int",
+                    "kind": "NameEx",
+                    "name": "x"
+                  }
+                ]
+              },
+              {
+                "type": "Int",
+                "kind": "OperEx",
+                "oper": "MINUS",
+                "args": [
+                  {
+                    "type": "Int",
+                    "kind": "ValEx",
+                    "value": {
+                      "kind": "TlaInt",
+                      "value": 3
+                    }
+                  },
+                  {
+                    "type": "Int",
+                    "kind": "NameEx",
+                    "name": "x"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "type": "(() => Bool)",
+          "kind": "TlaOperDecl",
+          "name": "SameFunction",
+          "formalParams": [],
+          "isRecursive": false,
+          "body": {
+            "type": "Bool",
+            "kind": "OperEx",
+            "oper": "EQ",
+            "args": [
+              {
+                "type": "Int",
+                "kind": "OperEx",
+                "oper": "FUN_APP",
+                "args": [
+                  {
+                    "type": "(Int -> Int)",
+                    "kind": "OperEx",
+                    "oper": "OPER_APP",
+                    "args": [
+                      {
+                        "type": "((Int) => (Int -> Int))",
+                        "kind": "NameEx",
+                        "name": "Pairs"
+                      },
+                      {
+                        "type": "Int",
+                        "kind": "NameEx",
+                        "name": "x"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "Int",
+                    "kind": "NameEx",
+                    "name": "x"
+                  }
+                ]
+              },
+              {
+                "type": "Int",
+                "kind": "OperEx",
+                "oper": "FUN_APP",
+                "args": [
+                  {
+                    "type": "(Int -> Int)",
+                    "kind": "OperEx",
+                    "oper": "OPER_APP",
+                    "args": [
+                      {
+                        "type": "((Int) => (Int -> Int))",
+                        "kind": "NameEx",
+                        "name": "Pairs"
+                      },
+                      {
+                        "type": "Int",
+                        "kind": "NameEx",
+                        "name": "x"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "Int",
+                    "kind": "NameEx",
+                    "name": "x"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "type": "(() => Bool)",
+          "kind": "TlaOperDecl",
+          "name": "SameInDomain",
+          "formalParams": [],
+          "isRecursive": false,
+          "body": {
+            "type": "Bool",
+            "kind": "OperEx",
+            "oper": "SET_IN",
+            "args": [
+              {
+                "type": "Int",
+                "kind": "OperEx",
+                "oper": "FUN_APP",
+                "args": [
+                  {
+                    "type": "(Int -> Int)",
+                    "kind": "OperEx",
+                    "oper": "OPER_APP",
+                    "args": [
+                      {
+                        "type": "((Int) => (Int -> Int))",
+                        "kind": "NameEx",
+                        "name": "Pairs"
+                      },
+                      {
+                        "type": "Int",
+                        "kind": "NameEx",
+                        "name": "x"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "Int",
+                    "kind": "NameEx",
+                    "name": "x"
+                  }
+                ]
+              },
+              {
+                "type": "Set(Int)",
+                "kind": "OperEx",
+                "oper": "SET_ENUM",
+                "args": [
+                  {
+                    "type": "Int",
+                    "kind": "ValEx",
+                    "value": {
+                      "kind": "TlaInt",
+                      "value": 1
+                    }
+                  },
+                  {
+                    "type": "Int",
+                    "kind": "ValEx",
+                    "value": {
+                      "kind": "TlaInt",
+                      "value": 2
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

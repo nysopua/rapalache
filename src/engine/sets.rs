@@ -17,9 +17,7 @@ pub struct Later {
     names: Vec<Rc<str>>,
     body: E,
     env: Env,
-    cur: State,
-    next: State,
-    vague_next: HashMap<Rc<str>, Doubt>,
+    at: Step,
 }
 
 /// Each `Later` is only equal to itself.
@@ -61,25 +59,17 @@ fn is_specified(e: &E) -> bool {
 impl Engine {
     /// `{ x \in S: body }` and `{ body: x \in S, y \in T }`, for later
     fn later(&self, names: Vec<Rc<str>>, body: &E, env: &Env) -> Code {
-        let (cur, next) = (self.cur.clone(), self.next.clone());
-        Code(Rc::new(Later { names, body: body.clone(), env: env.clone(), cur, next, vague_next: self.vague_next.clone() }))
+        Code(Rc::new(Later { names, body: body.clone(), env: env.clone(), at: self.at.clone() }))
     }
 
     /// Runs `f` with the body of `code` and its names for `xs`.
     fn run<T>(&mut self, code: &Code, xs: &[Id], f: impl FnOnce(&mut Self, &E, &Env) -> Res<T>) -> Res<T> {
-        let Later { names, body, env, cur, next, vague_next } = &*code.0;
+        let Later { names, body, env, at } = &*code.0;
         let env = names.iter().zip(xs).fold(env.clone(), |env, (n, x)| bind(&env, n, *x));
-        if self.cur == *cur && self.next == *next && self.vague_next == *vague_next {
+        if self.at == *at {
             return f(self, body, &env);
         }
-        let now = (
-            std::mem::replace(&mut self.cur, cur.clone()),
-            std::mem::replace(&mut self.next, next.clone()),
-            std::mem::replace(&mut self.vague_next, vague_next.clone()),
-        );
-        let r = f(self, body, &env);
-        (self.cur, self.next, self.vague_next) = now;
-        r
+        self.about(at.clone(), |this| f(this, body, &env))
     }
 
     fn test(&mut self, code: &Code, x: Id) -> Res<Bool> {
@@ -219,9 +209,9 @@ impl Engine {
 
     /// Runs `f` with the set `s` of `V::Again(s)`.
     fn again<T>(&mut self, s: Id, f: impl FnOnce(&mut Self, Id) -> Res<T>) -> Res<T> {
-        let before = std::mem::replace(&mut self.guessed, false);
+        let before = std::mem::replace(&mut self.seen.guessed, false);
         let r = self.watch(|e| f(e, s))?;
-        let guessed = std::mem::replace(&mut self.guessed, before);
+        let guessed = std::mem::replace(&mut self.seen.guessed, before);
         if guessed || !r.doubt().is_none() {
             return unsupported("a set that cannot be listed, with a condition or elements that TLA+ does not specify, if it has a name or is in another value");
         }
@@ -316,7 +306,7 @@ impl Engine {
     pub fn member(&mut self, x: Id, set: Id) -> Res<Bool> {
         // If the elements are known already, they are as good.
         let set = match self.cell(set) {
-            V::Where(..) | V::Image(..) if self.listed.contains_key(&set) => self.expand(set)?,
+            V::Where(..) | V::Image(..) if self.results.listed.contains_key(&set) => self.expand(set)?,
             _ => set,
         };
         Ok(match self.cell(set).clone() {
@@ -426,11 +416,11 @@ impl Engine {
         if let V::Set(_) = self.cell(set) {
             return Ok(set);
         }
-        let known = match self.listed.get(&set) {
+        let known = match self.results.listed.get(&set) {
             Some(known) => known.clone(),
             None => {
                 let known = self.watch(|e| e.list(set))?;
-                self.listed.insert(set, known.clone());
+                self.results.listed.insert(set, known.clone());
                 known
             }
         };

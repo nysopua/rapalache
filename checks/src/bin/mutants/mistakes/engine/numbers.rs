@@ -36,8 +36,8 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "an element of a..b has only the first limit",
-        old: r#"(Some(a), Some(b)) => Some((a.0, b.1)),"#,
-        new: r#"(Some(a), Some(_)) => Some(a),"#,
+        old: r#"a.zip(b).map(|(a, b)| (a.0, b.1))"#,
+        new: r#"a.zip(b).map(|(a, _)| a)"#,
     },
     Mutant {
         name: "a range with an end that has no limits is empty",

@@ -57,7 +57,7 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "a condition on a vague next value is certain",
-        old: "if let Some(v) = self.vague_next.get(n).cloned() {",
+        old: "if let Some(v) = self.at.vague_next.get(n).cloned() {",
         new: "if let Some(v) = None {",
     },
     Mutant {

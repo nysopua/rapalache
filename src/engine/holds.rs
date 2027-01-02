@@ -117,7 +117,7 @@ impl Engine {
 
     /// `fails` for the definitions that `quint run` evaluates before the body of the LET. They are in `env` already.
     pub fn fails_first(&mut self, defs: &[Rc<Def>], env: &Env) -> Res<Vague<Bool>> {
-        let first: Vec<_> = defs.iter().filter(|d| self.eager.contains(&d.name)).collect();
+        let first: Vec<_> = defs.iter().filter(|d| self.settings.eager.contains(&d.name)).collect();
         let all = first.iter().map(|d| match slot(env, &d.name) {
             Some(Slot::Lazy(x, env, ..)) => self.fails(x, env),
             _ => unreachable!("a definition of this LET"),
@@ -147,7 +147,7 @@ impl Engine {
     }
 
     pub fn may_assert(&self, e: &E) -> bool {
-        has_assert(e) || mentions(e, &self.asserted)
+        has_assert(e) || mentions(e, &self.settings.asserted)
     }
 
     /// The truth of `e`, or of its negation if `neg`.
@@ -190,7 +190,7 @@ impl Engine {
             (Op::Not, [x]) => return self.holds(x, env, !neg, witness),
             (Op::Assert, [x]) => {
                 let b = self.holds(x, env, false, false)?;
-                if !self.trust {
+                if !self.settings.trust {
                     self.note(Doubt::missing(not(&b)));
                 }
                 b

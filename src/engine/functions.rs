@@ -21,7 +21,7 @@ impl Engine {
     /// Changes the guards so that of equal cells, only the first one that is there counts.
     pub(super) fn once(&mut self, cells: Vec<(Id, Bool)>) -> Res<Vec<(Id, Bool)>> {
         let ids: HashSet<Id> = cells.iter().map(|c| c.0).collect();
-        if ids.len() == cells.len() && ids.iter().all(|i| self.plain[*i as usize]) {
+        if ids.len() == cells.len() && ids.iter().all(|i| self.arena.is_plain(*i)) {
             return Ok(cells);
         }
         let mut r: Vec<(Id, Bool)> = vec![];
@@ -46,7 +46,7 @@ impl Engine {
 
     /// `SetAsFun(S)` for a set of pairs. If several pairs have the same argument, the solver chooses one.
     pub(super) fn set_as_fun(&mut self, set: Id) -> Res<Id> {
-        if let Some((r, open)) = self.as_fun.get(&set).cloned() {
+        if let Some((r, open)) = self.results.as_fun.get(&set).cloned() {
             self.guess(open);
             return Ok(r);
         }
@@ -89,7 +89,7 @@ impl Engine {
             self.function(pairs)?
         };
         let open = or(open);
-        self.as_fun.insert(set, (r, open.clone()));
+        self.results.as_fun.insert(set, (r, open.clone()));
         self.guess(open);
         Ok(r)
     }
@@ -103,7 +103,7 @@ impl Engine {
         };
         let plain = result.is_some_and(|r| self.is_plain_type(r));
         let key = (f, x, (!plain).then(|| ty.clone()));
-        if let Some(r) = self.apps.get(&key).cloned() {
+        if let Some(r) = self.results.apps.get(&key).cloned() {
             return Ok(self.take(r));
         }
         let (mut gs, mut cs) = (vec![], vec![]);
@@ -132,7 +132,7 @@ impl Engine {
             doubt = doubt.or(Doubt::unreal(none));
         }
         let r = Vague::new(r, doubt);
-        self.apps.insert(key, r.clone());
+        self.results.apps.insert(key, r.clone());
         Ok(self.take(r))
     }
 
