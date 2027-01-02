@@ -26,7 +26,7 @@ impl Engine {
     /// TLA+ does not say which arm a CASE takes if several guards hold, nor its value if none does and there is no OTHER.
     pub(super) fn arms(&mut self, guards: &[E], other: bool, env: &Env) -> Res<()> {
         self.guessed |= guards.len() > 1 || !other;
-        if self.strict {
+        if self.strict && !self.first_arm {
             let gs = guards.iter().map(|g| self.holds(g, env, false, false)).collect::<Res<Vec<_>>>()?;
             for (i, g) in gs.iter().enumerate() {
                 self.guess(and([g.clone(), or(gs[..i].iter().cloned())]));

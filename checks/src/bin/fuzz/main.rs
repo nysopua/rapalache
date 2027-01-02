@@ -256,7 +256,9 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
         result = format!("{kind} for one meaning: {got}");
     } else if got == "unsupported" || got == "unknown" {
         // All forms of a property that the random specs have are supported.
-        if got == "unsupported" && spec.prop.is_some() && want != Answer::Undecided {
+        // But this search gives Tail(<<>>) and SubSeq(s, -2, -1) the value of Apalache, where TLA+ specifies none.
+        let own_value = ["Sequences!Tail", "Sequences!SubSeq"].iter().any(|o| json.contains(o)) && String::from_utf8_lossy(&q.stderr).contains("only come back");
+        if got == "unsupported" && spec.prop.is_some() && want != Answer::Undecided && !own_value {
             bad = Some(format!("explicit search says {want:?}, rapalache refuses it: {}", tail(&q.stderr)));
         }
         result = match want {

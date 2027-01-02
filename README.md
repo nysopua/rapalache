@@ -146,6 +146,7 @@ earlier state, so that the steps between them can repeat forever. Six things to 
 - Fairness is not supported, neither here nor in Apalache. For Quint, `quint verify --backend tlc` supports it.
 - An `eventually` needs such a way back to be violated: without one, it could still happen later. If no execution of up to `--length` steps
   comes back to an earlier state, and something still has to happen in one of them, the result is "unsupported". Apalache says "no error" there.
+  The same holds if an execution only comes back with a value that TLA+ does not specify, such as `f[x]` for an x outside of the domain.
   A larger `--length` can help. A counter that only grows is a common reason, and then there is no way back at all.
   This also counts executions that end before the others do. To find them, rapalache goes through all choices of a step. If there are more than
   50000, fewer if each of them needs much work, or if they come from an infinite set and a condition reads them, the result is "unsupported", too.

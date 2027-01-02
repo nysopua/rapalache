@@ -50,6 +50,16 @@ pub const ALL: &[Mutant] = &[
         new: "let whole = Bool::from_bool(true);",
     },
     Mutant {
+        name: "a loop that needs a value that TLA+ does not specify",
+        old: "if !strict && !ends && r.has_loop && r.e.guessed {",
+        new: "if false {",
+    },
+    Mutant {
+        name: "a loop that needs one arm of a CASE is not there",
+        old: "r.e.first_arm = !props.is_empty();",
+        new: "",
+    },
+    Mutant {
         name: "no word about a missing loop",
         old: "Query::No => return Ok(self.find_open(&props)?.unwrap_or(Outcome::NoError)),",
         new: "Query::No => (),",

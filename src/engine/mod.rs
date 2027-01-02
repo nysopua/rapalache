@@ -183,6 +183,8 @@ pub struct Engine {
     /// Makes each value vague that TLA+ does not specify, also a number. What holds and is not vague then holds for all meanings
     /// of the spec, while otherwise a violation is one for some meaning.
     pub strict: bool,
+    /// With `strict`, CASE still has the arm that Apalache takes, if TLA+ does not say which one it is.
+    pub first_arm: bool,
     /// The definitions with an `assert`, see `Prep::asserted`
     pub asserted: HashSet<Rc<str>>,
     /// See `Prep::eager`

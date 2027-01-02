@@ -140,6 +140,8 @@ struct Run<'a> {
     /// This temporal property says that something happens at some time, no execution of up to `length` steps comes back to one
     /// of its states, and in one of them it is still open whether it happens. So nothing could show a violation.
     no_loop: Option<String>,
+    /// A property needs a loop, and there is one.
+    has_loop: bool,
     /// Is there an execution that comes back to an earlier state? Only known to be false after `find_open`.
     way_back: bool,
     /// See `check_once`.
@@ -472,11 +474,13 @@ fn check_once(m: &Spec, opt: &Options, assumed: bool, strict: bool, ends: bool) 
         solver.set_params(&p).map_err(|e| Error::Input(format!("Z3 refuses its parameters: {e:?}")))?;
         let mut r = Run {
             opt, assumed, e: Engine::default(), solver, path: vec![], vars: m.vars.clone(), consts: m.consts.clone(),
-            vague_states: None, unreal: vec![], vague_inv: None, no_loop: None, mistakes: None, way_back: true, ends, loops: vec![],
+            vague_states: None, unreal: vec![], vague_inv: None, no_loop: None, has_loop: false, mistakes: None, way_back: true, ends, loops: vec![],
             view, found: vec![], seen: vec![], random, skipped: false, left_out: false,
         };
         r.e.variants = m.variants();
         r.e.strict = strict;
+        // A temporal property is checked with these arms, so it is enough that they lead to a loop.
+        r.e.first_arm = !props.is_empty();
         (r.e.asserted, r.e.eager) = (prep.asserted.clone(), prep.eager.clone());
         r.e.rounding = spec.ways.borrow().now;
         Ok(r)
@@ -533,6 +537,21 @@ fn check_once(m: &Spec, opt: &Options, assumed: bool, strict: bool, ends: bool) 
              So {name} was not checked. A larger --length can help, or fewer values for the variables",
             opt.length
         ));
+    }
+    if !strict && !ends && r.has_loop && r.e.guessed {
+        // A loop is claimed to be there, as an observation is. So it has to be there without the values that TLA+ does not specify.
+        let opt = Options { inv: vec![], quiet: true, ..opt.clone() };
+        match check_once(spec, &opt, assumed, true, false) {
+            Ok((Outcome::NoError, _)) => (),
+            Ok((Outcome::Unknown(w), guessed)) => return Ok((Outcome::Unknown(w), guessed)),
+            _ => {
+                return unsupported(
+                    "a property that something happens at some time, if executions only come back to one of their states with a value that TLA+ \
+                     does not specify. It is f[x] for an x outside of the domain, Head(<<>>), a division by 0, or a CHOOSE without a witness or with \
+                     several of them. A condition before it helps, such as x \\in DOMAIN f (in Quint: f.keys().contains(x))",
+                )
+            }
+        }
     }
     if !ends && !r.way_back {
         // Only the longest executions were asked so far whether they leave a property open.
@@ -671,6 +690,9 @@ impl Run<'_> {
             self.e.cur = s.clone();
             self.path.push(s);
             for p in &mut props {
+                if self.e.strict {
+                    break; // It only asks whether an execution has a loop.
+                }
                 if let Some(possible) = &possible {
                     p.extend(&mut self.e, &self.path)?;
                     match self.find_end(p, possible)? {
@@ -690,7 +712,8 @@ impl Run<'_> {
             // An execution with a loop can go around it until the last step, so it is enough to ask there.
             let (_, back) = self.loops()?;
             match self.ask(&back, None) {
-                Query::Yes(_) => (),
+                Query::Yes(_) => self.has_loop = true,
+                Query::No if self.e.strict => return Ok(Outcome::TooShort(self.opt.length)),
                 Query::No => return Ok(self.find_open(&props)?.unwrap_or(Outcome::NoError)),
                 Query::Unknown(w) => return Ok(Outcome::Unknown(w)),
             }
@@ -746,6 +769,9 @@ impl Run<'_> {
     /// Where no execution has a loop: remembers a property that needs one, and that an execution leaves open. The result is only for
     /// a solver that gives up.
     fn find_open(&mut self, props: &[Search]) -> Res<Option<Outcome>> {
+        if self.e.strict {
+            return Ok(None);
+        }
         self.way_back = false;
         for p in props.iter().filter(|p| p.needs_loop()) {
             match self.ask(&p.open(self.path.len() - 1), None) {
