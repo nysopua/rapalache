@@ -1,0 +1,3 @@
+# For / and %, 12 means that one of `quint run`, Apalache and TLC finds something wrong, and 0 that none of them does.
+# TLC stops at `%` with a negative divisor. If nothing else is wrong, it is 75 then.
+75 DifferAssume --inv=fine

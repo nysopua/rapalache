@@ -1,4 +1,4 @@
-// Where a temporal property can have a condition about a step, and where not. The results are in expected.txt.
+// Where a temporal property can have a condition about a step, and where not. The results are in expected/Forms.txt.
 // Forms.json is `quint compile --target=json Forms.qnt`, with all fields left out that rapalache does not read.
 module Forms {
   var x: int

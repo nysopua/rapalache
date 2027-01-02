@@ -1,0 +1,217 @@
+//! Arithmetic, the limits of an integer, and `a..b`.
+
+use super::*;
+
+/// Why an integer constant of the solver has its value.
+#[derive(Clone)]
+pub(super) enum Known {
+    /// It is a name for this term.
+    Equal(Int),
+    /// It comes from `a..b`.
+    Between(Int, Int),
+    Natural,
+    /// TLA+ does not specify it.
+    Any,
+}
+
+/// The least and the greatest value of an integer, where there is one.
+pub(super) type Bounds = (Option<i128>, Option<i128>);
+
+/// `None` if the integer can only be a value that TLA+ does not specify.
+pub(super) type Limits = Option<Bounds>;
+
+impl Engine {
+    pub(super) fn compare(&self, o: &str, a: &Int, b: &Int) -> Bool {
+        if let (Some(x), Some(y)) = (literal(a), literal(b)) {
+            return t(match o {
+                "LT" => x < y,
+                "LE" => x <= y,
+                "GT" => x > y,
+                _ => x >= y,
+            });
+        }
+        let r = match o {
+            "LT" => a.lt(b),
+            "LE" => a.le(b),
+            "GT" => a.gt(b),
+            _ => a.ge(b),
+        };
+        if a.kind() == AstKind::Numeral && b.kind() == AstKind::Numeral { r.simplify() } else { r }
+    }
+
+    pub(super) fn arith(&mut self, o: &str, a: &Int, b: &Int) -> Res<Int> {
+        if let (Some(x), Some(y)) = (literal(a), literal(b)) {
+            // `div_euclid` is the division of SMT-LIB, which Apalache uses as well.
+            let r = match o {
+                "PLUS" => x.checked_add(y),
+                "MINUS" => x.checked_sub(y),
+                "MULT" => x.checked_mul(y),
+                // Z3 takes any result, but always the same one.
+                "DIV" | "MOD" if y == 0 => None,
+                "DIV" => x.checked_div_euclid(y),
+                "MOD" => x.checked_rem_euclid(y),
+                _ => u32::try_from(y).ok().and_then(|y| x.checked_pow(y)),
+            };
+            if let Some(r) = r {
+                return Ok(Int::from_i128(r));
+            }
+        }
+        if o == "POW" {
+            let Some(n) = literal(b).filter(|n| (0..=4096).contains(n)) else {
+                return unsupported("powers with an exponent that is not a constant from 0 to 4096");
+            };
+            let mut r = Int::from_i64(1);
+            for _ in 0..n {
+                r = self.arith("MULT", &r, a)?;
+            }
+            return Ok(r);
+        }
+        if matches!(o, "DIV" | "MOD") {
+            self.guess(eq_int(b, &Int::from_i64(0)));
+        }
+        let big = a.kind() == AstKind::Numeral && b.kind() == AstKind::Numeral;
+        let r = match o {
+            "PLUS" => Int::add(&[a, b]),
+            "MINUS" => Int::sub(&[a, b]),
+            "MULT" => Int::mul(&[a, b]),
+            "DIV" => a.div(b),
+            "MOD" => a.modulo(b),
+            _ => unreachable!("not an operator of arithmetic: {o}"),
+        };
+        // Z3 computes with literals of any size.
+        Ok(if big { r.simplify() } else { r })
+    }
+
+    pub(super) fn fresh_int(&mut self, prefix: &str, known: Known) -> Int {
+        let c = Int::fresh_const(prefix);
+        self.known.insert(c.clone(), known);
+        c
+    }
+
+    /// Limits for the value of a term, which need not be tight. They hold in all states where the value matters:
+    /// a value from `a..b` comes with the condition that it is in there, and without it, nothing depends on the value.
+    /// Values that TLA+ does not specify are left out, since they have no limits.
+    pub(super) fn limits(&mut self, i: &Int) -> Limits {
+        if let Some(n) = literal(i) {
+            return Some((Some(n), Some(n)));
+        }
+        if let Some(r) = self.limits.get(i) {
+            return *r;
+        }
+        let r = match self.known.get(i).cloned() {
+            Some(Known::Equal(x)) => self.limits(&x),
+            Some(Known::Between(a, b)) => match (self.limits(&a), self.limits(&b)) {
+                (Some(a), Some(b)) => Some((a.0, b.1)),
+                _ => None,
+            },
+            Some(Known::Natural) => Some((Some(0), None)),
+            Some(Known::Any) => None,
+            None => self.limits_of_term(i),
+        };
+        self.limits.insert(i.clone(), r);
+        r
+    }
+
+    pub(super) fn limits_of_term(&mut self, i: &Int) -> Limits {
+        const FREE: Limits = Some((None, None));
+        let xs: Vec<Int> = i.children().iter().filter_map(|x| x.as_int()).collect();
+        if xs.is_empty() {
+            return FREE;
+        }
+        let kind = i.decl().kind();
+        let ls: Vec<Limits> = xs.iter().map(|x| self.limits(x)).collect();
+        if kind == DeclKind::Ite {
+            // The condition is not an integer, so these are the two cases.
+            return ls.into_iter().flatten().reduce(|a, b| {
+                (a.0.zip(b.0).map(|(x, y)| x.min(y)), a.1.zip(b.1).map(|(x, y)| x.max(y)))
+            });
+        }
+        let ls = ls.into_iter().collect::<Option<Vec<Bounds>>>()?;
+        let minus = |a: Bounds| (a.1.and_then(i128::checked_neg), a.0.and_then(i128::checked_neg));
+        let plus = |a: Bounds, b: Bounds| {
+            let sum = |x: Option<i128>, y: Option<i128>| x.zip(y).and_then(|(x, y)| x.checked_add(y));
+            (sum(a.0, b.0), sum(a.1, b.1))
+        };
+        // The least and the greatest result for the ends of the intervals
+        let ends = |a: Bounds, b: Bounds, f: fn(i128, i128) -> Option<i128>| -> Bounds {
+            let ((Some(a), Some(c)), (Some(b), Some(d))) = (a, b) else { return (None, None) };
+            match [f(a, b), f(a, d), f(c, b), f(c, d)].into_iter().collect::<Option<Vec<_>>>() {
+                Some(r) => (r.iter().min().copied(), r.iter().max().copied()),
+                None => (None, None),
+            }
+        };
+        match kind {
+            DeclKind::Add => ls.into_iter().reduce(plus),
+            DeclKind::Sub => ls.into_iter().reduce(|a, b| plus(a, minus(b))),
+            DeclKind::Uminus => Some(minus(ls[0])),
+            DeclKind::Mul => ls.into_iter().reduce(|a, b| ends(a, b, i128::checked_mul)),
+            DeclKind::Idiv => match literal(&xs[1]) {
+                Some(n) if n != 0 => Some(ends(ls[0], ls[1], i128::checked_div_euclid)),
+                _ => FREE,
+            },
+            DeclKind::Mod => match literal(&xs[1]) {
+                Some(n) if n != 0 => Some((Some(0), n.checked_abs().map(|n| n - 1))),
+                _ => FREE,
+            },
+            _ => FREE,
+        }
+    }
+
+    /// Does the value depend on one that TLA+ does not specify, so that `limits` may leave it out?
+    pub(super) fn is_unlimited(&mut self, i: &Int) -> bool {
+        if let Some(r) = self.unlimited.get(i) {
+            return *r;
+        }
+        let r = match self.known.get(i).cloned() {
+            Some(Known::Equal(x)) => self.is_unlimited(&x),
+            Some(Known::Between(a, b)) => self.is_unlimited(&a) || self.is_unlimited(&b),
+            Some(Known::Natural) => false,
+            Some(Known::Any) => true,
+            None => i.children().iter().filter_map(|x| x.as_int()).any(|x| self.is_unlimited(&x)),
+        };
+        self.unlimited.insert(i.clone(), r);
+        r
+    }
+
+    /// The numbers from `a` to `b`, each with the condition that it is one of them.
+    pub(super) fn interval(&mut self, a: &Int, b: &Int) -> Res<Vec<(Id, Bool)>> {
+        let some = self.compare("LE", a, b);
+        let unlimited = self.is_unlimited(a) || self.is_unlimited(b);
+        let (Some(from), Some(to)) = (self.limits(a), self.limits(b)) else {
+            self.cut.push(some.clone());
+            self.note(some);
+            return Ok(vec![]);
+        };
+        let (Some(from), Some(to)) = (from.0, to.1) else {
+            return unsupported("the elements of a..b, if nothing limits the values of a and b");
+        };
+        if unlimited {
+            let less = self.compare("LT", a, &Int::from_i128(from));
+            let more = self.compare("GT", b, &Int::from_i128(to));
+            let cut = and([some, or([less, more])]);
+            self.cut.push(cut.clone());
+            self.note(cut);
+        }
+        if from > to {
+            return Ok(vec![]);
+        }
+        small(to.checked_sub(from).and_then(|n| usize::try_from(n).ok()).unwrap_or(usize::MAX))?;
+        let mut r = vec![];
+        for i in from..=to {
+            let i = Int::from_i128(i);
+            let g = and([self.compare("LE", a, &i), self.compare("LE", &i, b)]);
+            if g.as_bool() != Some(false) {
+                r.push((self.add(V::I(i)), g));
+            }
+        }
+        Ok(r)
+    }
+
+    pub(super) fn integer(&mut self, e: &E, env: &Env) -> Res<Int> {
+        let c = self.eval(e, env)?;
+        match self.cell(c) {
+            V::I(i) => Ok(i.clone()),
+            _ => input(format!("{} is used as an integer", self.kind(c))),
+        }
+    }
+}

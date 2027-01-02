@@ -1,0 +1,7 @@
+# Apalache refuses the quantifiers, and gives these results for the same properties without them (EachToo and so on).
+12 TemporalOutside --length=4 --temporal=Never,Again
+12 TemporalOutside --length=4 --temporal=Again,Never
+12 TemporalOutside --length=4 --temporal=Nested
+# Apalache refuses these two as well, but for other reasons.
+75 TemporalOutside --length=4 --next=Range --temporal=Not5
+75 TemporalOutside --length=4 --temporal=Four

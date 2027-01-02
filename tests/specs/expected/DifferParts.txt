@@ -1,0 +1,10 @@
+# For / and %, 12 means that one of `quint run`, Apalache and TLC finds something wrong, and 0 that none of them does.
+# TLC stops at `%` with a negative divisor. If nothing else is wrong, it is 75 then.
+0 DifferParts --cinit=seven --inv=twoKeys
+0 DifferParts --cinit=seven --inv=negated
+0 DifferParts --cinit=seven --inv=sizes
+0 DifferParts --cinit=seven --inv=branches
+0 DifferParts --cinit=seven --inv=nested
+0 DifferParts --cinit=seven --inv=twoFields
+75 DifferParts --cinit=seven --inv=sameKeys
+75 DifferParts --cinit=seven --inv=constant

@@ -189,7 +189,7 @@ The original is the referee: expected results come from Apalache, never from rap
   There, the search takes one of the meanings that TLA+ allows, and rapalache must not miss an error in it. A third of the specs have a temporal property.
   One in five has an inductive invariant instead, for which the search tries every state that satisfies it. With `--apalache=path/to/apalache-mc`, it compares with Apalache as well.
 - `tests/specs` has specs for mistakes that the random ones did not notice when we put them into the code on purpose.
-- `checks/src/bin/mutants.rs` puts mistakes into a copy of the code, and checks that the tests or the random specs notice each of them.
+- `checks/src/bin/mutants` puts mistakes into a copy of the code, and checks that the tests or the random specs notice each of them.
 
 `scripts/verify.sh` runs the tests, 3000 random specs, and 240 in Quint, and with `--mutants` also the mutants. A pull request also runs the mutants on GitHub, in 16 parts.
 
@@ -240,7 +240,7 @@ a set is a list of cells that can be its elements, each with a condition for bei
 | `src/quint.rs` | reads the output of `quint compile` | `Quint.scala` in `tla-io` |
 | `src/prep.rs` | applies operators, moves primes to variables | `tla-pp` |
 | `src/trans.rs` | finds the assignments and splits actions into transitions | `tla-assignments` |
-| `src/engine.rs` | translates to SMT | `tla-bmcmt`: `rules`, `CherryPick`, `LazyEquality`, `Arena` |
+| `src/engine/` | translates to SMT, with one file for each concern: `sets`, `functions`, `numbers`, `choices`, ... | `tla-bmcmt`: `rules`, `CherryPick`, `LazyEquality`, `Arena` |
 | `src/temporal.rs` | when an execution violates a temporal property | `LoopEncoder`, `TableauEncoder` in `tla-pp` |
 | `src/checker.rs` | the search | `SeqModelChecker`, `TransitionExecutorImpl` |
 

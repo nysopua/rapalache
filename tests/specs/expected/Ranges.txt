@@ -1,0 +1,19 @@
+# Apalache 0.63.0 with the other definitions of R and Numbers, which are comments in the spec
+0 Ranges --no-deadlock --length=3 --inv=CardOk
+0 Ranges --no-deadlock --length=3 --inv=EmptyOk
+12 Ranges --no-deadlock --length=3 --inv=CardBad
+0 Ranges --no-deadlock --length=3 --inv=ArithOk
+12 Ranges --no-deadlock --length=3 --inv=ArithBad
+0 Ranges --no-deadlock --length=3 --inv=ModOk
+12 Ranges --no-deadlock --length=3 --inv=ModBad
+12 Ranges --no-deadlock --length=3 --inv=SetBad
+0 Ranges --no-deadlock --length=3 --inv=DomOk
+12 Ranges --no-deadlock --length=3 --inv=DomBad
+12 Ranges --no-deadlock --length=3 --inv=AppBad
+0 Ranges --no-deadlock --length=3 --inv=SumOk
+12 Ranges --no-deadlock --length=3 --inv=SetLimitBad
+12 Ranges --no-deadlock --next=Count --length=10 --inv=CountBad
+12 Ranges --no-deadlock --length=3 --inv=ModBad2
+12 Ranges --no-deadlock --length=3 --inv=ProductBad
+0 Ranges --no-deadlock --length=3 --inv=SeqOk
+12 Ranges --no-deadlock --length=3 --inv=SeqBad

@@ -1,0 +1,74 @@
+# Temporal properties
+0 Temporal --length=6 --temporal=Again
+12 Temporal --length=6 --temporal=NotAgain
+0 Temporal --length=6 --temporal=Leads
+12 Temporal --length=6 --temporal=NotLeads
+0 Temporal --length=6 --temporal=Stays
+12 Temporal --length=6 --temporal=NotStays
+0 Temporal --length=6 --temporal=Alternates
+0 Temporal --length=6 --temporal=StartOnce
+12 Temporal --length=6 --temporal=Order
+12 Temporal --length=6 --temporal=IfTemporal
+0 Temporal --length=6 --temporal=Same
+12 Temporal --length=6 --temporal=NotSame
+0 Temporal --length=6 --temporal=ChooseTemporal
+0 Temporal --length=6 --temporal=Named
+12 Temporal --length=6 --temporal=NamedBad
+0 Temporal --length=6 --temporal=NamedMust
+0 Temporal --length=6 --temporal=Passed
+12 Temporal --length=6 --temporal=PassedBad
+0 Temporal --length=6 --temporal=Let
+12 Temporal --length=6 --temporal=LetBad
+0 Temporal --length=6 --temporal=Reaches
+12 Temporal --length=6 --temporal=Below
+0 Temporal --length=6 --temporal=First
+12 Temporal --length=6 --temporal=FirstBad
+12 Temporal --length=6 --temporal=Step
+0 Temporal --length=4 --next=Up --temporal=Reaches
+# No execution goes back to an earlier state, so nothing says whether these hold. Apalache gives 0.
+75 Temporal --length=4 --next=Up --temporal=Stays
+75 Temporal --length=4 --next=Up --temporal=Again
+75 Temporal --length=4 --next=Stop --no-deadlock --temporal=Stays
+75 Temporal --length=1 --next=Up --temporal=Reaches
+# Each execution reaches x = 2 by itself.
+0 Temporal --length=4 --next=Stop --no-deadlock --temporal=Reaches
+12 Temporal --length=4 --next=Up --temporal=Never5
+0 Temporal --length=1 --next=Up --temporal=Never5
+# A part with [] is as good as by itself: not violated so far. So the result does not depend on how the properties are joined.
+0 Temporal --length=4 --next=Up --temporal=Both
+0 Temporal --length=4 --next=Up --temporal=Reaches,Step
+75 Temporal --length=4 --next=Up --temporal=Reaches,Stays
+75 Temporal --length=4 --next=Up --temporal=Stays,Reaches
+# x = 50 is not reached, so nothing has to follow. After x = 3, x = 0 is still missing.
+0 Temporal --length=4 --next=Up --temporal=After50
+0 Temporal --length=2 --next=Up --temporal=After3
+75 Temporal --length=4 --next=Up --temporal=After3
+75 Temporal --length=4 --next=Up --temporal=Falls
+0 Temporal --length=4 --init=NoStart --no-deadlock --temporal=Reaches
+0 Temporal --length=4 --next=Up --temporal=Step
+12 Temporal --length=4 --next=Lazy --temporal=Reaches
+12 Temporal --length=4 --next=Lazy --temporal=Below
+0 Temporal --length=4 --next=Lazy --temporal=Step
+12 Temporal --length=4 --next=Lazy --temporal=Stays
+# Apalache gives 0, since it needs a loop. But no step can repair a state that breaks [](x < 2).
+12 Temporal --length=4 --next=Up --temporal=Below
+# TLA+ allows x' only in [][A]_v and <><<A>>_v.
+0 Temporal --length=6 --temporal=FirstStepBox
+75 Temporal --length=6 --temporal=FirstStep
+# Apalache refuses these quantifiers. The results are those for each number by itself, as in the lines above.
+0 Temporal --length=6 --temporal=Each
+12 Temporal --length=6 --temporal=NotEach
+12 Temporal --length=6 --temporal=Some
+# Apalache does not support these either.
+75 Temporal --length=6 --temporal=Moving
+75 Temporal --length=6 --temporal=Fair
+75 Temporal --length=2 --inv=CanOr
+255 Temporal --length=6 --inv=Reaches
+12 Temporal --length=3 --temporal=Avoids
+12 Temporal --length=3 --next=Round --temporal=Avoids
+# Apalache gives 0 for 3 steps, and 12 for 4. But the 3 steps come back to x = 0, so x = 1 comes again after x = 2.
+12 Temporal --length=3 --next=Round --temporal=Order
+12 Temporal --length=4 --next=Round --temporal=Order
+# One answer for both would claim too much for the temporal property.
+255 Temporal --inductive-invariant=First --temporal=Again
+255 Temporal --observation=First --temporal=Again

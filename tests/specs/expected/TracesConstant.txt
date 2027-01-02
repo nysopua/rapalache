@@ -1,0 +1,3 @@
+# Apalache crashes here. By hand: N is 2 or 3, and x grows by N
+12 TracesConstant --cinit=CInit --length=3 --inv=Bad
+0 TracesConstant --cinit=CInit --length=3 --inv=Ok

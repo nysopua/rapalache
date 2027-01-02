@@ -1,5 +1,5 @@
 ---- MODULE Steps ----
-\* What people say about steps, with values of each kind. The results are in expected.txt.
+\* What people say about steps, with values of each kind. The results are in expected/Steps.txt.
 EXTENDS Integers, Sequences, FiniteSets, Variants
 VARIABLES
   \* @type: Int;

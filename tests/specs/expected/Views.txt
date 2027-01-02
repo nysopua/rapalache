@@ -1,0 +1,38 @@
+# Several violations, and how many Apalache finds
+12 Views --cinit=CInit --length=2 --inv=Small --view=VInt --max-error=100 # 2 errors
+12 Views --cinit=CInit --length=2 --inv=Small --view=VBool --max-error=100 # 2 errors
+12 Views --cinit=CInit --length=2 --inv=Small --view=VOne --max-error=100 # 1 errors
+12 Views --cinit=CInit --length=2 --inv=Small --view=VStr --max-error=100 # 2 errors
+12 Views --cinit=CInit --length=2 --inv=Small --view=VTup --max-error=100 # 4 errors
+12 Views --cinit=CInit --length=2 --inv=Small --view=VRec --max-error=100 # 2 errors
+12 Views --cinit=CInit --length=2 --inv=Small --view=VSet --max-error=100 # 2 errors
+12 Views --cinit=CInit --length=2 --inv=Small --view=VSets --max-error=100 # 2 errors
+12 Views --cinit=CInit --length=2 --inv=Small --view=VFun --max-error=100 # 2 errors
+12 Views --cinit=CInit --length=2 --inv=Small --view=VPart --max-error=100 # 2 errors
+12 Views --cinit=CInit --length=2 --inv=Small --view=VSeq --max-error=100 # 4 errors
+12 Views --cinit=CInit --length=2 --inv=Small --view=VSeqs --max-error=100 # 2 errors
+12 Views --cinit=CInit --length=2 --inv=Small --view=VVar --max-error=100 # 4 errors
+12 Views --cinit=CInit --length=2 --inv=Small --view=VBig --max-error=100 # 2 errors
+12 Views --cinit=CInit --length=2 --inv=Small --view=VN --max-error=100 # 4 errors
+255 Views --cinit=CInit --length=2 --inv=Small --view=VNext --max-error=100
+255 Views --cinit=CInit --length=2 --inv=Small --view=VParameter --max-error=100
+12 Views --cinit=CInit --length=3 --inv=Small --view=VTup --max-error=100 # 8 errors
+12 Views --cinit=CInit --length=3 --inv=Small --view=VTup --max-error=7 # 7 errors
+0 Views --cinit=CInit --length=3 --inv=Never --view=VTup --max-error=7
+12 Views --cinit=CInit --length=3 --inv=StepUp --view=VTup --max-error=200 # 14 errors
+12 Views --cinit=CInit --length=2 --inv=Start --view=VTup --max-error=100 # 4 errors
+12 Views --cinit=CInit --length=3 --inv=Both --view=VInt --max-error=100 # 6 errors
+12 Views --cinit=CInit --length=3 --inv=Small2,Both --view=VInt --max-error=100 # 6 errors
+12 Views --cinit=CInit --length=3 --inv=Small,StepUp --view=VBool --max-error=100 # 3 errors
+12 Views --cinit=CInit --length=3 --inv=WithN --view=VInt --max-error=100 # 4 errors
+12 Views --cinit=CInit --length=3 --inv=WithN --view=VN --max-error=100 # 7 errors
+12 Views --cinit=CInit --length=4 --next=Up --inv=Small --view=VInt --max-error=100 # 1 errors
+12 Views --cinit=CInit --length=4 --next=Up --inv=Never --view=VInt --max-error=100
+0 Views --cinit=CInit --length=4 --next=Up --inv=Never --view=VInt --max-error=100 --no-deadlock
+12 Views --cinit=CInit --length=3 --inv=Small --view=VInt
+12 Views --cinit=CInit --length=3 --inv=Small --view=VInt --max-error=1
+12 Views --cinit=CInit --length=3 --inv=Small --max-error=1
+255 Views --cinit=CInit --length=3 --inv=Small --max-error=2
+255 Views --cinit=CInit --length=3 --inv=Small --view=Missing
+255 Views --cinit=CInit --length=3 --inv=Small --view=VParameter
+255 Views --cinit=CInit --length=3 --inv=Small --view=x --max-error=5

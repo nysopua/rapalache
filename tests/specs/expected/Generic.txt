@@ -1,0 +1,13 @@
+# Operators with type variables
+0 Generic --no-deadlock --cinit=CInit --length=4 --inv=Ok
+0 Generic --no-deadlock --cinit=CInit --length=4 --inv=Heads
+12 Generic --no-deadlock --cinit=CInit --length=4 --inv=Bad
+12 Generic --no-deadlock --cinit=CInit --length=4 --inv=PickBad
+12 Generic --no-deadlock --cinit=CInit --length=4 --inv=ContentBad
+# Apalache says 0, but Head(<<>>) can be any value (see Unspecified)
+12 Generic --no-deadlock --cinit=CInit --length=4 --inv=HeadBad
+# Nor does TLA+ specify the second element here. Apalache says 0.
+12 Generic --no-deadlock --cinit=CInit --length=4 --inv=SecondBad
+# These hold. Apalache stops with 255, since a type variable is left.
+75 Generic --no-deadlock --cinit=CInit --length=4 --inv=LeftOk
+75 Generic --no-deadlock --cinit=CInit --length=4 --inv=LeftTwiceOk

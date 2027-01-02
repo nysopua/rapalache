@@ -1,5 +1,5 @@
 ---- MODULE Ends ----
-\* Executions that stop while others go on. The results are in expected.txt.
+\* Executions that stop while others go on. The results are in expected/Ends.txt.
 EXTENDS Integers
 VARIABLES
     \* @type: Int;

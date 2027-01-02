@@ -1,5 +1,5 @@
 ---- MODULE Temporal ----
-\* Temporal properties. The results are in expected.txt.
+\* Temporal properties. The results are in expected/Temporal.txt.
 EXTENDS Integers
 VARIABLES
     \* @type: Int;
