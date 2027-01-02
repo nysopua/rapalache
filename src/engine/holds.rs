@@ -141,7 +141,7 @@ impl Engine {
         Ok(Vague::or(all))
     }
 
-    pub(super) fn may_assert(&self, e: &E) -> bool {
+    pub fn may_assert(&self, e: &E) -> bool {
         has_assert(e) || mentions(e, &self.asserted)
     }
 

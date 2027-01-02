@@ -5,6 +5,16 @@ use crate::mistakes::Mutant;
 #[rustfmt::skip]
 pub const ALL: &[Mutant] = &[
     Mutant {
+        name: "an assert in the other part of a temporal if",
+        old: "N::Fixed(_) | N::Copy(_) => vec![b(false); last + 1],",
+        new: "N::Fixed(_) => vec![b(false); last + 1], N::Copy(n) => n.fails(last),",
+    },
+    Mutant {
+        name: "an assert after a forall, which only one element decides",
+        old: "if asserts { e.watch(|e| e.holds(body, env, !neg, true))?.maybe() }",
+        new: "if asserts { not(&holds.surely()) }",
+    },
+    Mutant {
         name: "an assert after a part of a temporal property that decides the result",
         old: "before[i] = and([before[i].clone(), go_on]);",
         new: "let _ = go_on;",
@@ -94,7 +104,7 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "an IF with temporal branches needs its condition",
-        old: "F::And(vec![go(x, false)?, go(y, false)?]),",
+        old: "F::Copy(Box::new(F::And(vec![go(x, false)?, go(y, false)?]))),",
         new: "",
     },
     Mutant {

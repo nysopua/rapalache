@@ -654,7 +654,7 @@ impl Run<'_> {
             self.e.consts = self.join(all)?;
         }
         for a in assumes {
-            let b = self.e.watch(|e| e.holds(a, &None, false, true))?;
+            let b = self.e.watch(|e| e.judge(a, &None, false))?;
             let (b, doubt) = self.settled(b).apart();
             if let Err(o) = self.note_states(doubt, || "an ASSUME".into()) {
                 return Ok(o);

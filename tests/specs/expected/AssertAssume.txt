@@ -1,0 +1,2 @@
+# By the same rule as for an invariant. quint run ignores an assume.
+75 AssertAssume --length=2 --inv=inv

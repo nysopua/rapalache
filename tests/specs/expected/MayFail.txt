@@ -11,3 +11,5 @@
 0 MayFail --length=2 --next=step --inv=anyway
 75 MayFail --length=2 --next=step --temporal=other
 0 MayFail --length=2 --next=step --temporal=decided
+0 MayFail --length=2 --next=step --temporal=choice
+0 MayFail --length=2 --next=step --temporal=every

@@ -298,6 +298,11 @@ pub const ALL: &[Mutant] = &[
         new: "false.then(",
     },
     Mutant {
+        name: "an assert that an assume does not depend on",
+        old: "let b = self.e.watch(|e| e.judge(a, &None, false))?;",
+        new: "let b = self.e.watch(|e| e.holds(a, &None, false, true))?;",
+    },
+    Mutant {
         name: "an observation after an assert that only may fail",
         old: "m.vague.iter().filter(|_| self.e.strict)",
         new: "m.vague.iter().filter(|_| false)",

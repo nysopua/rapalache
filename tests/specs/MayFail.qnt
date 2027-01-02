@@ -27,5 +27,7 @@ module MayFail {
   // An assert counts even if another part decides the result, unless that one comes first and is about the same state.
   temporal other = always(assert(x == 5)) or always(x > 0)
   temporal decided = always(x > 0 or eventually(assert(x == 5)))
+  temporal choice = always(if (x == 1) eventually(x == 1) else eventually(assert(x == 5)))
+  temporal every = always((Set(1, 2).forall(i => i == x) and eventually(assert(x == 5))) or x > 0)
   temporal lastProperty = always(x > 0 or assert(early))
 }

@@ -98,7 +98,7 @@ An execution with the same view as a known violation is not looked at again, als
   as in `quint run`: in `all { x > 0, assert(x < 9) }`, the `assert` only matters for x > 0.
   In `any`, each part can be the first one. All parts of a value count, as in `(assert(x < 9) == true) or x < 100`.
   An `assert` inside of a fold, of `select`, or of an action that is an argument is refused.
-  In an invariant, the spec is refused if such an `assert` fails, also where the result does not depend on it.
+  In an invariant, a temporal property or an `assume`, the spec is refused if such an `assert` fails, also where the result does not depend on it.
   In an inductive invariant, it is a condition like any other.
 - `set` and `setBy` for a key that the map does not have, `replaceAt` and `slice` for a place that the list does not have, `tail` of an empty list, and
   `range(5, 2)`: if the result can depend on one of them, rapalache refuses the spec. To add a key to a map, use `put`.
