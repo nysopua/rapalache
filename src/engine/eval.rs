@@ -329,16 +329,16 @@ impl Engine {
             (Op::Except | Op::Replace, _) => {
                 let mut f = self.eval(&a[0], env)?;
                 for p in a[1..].chunks(2) {
-                    let Some((Op::Tuple, path)) = p[0].as_op() else { return unsupported("this form of EXCEPT") };
+                    let Some((Op::Tuple, path @ [first, ..])) = p[0].as_op() else { return unsupported("this form of EXCEPT") };
                     let (v, doubt) = self.watch(|e| e.eval(&p[1], env))?.apart();
                     // Outside of the domain, EXCEPT changes nothing. So in [f EXCEPT ![k] = f[k] + 1], f[k] matters only inside.
                     if o == Op::Replace {
                         // For Quint, it is a mistake to change what is not there.
-                        let k = self.eval(&path[0], env)?;
+                        let k = self.eval(first, env)?;
                         let inside = self.has_place(f, k)?;
                         self.note(doubt.or(Doubt::missing(not(&inside))));
                     } else if let (V::Fun(_), false) = (self.cell(f), doubt.is_none()) {
-                        let k = self.eval(&path[0], env)?;
+                        let k = self.eval(first, env)?;
                         let inside = self.has_place(f, k)?;
                         self.note(doubt.only_if(&inside));
                     } else {

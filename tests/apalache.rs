@@ -218,6 +218,33 @@ fn says_that_there_can_be_more_errors() {
     }
 }
 
+/// An operator with a number of arguments that it cannot have is a mistake in the input, and nothing is checked.
+#[test]
+fn counts_the_arguments() {
+    const SPEC: &str = r#"{"name":"ApalacheIR","modules":[{"kind":"TlaModule","name":"D","declarations":[
+        {"type":"Int","kind":"TlaVarDecl","name":"x"},
+        {"type":"(() => Bool)","kind":"TlaOperDecl","name":"Init","formalParams":[],"isRecursive":false,"body":IS_0},
+        {"type":"(() => Bool)","kind":"TlaOperDecl","name":"Next","formalParams":[],"isRecursive":false,"body":NEXT},
+        {"type":"(() => Bool)","kind":"TlaOperDecl","name":"Inv","formalParams":[],"isRecursive":false,"body":INV}]}]}"#;
+    let call = |o: &str, args: &[&str]| format!(r#"{{"type":"Bool","kind":"OperEx","oper":"{o}","args":[{}]}}"#, args.join(","));
+    let (x, zero) = (r#"{"type":"Int","kind":"NameEx","name":"x"}"#, r#"{"type":"Int","kind":"ValEx","value":{"kind":"TlaInt","value":0}}"#);
+    let (is_0, step) = (call("EQ", &[x, zero]), call("EQ", &[&call("PRIME", &[x]), zero]));
+    let file = std::env::temp_dir().join(format!("rapalache-arguments-{}.json", std::process::id()));
+    let run = |next: &str, inv: &str| {
+        std::fs::write(&file, SPEC.replace("IS_0", &is_0).replace("NEXT", next).replace("INV", inv)).unwrap();
+        let r = Command::new(env!("CARGO_BIN_EXE_rapalache")).args(["check", "--length=1", "--inv=Inv"]).arg(&file).output().unwrap();
+        (r.status.code(), String::from_utf8_lossy(&r.stderr).into_owned())
+    };
+    assert_eq!(run(&step, &is_0).0, Some(0));
+    for (o, n) in [("IF_THEN_ELSE", 2), ("IMPLIES", 1), ("CASE", 1), ("CASE", 3), ("CASE_OTHER", 0), ("EXCEPT", 2), ("FUN_APP", 0), ("EXISTS3", 1), ("PRIME", 2)] {
+        for (r, place) in [(run(&call(o, &vec![&step[..]; n]), &is_0), "Next"), (run(&step, &call(o, &vec![&is_0[..]; n])), "Inv")] {
+            assert_eq!(r.0, Some(255), "{o} in {place}");
+            assert!(r.1.contains("with other arguments than it has"), "{o} in {place}: {}", r.1);
+        }
+    }
+    std::fs::remove_file(file).unwrap();
+}
+
 /// `--config-file`, and the files that are used without it
 #[test]
 fn options_from_a_file() {

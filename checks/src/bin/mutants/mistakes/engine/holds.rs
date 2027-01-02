@@ -72,8 +72,8 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "Quint: an assert in the body of a set",
-        old: r#"K::Build(_, p, over) => return self"#,
-        new: r#"K::Build(_, p, over) if false => return self"#,
+        old: r#"K::Build(_, p, over) => return self.fails_for(&over.iter().map(|(x, s)| (x, s)).collect::<Vec<_>>(), p, env)"#,
+        new: r#"K::Build(_, _, over) => return self.fails_any(over.iter().map(|x| &x.1), env)"#,
     },
     Mutant {
         name: "Quint: an assert in a part of if",

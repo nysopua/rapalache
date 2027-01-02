@@ -99,7 +99,14 @@ fn assigns(e: &E, done: &Vars) -> bool {
 fn missing(e: &Ex, done: &Vars) -> Option<Rc<str>> {
     match &e.k {
         K::Next(n) => (!done.contains(n)).then(|| n.clone()),
-        _ => e.parts().into_iter().find_map(|x| missing(x, done)),
+        _ => {
+            let mut found = None;
+            e.any_part(&mut |x| {
+                found = missing(x, done);
+                found.is_some()
+            });
+            found
+        }
     }
 }
 fn ready(e: &E, done: &Vars) -> R<()> {

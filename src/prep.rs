@@ -82,7 +82,7 @@ fn without_brackets(e: &E) -> E {
 
 /// Is it cheaper to repeat this than to give it a name?
 fn is_atom(e: &Ex) -> bool {
-    !matches!(e.k, K::Op(..)) && e.parts().is_empty()
+    !matches!(e.k, K::Op(..)) && !e.any_part(&mut |_| true)
 }
 
 fn wrong<T>(what: &str) -> Res<T> {
@@ -383,6 +383,9 @@ impl<'a> Prep<'a> {
                 Ok(if kept.is_empty() { b } else { mk(ty.clone(), K::Let(kept, b)) })
             }
             Raw::Op(Syntax::Op(o), a) => {
+                if !o.takes(a.len()) {
+                    return wrong(o.name());
+                }
                 let args = a.iter().map(|x| self.go(x, env)).collect::<Res<_>>()?;
                 Ok(op(ty.clone(), *o, args))
             }
@@ -405,6 +408,7 @@ impl<'a> Prep<'a> {
             (Form::OperApp, _) => return wrong("the use of an operator"),
             (Form::Label | Form::Skolem | Form::Expand | Form::ConstCardinality | Form::TypeHint, [x, ..]) => return self.go(x, env),
             (Form::Label | Form::Skolem | Form::Expand | Form::ConstCardinality | Form::TypeHint, _) => return wrong("a hint"),
+            (Form::Each(Each::Exists | Each::Forall), _) if *ty != Ty::Bool => return input("a quantifier that is not Boolean"),
             (Form::Each(o), [x, s, body]) => {
                 let set = self.go(s, env)?;
                 let (x, inner) = self.bound(x, env)?;

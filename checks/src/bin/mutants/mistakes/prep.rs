@@ -7,7 +7,7 @@ pub const ALL: &[Mutant] = &[
     Mutant {
         name: "all cases of --cinit share the definitions",
         old: r#"K::Constant(x) => self.prime_names(x, names),"#,
-        new: "K::Constant(_) => e.clone(),",
+        new: "",
     },
     Mutant {
         name: "an orKeep or mustChange inside of another one is not known",

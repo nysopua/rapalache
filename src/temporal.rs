@@ -141,7 +141,7 @@ fn reads_state(e: &E, vars: &HashSet<Rc<str>>) -> bool {
             }
             reads_state(b, &vars)
         }
-        _ => e.parts().into_iter().any(|x| reads_state(x, vars)),
+        _ => e.any_part(&mut |x| reads_state(x, vars)),
     }
 }
 

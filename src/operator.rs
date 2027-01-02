@@ -357,6 +357,27 @@ names! {
     }
 }
 
+impl Op {
+    /// Can it have `n` arguments?
+    pub fn takes(self, n: usize) -> bool {
+        match self {
+            Op::And | Op::Or | Op::Any | Op::Distinct | Op::OneArm | Op::Set | Op::Times | Op::Tuple => true,
+            Op::Not | Op::Negate | Op::BigUnion | Op::Powerset | Op::Cardinality | Op::IsFinite | Op::Domain | Op::SetAsFun | Op::VariantTag => n == 1,
+            Op::Seqs | Op::Head | Op::Tail | Op::Rest | Op::Len | Op::Capacity | Op::Guess | Op::Gen | Op::Assert => n == 1,
+            Op::Temporal(Temporal::Always | Temporal::Eventually) => n == 1,
+            Op::Temporal(_) | Op::Implies | Op::Equiv | Op::Eq | Op::Ne | Op::Arith(_) | Op::Compare(_) | Op::Quotient | Op::Remainder => n == 2,
+            Op::Interval | Op::In | Op::NotIn | Op::SubsetEq | Op::Union | Op::Intersect | Op::SetMinus | Op::Apply | Op::FunSet => n == 2,
+            Op::Variant | Op::VariantGetUnsafe | Op::VariantFilter | Op::Payload | Op::Append | Op::Concat | Op::Range | Op::Assign => n == 2,
+            Op::If | Op::VariantGetOrElse | Op::SubSeq | Op::Slice | Op::Put => n == 3,
+            Op::Case => n > 0 && n.is_multiple_of(2),
+            Op::Record | Op::RecordSet => n.is_multiple_of(2),
+            // The value of OTHER, or the function, comes before the pairs.
+            Op::CaseOther | Op::Except | Op::Replace => !n.is_multiple_of(2),
+            Op::Unknown => n > 0,
+        }
+    }
+}
+
 impl std::fmt::Display for Op {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.write_str(self.name())

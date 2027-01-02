@@ -54,7 +54,7 @@ fn is_specified(e: &E) -> bool {
             ok && a.iter().all(is_specified)
         }
         K::Each(Each::Choose, ..) | K::Build(Build::Fun, ..) | K::Fold(_) | K::MkSeq { .. } | K::Select { .. } | K::Bracket(..) => false,
-        _ => e.parts().into_iter().all(is_specified),
+        _ => !e.any_part(&mut |x| !is_specified(x)),
     }
 }
 

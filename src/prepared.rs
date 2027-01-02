@@ -90,17 +90,17 @@ impl Ex {
         }
     }
 
-    /// The expressions directly inside of this one
-    pub fn parts(&self) -> Vec<&E> {
+    /// Goes through the expressions directly inside of this one, and stops at the first one for which `f` holds. Is there one?
+    pub fn any_part<'a>(&'a self, f: &mut dyn FnMut(&'a E) -> bool) -> bool {
         match &self.k {
-            K::Name(_) | K::Next(_) | K::Int(_) | K::Bool(_) | K::Str(_) | K::IntSet | K::NatSet | K::BoolSet | K::StrSet => vec![],
-            K::Op(_, a) => a.iter().collect(),
-            K::Each(_, _, s, b) => vec![s, b],
-            K::Build(_, b, sets) => [b].into_iter().chain(sets.iter().map(|s| &s.1)).collect(),
-            K::Fold(f) => vec![&f.body, &f.start, &f.over],
-            K::MkSeq { body, n: x, .. } | K::Select { body, seq: x, .. } => vec![body, x],
-            K::Constant(x) | K::Bracket(_, x) => vec![x],
-            K::Let(ds, b) => ds.iter().map(|d| &d.body).chain([b]).collect(),
+            K::Name(_) | K::Next(_) | K::Int(_) | K::Bool(_) | K::Str(_) | K::IntSet | K::NatSet | K::BoolSet | K::StrSet => false,
+            K::Op(_, a) => a.iter().any(f),
+            K::Each(_, _, s, b) => f(s) || f(b),
+            K::Build(_, b, sets) => f(b) || sets.iter().any(|s| f(&s.1)),
+            K::Fold(x) => f(&x.body) || f(&x.start) || f(&x.over),
+            K::MkSeq { body, n: x, .. } | K::Select { body, seq: x, .. } => f(body) || f(x),
+            K::Constant(x) | K::Bracket(_, x) => f(x),
+            K::Let(ds, b) => ds.iter().any(|d| f(&d.body)) || f(b),
         }
     }
 
@@ -129,12 +129,15 @@ impl Ex {
     /// `f` for this expression and all inside of it
     pub fn visit(&self, f: &mut impl FnMut(&Ex)) {
         f(self);
-        self.parts().into_iter().for_each(|x| x.visit(f));
+        self.any_part(&mut |x| {
+            x.visit(f);
+            false
+        });
     }
 
     /// Is this, or an expression inside of it, one that `found` accepts?
     pub fn any(&self, found: &impl Fn(&Ex) -> bool) -> bool {
-        found(self) || self.parts().iter().any(|x| x.any(found))
+        found(self) || self.any_part(&mut |x| x.any(found))
     }
 }
 
