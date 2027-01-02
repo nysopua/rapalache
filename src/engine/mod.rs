@@ -26,7 +26,7 @@ use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use z3::ast::{Ast, AstKind, Bool, Int};
-use z3::DeclKind;
+use z3::{DeclKind, FuncDecl, Sort};
 
 pub use division::*;
 use eval::*;

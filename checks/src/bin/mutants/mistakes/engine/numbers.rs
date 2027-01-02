@@ -47,13 +47,23 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "a power with a negative exponent is 1",
-        old: "if unlimited || from < 0 || cases.is_empty() {",
-        new: "if unlimited || cases.is_empty() {",
+        old: "Ok(ite_int(&unspecified, &any, &r))",
+        new: "Ok(ite_int(&unspecified, &Int::from_i64(1), &r))",
+    },
+    Mutant {
+        name: "0^0 is 1",
+        old: "let none = if not_zero {",
+        new: "let none = if not_zero || true {",
+    },
+    Mutant {
+        name: "a power that TLA+ does not specify is another value each time",
+        old: "let any = FuncDecl::new(\"power\", &[&Sort::int(), &Sort::int()], &Sort::int()).apply(&[a, b]).as_int().expect(\"an integer\");",
+        new: "let any = Int::fresh_const(\"power\");",
     },
     Mutant {
         name: "a power forgets the exponents that were left out",
-        old: "self.note(other);\n            }",
-        new: "let _ = other;\n            }",
+        old: "self.note(other);\n        }",
+        new: "let _ = other;\n        }",
     },
     Mutant {
         name: "the cases of a power start at 0",

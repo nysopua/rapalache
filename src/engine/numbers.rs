@@ -55,6 +55,13 @@ impl Engine {
         if to > MAX_EXPONENT || to - first >= MAX_EXPONENTS {
             return unsupported(format!("a power with an exponent above {MAX_EXPONENT}, or with more than {MAX_EXPONENTS} possible values of it"));
         }
+        // TLA+ does not specify it for a negative exponent, and 0^0. But it is the same value each time.
+        let zero = Int::from_i64(0);
+        let not_zero = literal(a).is_some_and(|a| a != 0) || (!self.is_unlimited(a) && matches!(self.limits(a), Some((Some(low), _)) if low > 0));
+        let none = if not_zero { t(false) } else { and([eq_int(a, &zero), eq_int(b, &zero)]) };
+        let unspecified = or([self.compare("LT", b, &zero), none]);
+        self.guess(unspecified.clone());
+        let any = FuncDecl::new("power", &[&Sort::int(), &Sort::int()], &Sort::int()).apply(&[a, b]).as_int().expect("an integer");
         let mut cases = vec![];
         let mut power = Int::from_i64(1);
         for k in 0..=to {
@@ -65,21 +72,19 @@ impl Engine {
                 cases.push((eq_int(b, &Int::from_i128(k)), power.clone()));
             }
         }
-        let last = if unlimited || from < 0 || cases.is_empty() {
-            // TLA+ does not specify it for a negative exponent.
-            let negative = self.compare("LT", b, &Int::from_i64(0));
-            self.guess(negative.clone());
-            if unlimited || cases.is_empty() {
-                // The limits leave out some exponents, such as f[x] for an x outside of the domain.
-                let other = not(&or(cases.iter().map(|c| c.0.clone()).chain([negative])));
-                self.cut.push(other.clone());
-                self.note(other);
-            }
-            self.fresh_int("power", Known::Any)
-        } else {
-            cases.pop().expect("not empty").1
-        };
-        Ok(cases.iter().rev().fold(last, |r, (is, power)| ite_int(is, power, &r)))
+        if unlimited || cases.is_empty() {
+            // The limits leave out some exponents, such as f[x] for an x outside of the domain.
+            let other = not(&or(cases.iter().map(|c| c.0.clone()).chain([unspecified.clone()])));
+            self.cut.push(other.clone());
+            self.note(other);
+        }
+        let last = cases.pop().map_or(zero, |c| c.1);
+        let r = cases.iter().rev().fold(last, |r, (is, power)| ite_int(is, power, &r));
+        if unspecified.as_bool() == Some(false) {
+            return Ok(r);
+        }
+        self.known.insert(any.clone(), Known::Any);
+        Ok(ite_int(&unspecified, &any, &r))
     }
 
     pub(super) fn arith(&mut self, o: &str, a: &Int, b: &Int) -> Res<Int> {
@@ -93,6 +98,7 @@ impl Engine {
                 "DIV" | "MOD" if y == 0 => None,
                 "DIV" => x.checked_div_euclid(y),
                 "MOD" => x.checked_rem_euclid(y),
+                _ if x == 0 && y == 0 => None,
                 _ => u32::try_from(y).ok().and_then(|y| x.checked_pow(y)),
             };
             if let Some(r) = r {

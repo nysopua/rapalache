@@ -202,6 +202,8 @@ The original is the referee: expected results come from Apalache, never from rap
 - The ends of `a..b`, and the lengths for `MkSeq` and `Repeat`, can depend on the state. rapalache works out limits for them from the values
   that the variables can have, and refuses the spec if there are none, or if there are too many numbers between them.
 - The exponent of a power can depend on the state, as in `2^h`, if rapalache knows limits for it, with at most 300 possible values.
+- `0 ^ 0` and a power with a negative exponent can be any number, since TLA+ does not specify them, but the same one each time. Apalache sometimes
+  takes 1 for `0 ^ 0`, and sometimes stops.
 - Sets of functions can be expanded, up to 5000 functions.
 - Powersets can be compared, and stored in variables.
 - It does not matter for the answer whether a set is written where it is used, has a name, or is an argument or the value of a variable. So

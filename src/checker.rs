@@ -990,7 +990,8 @@ impl Run<'_> {
             let (mut cond, mut vague) = executed?;
             if let Some(m) = self.mistakes.take() {
                 let failed = or(m.failed);
-                match self.ask(&failed, None) {
+                let new = self.not_seen(None)?;
+                match self.ask(&and([failed.clone(), new]), None) {
                     Query::No => (),
                     Query::Yes(t) if self.opt.observe.is_empty() => {
                         let place = if step == 0 { "at the start" } else { "in the step after the last state" };
@@ -1058,7 +1059,7 @@ impl Run<'_> {
             }
             for (i, inv) in invs.iter().enumerate() {
                 loop {
-                    let new = self.not_seen(&next)?;
+                    let new = self.not_seen(Some(&next))?;
                     match self.check_inv(step, no, i, inv, &and([cond.clone(), new]), &next)? {
                         Ok(()) => break,
                         Err(Outcome::Violation(t, what)) if self.found.len() + 1 < self.opt.max_error => {
@@ -1077,11 +1078,11 @@ impl Run<'_> {
         Ok(Ok(on))
     }
 
-    /// Is the execution up to `next` different from those in `seen`, and does it not go on from one of them?
-    fn not_seen(&mut self, next: &State) -> Res<Bool> {
-        let views: Vec<Id> = if self.seen.is_empty() { vec![] } else { self.path.iter().chain([next]).map(|s| s[VIEW]).collect() };
+    /// Is the execution so far, and then `next`, different from those in `seen`, and does it not go on from one of them?
+    fn not_seen(&mut self, next: Option<&State>) -> Res<Bool> {
+        let views: Vec<Id> = if self.seen.is_empty() { vec![] } else { self.path.iter().chain(next).map(|s| s[VIEW]).collect() };
         let same = |x: &Vec<Value>| x.iter().zip(&views).map(|(v, id)| self.e.is(*id, v)).collect::<Res<Vec<_>>>();
-        let seen = self.seen.iter().map(same).collect::<Res<Vec<_>>>()?;
+        let seen = self.seen.iter().filter(|x| x.len() <= views.len()).map(same).collect::<Res<Vec<_>>>()?;
         Ok(and(seen.into_iter().map(|x| not(&and(x)))))
     }
 

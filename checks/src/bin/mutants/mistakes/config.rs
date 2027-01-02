@@ -44,4 +44,9 @@ pub const ALL: &[Mutant] = &[
         old: "Some(i) => m.defs[i] = new,",
         new: "Some(_) => (),",
     },
+    Mutant {
+        name: "OVERRIDE_N has another type than the definition N",
+        old: "(None, Some(i)) => m.defs[i].ty == d.ty,",
+        new: "(None, Some(_)) => true,",
+    },
 ];

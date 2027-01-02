@@ -274,13 +274,15 @@ pub fn overrides(m: &mut Module) -> Res<()> {
         }
         let old = m.defs.iter().position(|x| x.name == n);
         let constant = m.const_types.get(&n);
-        if old.is_none() && constant.is_none() {
-            continue;
-        }
-        if old.map_or(0, |i| m.defs[i].params.len()) != d.params.len() {
+        if old.is_some_and(|i| m.defs[i].params.len() != d.params.len()) || (constant.is_some() && !d.params.is_empty()) {
             return input(format!("{} and {n} do not have the same number of parameters", d.name));
         }
-        if constant.is_some_and(|ty| ty != type_of(&d)) {
+        let same = match (constant, old) {
+            (Some(ty), _) => ty == type_of(&d),
+            (None, Some(i)) => m.defs[i].ty == d.ty,
+            (None, None) => continue,
+        };
+        if !same {
             return input(format!("{} has another type than {n}", d.name));
         }
         if mentions(&d.body, &HashSet::from([n.clone()])) {
@@ -291,7 +293,6 @@ pub fn overrides(m: &mut Module) -> Res<()> {
             Some(i) => m.defs[i] = new,
             None => {
                 m.consts.retain(|c| *c != n);
-                m.const_types.remove(&n);
                 m.defs.push(new);
             }
         }
@@ -312,7 +313,6 @@ pub fn configure(c: &Config, m: &mut Module, cinit: Option<&str>) -> Res<Names> 
             (None, None) => return input(format!("{n} in the configuration file is not a CONSTANT, and not a definition")),
         };
         let e = match b {
-            // For a constant, Apalache wants both to be the same.
             Binding::Value(_) if constant.is_none() && m.defs.iter().any(|d| d.name.strip_prefix(OVERRIDE) == Some(n)) => {
                 return input(format!("{n} has a value in the configuration file, and also a definition {OVERRIDE}{n}"));
             }

@@ -18,6 +18,14 @@
 12 Powers --next=Down --length=2 --inv=GuardBad
 0 Powers --next=Down --length=2 --inv=GuardOk
 12 Powers --next=Down --length=2 --inv=ValuesOk
+12 Powers --next=Zeros --length=1 --inv=ZeroBad
+0 Powers --next=Zeros --length=1 --inv=ZeroSameOk
+0 Powers --next=Down --length=2 --inv=AgainOk
+0 Powers --next=Down --length=2 --inv=MovedOk
+0 Powers --next=Keep --length=1 --inv=KeepOk
+12 Powers --next=Keep --length=1 --inv=KeepBad
+# TLA+ does not specify 0^0. Apalache takes 1 here, but not for ZeroBad.
+12 Powers --next=Zeros --length=1 --inv=ZeroBaseBad
 # By hand: 7 \div 2, 7 \div 4 and 7 \div 8 are 3, 1 and 0. Apalache stops at a power inside of \div.
 12 Powers --length=3 --inv=ParentsBad
 0 Powers --length=3 --inv=ParentsOk
