@@ -165,9 +165,14 @@ impl Ty {
 }
 
 fn joined(a: &[(String, Ty)], b: &[(String, Ty)]) -> Vec<(String, Ty)> {
-    let mut r = [a, b].concat();
-    r.sort_by(|a, b| a.0.cmp(&b.0));
-    r
+    fields([a, b].concat())
+}
+
+/// The fields of a record or the tags of a variant, sorted. The rest `o` of `{ x: int | o }` can name `x` again, and then it is the same one.
+pub fn fields(mut fs: Vec<(String, Ty)>) -> Vec<(String, Ty)> {
+    fs.sort_by(|a, b| a.0.cmp(&b.0));
+    fs.dedup_by(|a, b| a.0 == b.0);
+    fs
 }
 
 #[derive(Debug, Clone)]

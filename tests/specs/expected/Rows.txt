@@ -1,0 +1,2 @@
+0 Rows --init=init --next=step --length=2 --inv=ok
+12 Rows --init=init --next=step --length=2 --inv=bad
