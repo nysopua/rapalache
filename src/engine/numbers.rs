@@ -20,6 +20,10 @@ pub(super) type Bounds = (Option<i128>, Option<i128>);
 /// `None` if the integer can only be a value that TLA+ does not specify.
 pub(super) type Limits = Option<Bounds>;
 
+const MAX_EXPONENT: i128 = 4096;
+/// How many values the exponent can have
+const MAX_EXPONENTS: i128 = 300;
+
 impl Engine {
     pub(super) fn compare(&self, o: &str, a: &Int, b: &Int) -> Bool {
         if let (Some(x), Some(y)) = (literal(a), literal(b)) {
@@ -37,6 +41,45 @@ impl Engine {
             _ => a.ge(b),
         };
         if a.kind() == AstKind::Numeral && b.kind() == AstKind::Numeral { r.simplify() } else { r }
+    }
+
+    /// `a^b`, with one case for each value that b can have
+    fn power(&mut self, a: &Int, b: &Int) -> Res<Int> {
+        let unlimited = self.is_unlimited(b);
+        let (from, to) = match self.limits(b) {
+            Some((Some(from), Some(to))) => (from, to),
+            None => (0, -1),
+            _ => return unsupported("a power if nothing limits the values of its exponent"),
+        };
+        let first = from.max(0);
+        if to > MAX_EXPONENT || to - first >= MAX_EXPONENTS {
+            return unsupported(format!("a power with an exponent above {MAX_EXPONENT}, or with more than {MAX_EXPONENTS} possible values of it"));
+        }
+        let mut cases = vec![];
+        let mut power = Int::from_i64(1);
+        for k in 0..=to {
+            if k > 0 {
+                power = self.arith("MULT", &power, a)?;
+            }
+            if k >= first {
+                cases.push((eq_int(b, &Int::from_i128(k)), power.clone()));
+            }
+        }
+        let last = if unlimited || from < 0 || cases.is_empty() {
+            // TLA+ does not specify it for a negative exponent.
+            let negative = self.compare("LT", b, &Int::from_i64(0));
+            self.guess(negative.clone());
+            if unlimited || cases.is_empty() {
+                // The limits leave out some exponents, such as f[x] for an x outside of the domain.
+                let other = not(&or(cases.iter().map(|c| c.0.clone()).chain([negative])));
+                self.cut.push(other.clone());
+                self.note(other);
+            }
+            self.fresh_int("power", Known::Any)
+        } else {
+            cases.pop().expect("not empty").1
+        };
+        Ok(cases.iter().rev().fold(last, |r, (is, power)| ite_int(is, power, &r)))
     }
 
     pub(super) fn arith(&mut self, o: &str, a: &Int, b: &Int) -> Res<Int> {
@@ -57,14 +100,7 @@ impl Engine {
             }
         }
         if o == "POW" {
-            let Some(n) = literal(b).filter(|n| (0..=4096).contains(n)) else {
-                return unsupported("powers with an exponent that is not a constant from 0 to 4096");
-            };
-            let mut r = Int::from_i64(1);
-            for _ in 0..n {
-                r = self.arith("MULT", &r, a)?;
-            }
-            return Ok(r);
+            return self.power(a, b);
         }
         if matches!(o, "DIV" | "MOD") {
             self.guess(eq_int(b, &Int::from_i64(0)));

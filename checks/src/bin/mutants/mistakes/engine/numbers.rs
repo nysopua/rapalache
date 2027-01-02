@@ -45,4 +45,19 @@ pub const ALL: &[Mutant] = &[
 "#,
         new: r#""#,
     },
+    Mutant {
+        name: "a power with a negative exponent is 1",
+        old: "if unlimited || from < 0 || cases.is_empty() {",
+        new: "if unlimited || cases.is_empty() {",
+    },
+    Mutant {
+        name: "a power forgets the exponents that were left out",
+        old: "self.note(other);\n            }",
+        new: "let _ = other;\n            }",
+    },
+    Mutant {
+        name: "the cases of a power start at 0",
+        old: "if k >= first {\n                cases.push((eq_int(b, &Int::from_i128(k)), power.clone()));",
+        new: "if k >= first {\n                cases.push((eq_int(b, &Int::from_i128(k - first)), power.clone()));",
+    },
 ];

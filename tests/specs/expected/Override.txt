@@ -1,0 +1,21 @@
+0 Override --length=2 --inv=LimitOk
+12 Override --length=2 --inv=StepBad
+0 Override --length=2 --inv=StepOk
+0 Override --length=2 --inv=UsesOk
+0 Override --length=2 --inv=NamesOk
+12 Override --length=2 --inv=NamesBad
+0 Override --length=2 --cinit=CInit --inv=LimitOk
+0 Override --length=1 --cinit=CInit --inv=FreeOk
+12 Override --length=1 --cinit=CInit --inv=FreeBad
+12 Override --length=1 --cinit=CInit --inv=NamesBad
+255 Override --length=1 --cinit=Wrong --inv=StepBad
+12 Override --length=4 --cinit=CInit
+255 OverrideVariable --length=1 --inv=Ok
+255 OverrideTypes --length=1 --inv=Ok
+255 OverrideParameters --length=1 --inv=Ok
+255 OverrideSelf --length=1 --inv=Ok
+# The file has another value than OVERRIDE_Limit.
+255 Override --length=1 --config=configs/override_other.cfg --inv=LimitOk
+# The file has another definition than OVERRIDE_Step.
+12 Override --length=1 --config=configs/override_definition.cfg --inv=UsesOk
+0 Override --length=1 --config=configs/override_definition.cfg --inv=LimitOk

@@ -2,6 +2,7 @@
 //! This follows `TlcConfigParserApalache` and `ConfigurationPassImpl` of Apalache, but what Apalache ignores although it matters is refused.
 
 use crate::ir::*;
+use crate::prep::mentions;
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -261,6 +262,43 @@ pub struct Names {
     pub fair: bool,
 }
 
+const OVERRIDE: &str = "OVERRIDE_";
+
+/// As in Apalache, a definition `OVERRIDE_N` takes the place of `N`, without a configuration file. Then a constant `N` is a definition.
+pub fn overrides(m: &mut Module) -> Res<()> {
+    let all: Vec<Rc<Def>> = m.defs.iter().filter(|d| d.name.starts_with(OVERRIDE)).cloned().collect();
+    for d in all {
+        let n: Rc<str> = d.name[OVERRIDE.len()..].into();
+        if m.vars.contains(&n) {
+            return input(format!("{} cannot replace the variable {n}", d.name));
+        }
+        let old = m.defs.iter().position(|x| x.name == n);
+        let constant = m.const_types.get(&n);
+        if old.is_none() && constant.is_none() {
+            continue;
+        }
+        if old.map_or(0, |i| m.defs[i].params.len()) != d.params.len() {
+            return input(format!("{} and {n} do not have the same number of parameters", d.name));
+        }
+        if constant.is_some_and(|ty| ty != type_of(&d)) {
+            return input(format!("{} has another type than {n}", d.name));
+        }
+        if mentions(&d.body, &HashSet::from([n.clone()])) {
+            return input(format!("{} uses {n}, which it replaces", d.name));
+        }
+        let new = Rc::new(Def { name: n.clone(), ..(*d).clone() });
+        match old {
+            Some(i) => m.defs[i] = new,
+            None => {
+                m.consts.retain(|c| *c != n);
+                m.const_types.remove(&n);
+                m.defs.push(new);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Puts the values of the constants and the other definitions into the module.
 pub fn configure(c: &Config, m: &mut Module, cinit: Option<&str>) -> Res<Names> {
     let (mut values, mut definitions) = (vec![], vec![]);
@@ -274,6 +312,10 @@ pub fn configure(c: &Config, m: &mut Module, cinit: Option<&str>) -> Res<Names> 
             (None, None) => return input(format!("{n} in the configuration file is not a CONSTANT, and not a definition")),
         };
         let e = match b {
+            // For a constant, Apalache wants both to be the same.
+            Binding::Value(_) if constant.is_none() && m.defs.iter().any(|d| d.name.strip_prefix(OVERRIDE) == Some(n)) => {
+                return input(format!("{n} has a value in the configuration file, and also a definition {OVERRIDE}{n}"));
+            }
             Binding::Value(v) => v.read(n, &ty)?,
             Binding::Definition(d) if m.const_types.get(&**d) == Some(&ty) => mk(ty.clone(), K::Name((**d).into())),
             Binding::Definition(d) => match m.defs.iter().find(|x| *x.name == **d) {

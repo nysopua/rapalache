@@ -201,7 +201,7 @@ impl<'a> Prep<'a> {
             K::Op(o, a) => match (&**o, &a[..]) {
                 ("AND" | "OR" | "NOT" | "IMPLIES", _) => a.iter().try_for_each(|x| self.named_gen(x)),
                 ("IF_THEN_ELSE", [c, x, y]) if !has_gen(c) => self.named_gen(x).and(self.named_gen(y)),
-                ("EXISTS3", [_, s, b]) if matches!(s.as_op(), Some(("SET_ENUM", [g])) if is_gen(g)) => self.named_gen(b),
+                ("EXISTS3" | "FORALL3", [_, s, b]) if matches!(s.as_op(), Some(("SET_ENUM", [g])) if is_gen(g)) => self.named_gen(b),
                 ("EXISTS3" | "FORALL3", [_, s, b]) if !has_gen(s) => self.named_gen(b),
                 ("EQ", [x, g]) if is_variable(x) && is_gen(g) => Ok(()),
                 _ => unsupported(UNNAMED_GEN),

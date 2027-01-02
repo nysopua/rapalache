@@ -212,6 +212,11 @@ fn run() -> i32 {
             opt.temporal = vec![TEMPORAL.into()];
         }
     }
+    if let Ok(m) = &mut module {
+        if let Err(e) = if m.quint { Ok(()) } else { config::overrides(m) } {
+            return report(Err(e), &opt, true, None);
+        }
+    }
     if let (Some(c), Ok(m)) = (config, &mut module) {
         let before = Before { names: init.is_some() || next.is_some(), deadlock: deadlock.is_some(), no_inv, no_temporal };
         if let Err(e) = use_config(&c, m, &mut opt, before) {

@@ -218,6 +218,7 @@ pub fn eval(e: &Ex, env: &Scope, next: Option<&State>) -> Res<Val> {
         "PLUS" => number(n(0)?.checked_add(n(1)?))?,
         "MINUS" => number(n(0)?.checked_sub(n(1)?))?,
         "MULT" => number(n(0)?.checked_mul(n(1)?))?,
+        "POW" => number(u32::try_from(n(1)?).ok().and_then(|k| n(0).ok()?.checked_pow(k)))?,
         "UNARY_MINUS" => number(n(0)?.checked_neg())?,
         // Euclidean, as in SMT-LIB and Apalache
         "DIV" => number(n(0)?.checked_div_euclid(n(1)?))?,
