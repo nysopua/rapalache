@@ -81,8 +81,8 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "an execution that ends before the others is forgotten if a step has an assert",
-        old: "if !ends && !r.way_back {",
-        new: "if !ends && !r.way_back && !next.iter().any(T::has_assert) {",
+        old: "let possible = self.ends.then(",
+        new: "let possible = (self.ends && !next.iter().any(T::has_assert)).then(",
     },
     Mutant {
         name: "an execution counts as ended although it may go on",
@@ -284,13 +284,28 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "several violations, then no error",
-        old: r#"if !r.found.is_empty() {"#,
-        new: r#"if !r.found.is_empty() && !matches!(result, Ok(Outcome::NoError | Outcome::TooShort(_))) {"#,
+        old: "if found.is_empty() {",
+        new: "if found.is_empty() || matches!(rest, Ok((Outcome::NoError | Outcome::TooShort(_), _))) {",
     },
     Mutant {
         name: "no word about errors after those that are found, which a value that is not specified can hide",
-        old: "let why = match r.judge(result) {",
-        new: "let why = match result {",
+        old: "Err(e) => Some(e.to_string()),\n        // A deadlock",
+        new: "Err(_) => None,\n        // A deadlock",
+    },
+    Mutant {
+        name: "no word about errors after one that is not about an invariant",
+        old: "(found.len() < opt.max_error).then(",
+        new: "false.then(",
+    },
+    Mutant {
+        name: "an observation after an assert that only may fail",
+        old: "m.vague.iter().filter(|_| self.e.strict)",
+        new: "m.vague.iter().filter(|_| false)",
+    },
+    Mutant {
+        name: "an assert in a part of a temporal property that another part decides",
+        old: "Ok(self.note(&p.fails(last), false,",
+        new: "Ok(self.note(&Bool::from_bool(false), false,",
     },
     Mutant {
         name: "the same violation is found again",

@@ -54,7 +54,7 @@ fn same_results_as_apalache_for_quint() {
 /// Our own specs, for mistakes that the others do not notice.
 #[test]
 fn own_specs() {
-    compare("specs", 1106);
+    compare("specs", 1110);
 }
 
 /// An invariant I and the temporal property []I are the same. So the results of Apalache for the invariants above are also the
@@ -199,16 +199,16 @@ fn view_has_one_value() {
     }
 }
 
-/// After the violations that are found, a value that TLA+ does not specify can hide others.
+/// After the violations that are found, a value that TLA+ does not specify can hide others, and so can an assert that fails.
 #[test]
 fn says_that_there_can_be_more_errors() {
     let spec = format!("{}/tests/specs/MayFail.json", env!("CARGO_MANIFEST_DIR"));
-    for (next, more) in [("first", true), ("last", false)] {
+    for (next, errors, more) in [("first", 1, true), ("last", 1, false), ("not1", 3, true)] {
         let options = ["check", "--init=two", "--inv=not2", "--length=2", "--max-error=9", "--view=view"];
         let r = Command::new(env!("CARGO_BIN_EXE_rapalache")).args(options).arg(format!("--next={next}")).arg(&spec).output().unwrap();
         assert_eq!(r.status.code(), Some(12), "{next}");
         let out = String::from_utf8_lossy(&r.stdout);
-        assert!(out.contains("Found 1 error(s)"), "{next}: {out}");
+        assert!(out.contains(&format!("Found {errors} error(s)")), "{next}: {out}");
         assert_eq!(out.contains("There can be more errors"), more, "{next}: {out}");
     }
 }

@@ -133,8 +133,9 @@ fn define(d: &Def) -> String {
         [] => String::new(),
         ts => format!("({}): {}", d.params.iter().zip(ts).map(typed).collect::<Vec<_>>().join(", "), ts.last().unwrap().show()),
     };
-    // Without the brackets, `val a = f (x + 1)` would be a call.
-    let body = if let Q::Name(n) = &d.body { format!("({n})") } else { show(&d.body) };
+    // Without the brackets, `val a = f (x + 1)` and `val a = v.b (x + 1)` would be calls.
+    let name = matches!(d.body, Q::Name(_) | Q::Op(".a" | ".b", _));
+    let body = if name { format!("({})", show(&d.body)) } else { show(&d.body) };
     format!("{} {}{params} = {body}", d.kind, d.name)
 }
 

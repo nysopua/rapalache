@@ -10,14 +10,22 @@ module MayFail {
   action first = all { or { not(assert(early)), x > 0 }, x' = x }
   action each = all { Set(1, 2).exists(i => i == x + 1 or not(assert(early)) or i > 0), x' = x }
   action either = any { all { not(assert(early)), x' = x }, x' = x }
+  action up = all { or { not(assert(early)), x > 0 }, x' = x + 1 }
+  action not1 = any { x' = x + 1, all { assert(x != 1), x' = x } }
   // Here, the assert is not evaluated.
   action last = all { or { x > 0, not(assert(early)) }, x' = x }
 
   val positive = x > 0
+  // early does not matter for the result, and there is no assert.
+  val anyway = early or x > 0
+  val is2 = x == 2
   val not2 = x != 2
   val view = x
   val firstInv = not(assert(early)) or x > 0
   val lastInv = x > 0 or not(assert(early))
   temporal steps = always(either.orKeep(x))
+  // An assert counts even if another part decides the result, unless that one comes first and is about the same state.
+  temporal other = always(assert(x == 5)) or always(x > 0)
+  temporal decided = always(x > 0 or eventually(assert(x == 5)))
   temporal lastProperty = always(x > 0 or assert(early))
 }

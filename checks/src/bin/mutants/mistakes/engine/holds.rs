@@ -5,6 +5,11 @@ use crate::mistakes::Mutant;
 #[rustfmt::skip]
 pub const ALL: &[Mutant] = &[
     Mutant {
+        name: "a part with a doubt ends the search for one that decides the result without it",
+        old: "let decided = b.as_bool() == Some(!conj) && v.is_none();",
+        new: "let decided = b.as_bool() == Some(!conj);",
+    },
+    Mutant {
         name: "a witness for FORALL",
         old: r#"if (o == "EXISTS3") != neg && witness {"#,
         new: "if witness {",
@@ -82,7 +87,7 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "Quint: an assert for another case of match",
-        old: "now.extend([self.watch(|e| e.holds(&p[0], env, false, false))?, self.fails(&p[1], env)?]);",
+        old: "now.extend([guard.clone(), self.fails(&p[1], env)?]);",
         new: "now.push(self.fails(&p[1], env)?);",
     },
     Mutant {

@@ -516,20 +516,27 @@ fn check_once(m: &Spec, opt: &Options, assumed: bool, strict: bool, ends: bool) 
     }
     let mut r = start(view, None)?;
     let result = r.search(cinit, &assumes, &init, &next, &invs, &props);
-    if !r.found.is_empty() {
-        let why = match r.judge(result) {
-            Ok(Outcome::Violation(t, what)) => {
-                r.found.push((t, what));
-                None
-            }
-            Ok(Outcome::Unknown(w)) => Some(format!("Z3 gave up: {w}")),
-            Err(e) => Some(e.to_string()),
-            // A deadlock comes after the violations. As in Apalache, it is not reported then.
-            Ok(_) => None,
-        };
-        return Ok((Outcome::Violations(r.found, why), false));
-    }
     spec.ways.borrow_mut().others.extend(&r.e.other_rounding);
+    let mut found = std::mem::take(&mut r.found);
+    let rest = conclude(r, result, spec, opt, assumed, strict, ends);
+    if found.is_empty() {
+        return rest;
+    }
+    let why = match rest {
+        Ok((Outcome::Violation(t, what), _)) => {
+            found.push((t, what));
+            (found.len() < opt.max_error).then(|| "It ends at an error that is not about an invariant".into())
+        }
+        Ok((Outcome::Unknown(w), _)) => Some(format!("Z3 gave up: {w}")),
+        Err(e) => Some(e.to_string()),
+        // A deadlock comes after the violations. As in Apalache, it is not reported then.
+        Ok(_) => None,
+    };
+    Ok((Outcome::Violations(found, why), false))
+}
+
+/// What follows from the result of a search, after the violations that it has found already. The arguments are those of `check_once`.
+fn conclude(mut r: Run, result: Res<Outcome>, spec: &Spec, opt: &Options, assumed: bool, strict: bool, ends: bool) -> Res<(Outcome, bool)> {
     let result = r.judge(result)?;
     if r.vague_loop {
         // A loop is claimed to be there, as an observation is. So it has to be there without such a value.
@@ -852,7 +859,8 @@ impl Run<'_> {
                 }
             }
         }
-        Ok(Ok(()))
+        // This makes the spec a mistake, also if another part decides the result.
+        Ok(self.note(&p.fails(last), false, || format!("an assert in the temporal property {} after step {last}", p.name)))
     }
 
     /// For a condition on the states. With `strict`, they never depend on a value that TLA+ does not specify.
@@ -1046,7 +1054,8 @@ impl Run<'_> {
             }
             let mut cond = executed?;
             if let Some(m) = self.mistakes.take() {
-                let failed = or(m.failed);
+                // What a strict search finds has to be there without an `assert` that only may fail.
+                let failed = or(m.failed.into_iter().chain(m.vague.iter().filter(|_| self.e.strict).cloned()));
                 let new = self.not_seen(None)?;
                 match self.ask(&and([failed.clone(), new, self.real()]), None) {
                     Query::No => (),

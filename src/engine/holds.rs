@@ -69,7 +69,8 @@ impl Engine {
                     return Ok(f);
                 }
                 decides(c)?;
-                let (yes, no) = (self.watch(|e| e.holds(c, env, false, false))?, self.watch(|e| e.holds(c, env, true, false))?);
+                let yes = self.watch(|e| e.holds(c, env, false, false))?;
+                let no = yes.not();
                 let (x, y) = (self.fails(x, env)?, self.fails(y, env)?);
                 Ok(Vague::or(vec![f, Vague::and(vec![yes, x]), Vague::and(vec![no, y])]))
             }
@@ -78,10 +79,11 @@ impl Engine {
                 let (arms, other) = if o == "CASE" { (a, None) } else { (&a[1..], Some(&a[0])) };
                 let (mut all, mut before) = (vec![], vec![]);
                 for p in arms.chunks(2) {
+                    let guard = self.watch(|e| e.holds(&p[0], env, false, false))?;
                     let mut now = before.clone();
-                    now.extend([self.watch(|e| e.holds(&p[0], env, false, false))?, self.fails(&p[1], env)?]);
+                    now.extend([guard.clone(), self.fails(&p[1], env)?]);
                     all.push(Vague::and(now));
-                    before.push(self.watch(|e| e.holds(&p[0], env, true, false))?);
+                    before.push(guard.not());
                 }
                 if let Some(x) = other {
                     before.push(self.fails(x, env)?);
@@ -163,8 +165,10 @@ impl Engine {
             let (mut r, mut vague) = (vec![], vec![]);
             for (p, n) in ps {
                 let (b, v) = this.watch(|e| e.holds(p, env, *n != neg, witness))?.apart();
+                // Another part can decide it without a doubt.
+                let decided = b.as_bool() == Some(!conj) && v.is_none();
                 vague.push((b.clone(), v));
-                if b.as_bool() == Some(!conj) {
+                if decided {
                     this.note(Doubt::of_parts(conj, &vague));
                     return Ok(b);
                 }
@@ -224,8 +228,9 @@ impl Engine {
                     let (b, v) = self.watch(|e| e.holds(p, &bind(env, x, c), neg_body, witness))?.apart();
                     let v = v.only_if(&g);
                     let b = if exists { and([g, b]) } else { or([not(&g), b]) };
+                    let decided = b.as_bool() == Some(exists) && v.is_none();
                     vague.push((b.clone(), v));
-                    if b.as_bool() == Some(exists) {
+                    if decided {
                         self.note(Doubt::of_parts(!exists, &vague));
                         return Ok(b);
                     }

@@ -5,6 +5,11 @@ use crate::mistakes::Mutant;
 #[rustfmt::skip]
 pub const ALL: &[Mutant] = &[
     Mutant {
+        name: "an assert after a part of a temporal property that decides the result",
+        old: "before[i] = and([before[i].clone(), go_on]);",
+        new: "let _ = go_on;",
+    },
+    Mutant {
         name: "the state where a loop starts does not come again",
         old: r#"            inside = or([inside.clone(), l.clone()]);
             inside.clone()"#,
@@ -74,8 +79,8 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "a temporal property is never vague",
-        old: "maybe: holds.maybe()",
-        new: "maybe: holds.peek().clone()",
+        old: "or([holds.maybe(), fails.clone()])",
+        new: "or([holds.peek().clone(), fails.clone()])",
     },
     Mutant {
         name: "a temporal quantifier goes over a set that is not specified",
@@ -109,7 +114,7 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "Quint: an assert that a temporal property does not depend on",
-        old: "e.judge(body, env, neg)",
-        new: "e.holds(body, env, neg, true)",
+        old: "e.fails(body, env)?.maybe()",
+        new: "Bool::from_bool(false)",
     },
 ];

@@ -113,6 +113,10 @@ impl Vague<Bool> {
         Vague::join(false, parts)
     }
 
+    pub fn not(&self) -> Vague<Bool> {
+        Vague::new(not(&self.value), self.doubt.clone())
+    }
+
     fn join(conj: bool, parts: Vec<Vague<Bool>>) -> Vague<Bool> {
         let parts: Vec<_> = parts.into_iter().map(Vague::apart).collect();
         let doubt = Doubt::of_parts(conj, &parts);

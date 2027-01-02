@@ -70,6 +70,10 @@ struct Part {
     sure: Bool,
     /// It holds, or can hold for some values that the translation does not have (see `Engine::vague`).
     maybe: Bool,
+    /// The same for its negation.
+    maybe_not: Bool,
+    /// An `assert` in it fails, or can fail for such a value.
+    fails: Bool,
 }
 
 /// The same as `F`, for known sets.
@@ -321,6 +325,33 @@ impl N {
         }
     }
 
+    /// When an `assert` fails if this is evaluated in each of the states from 0 to `last`, in the order of its parts. What a part says
+    /// about other states is not known then, so the next one counts.
+    fn fails(&self, last: usize) -> Vec<Bool> {
+        let b = Bool::from_bool;
+        match self {
+            N::Fixed(_) => vec![b(false); last + 1],
+            N::Atom { at, step, .. } => at.iter().map(|p| p.fails.clone()).chain(step.then(|| b(false))).collect(),
+            N::And(ns) | N::Or(ns) => {
+                let conj = matches!(self, N::And(_));
+                let (mut all, mut before) = (vec![b(false); last + 1], vec![b(true); last + 1]);
+                for n in ns {
+                    for (i, f) in n.fails(last).into_iter().enumerate() {
+                        all[i] = or([all[i].clone(), and([before[i].clone(), f])]);
+                        let go_on = match n {
+                            N::Fixed(x) => if conj { x.clone() } else { not(x) },
+                            N::Atom { at, .. } => at.get(i).map_or(b(true), |p| if conj { p.maybe.clone() } else { p.maybe_not.clone() }),
+                            _ => continue,
+                        };
+                        before[i] = and([before[i].clone(), go_on]);
+                    }
+                }
+                all
+            }
+            N::Always(n) | N::Eventually(n) => until_end(n.fails(last), b(false), |x, y| or([x, y])),
+        }
+    }
+
     /// When this holds in each of the states from 0 to `last`, whatever comes after `last`.
     fn before(&self, last: usize, w: Which) -> Vec<Bool> {
         match self {
@@ -382,10 +413,10 @@ impl Part {
     /// What `body`, or its negation, says about the state `cur` and the step to `next`.
     fn new(e: &mut Engine, body: &E, env: &Env, neg: bool, cur: &State, next: State) -> Res<Part> {
         let old = (std::mem::replace(&mut e.cur, cur.clone()), std::mem::replace(&mut e.next, next));
-        let r = e.watch(|e| e.judge(body, env, neg));
+        let r = e.watch(|e| e.holds(body, env, neg, true)).and_then(|h| Ok((h, e.fails(body, env)?.maybe())));
         (e.cur, e.next) = old;
-        let holds = r?;
-        Ok(Part { sure: holds.really(), maybe: holds.maybe() })
+        let (holds, fails) = r?;
+        Ok(Part { sure: holds.really(), maybe: or([holds.maybe(), fails.clone()]), maybe_not: not(&holds.surely()), fails })
     }
 
     fn get(&self, w: Which) -> Bool {
@@ -430,6 +461,11 @@ impl Search {
     /// Does something still have to happen after `last` steps, as for an `<>P` without P so far? Only a loop could show that it never does.
     pub fn open(&self, last: usize) -> Bool {
         self.negation.pending(last, false).swap_remove(0)
+    }
+
+    /// An `assert` fails in one of the states so far, or can fail for a value that TLA+ does not specify.
+    pub fn fails(&self, last: usize) -> Bool {
+        self.negation.fails(last).swap_remove(0)
     }
 
     /// The property is violated in `last` steps, whatever comes after them.
