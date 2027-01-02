@@ -45,13 +45,13 @@ pub const ALL: &[Mutant] = &[
         new: "Some(_) => (),",
     },
     Mutant {
-        name: "OVERRIDE_N has another type than the definition N",
-        old: "(None, Some(i)) => type_of(&m.defs[i]).fits(type_of(&d)),",
-        new: "(None, Some(_)) => true,",
+        name: "OVERRIDE_N has a type that does not fit where N is used",
+        old: "places.iter().all(|ty| d.ty.result().fits(ty.result()))",
+        new: "places.is_empty() || true",
     },
     Mutant {
-        name: "OVERRIDE_N needs the same names for type variables as N",
-        old: "(None, Some(i)) => type_of(&m.defs[i]).fits(type_of(&d)),",
-        new: "(None, Some(i)) => type_of(&m.defs[i]) == type_of(&d),",
+        name: "OVERRIDE_N needs the same type as the places that use N",
+        old: "places.iter().all(|ty| d.ty.result().fits(ty.result()))",
+        new: "places.iter().all(|ty| d.ty.result() == ty.result())",
     },
 ];

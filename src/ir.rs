@@ -59,9 +59,17 @@ pub enum Ty {
 }
 
 impl Ty {
-    /// Can both be the same type, for some types in place of their variables?
-    pub fn fits(&self, other: &Ty) -> bool {
-        self.matches(other, &mut HashMap::new()) || other.matches(self, &mut HashMap::new())
+    /// Can something of this type be used at a place with the type `place`?
+    pub fn fits(&self, place: &Ty) -> bool {
+        self.matches(place, &mut HashMap::new())
+    }
+
+    /// `x` and `x()` are the same.
+    pub fn result(&self) -> &Ty {
+        match self {
+            Ty::Oper(ps, r) if ps.is_empty() => r,
+            t => t,
+        }
     }
 
     /// Is it a type without anything that is not known, such as a type variable?
@@ -204,13 +212,8 @@ impl Def {
     /// The definition for a place where it has the type `ty`, if its own type has variables. If the types do not fit, this is
     /// `None`, and the variables stay. Then the spec is refused if a value of such a type is needed.
     pub fn instance(&self, ty: &Ty) -> Option<Rc<Def>> {
-        // `x` and `x()` are the same.
-        let result = |t: &Ty| match t {
-            Ty::Oper(ps, r) if ps.is_empty() => (**r).clone(),
-            t => t.clone(),
-        };
         let mut at = HashMap::new();
-        if self.ty.is_known() || !result(&self.ty).matches(&result(ty), &mut at) {
+        if self.ty.is_known() || !self.ty.result().matches(ty.result(), &mut at) {
             return None;
         }
         at.retain(|v, t| *t != Ty::Var(v.clone()));

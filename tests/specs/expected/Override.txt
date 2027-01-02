@@ -17,6 +17,8 @@
 255 OverrideTyped --length=1 --inv=Ok
 0 Override --length=1 --config=configs/override_same.cfg --inv=LimitOk
 12 Override --length=1 --config=configs/override_same.cfg --inv=NamesBad
+255 OverrideNarrow --length=1 --inv=Ok
+0 OverrideGeneric --length=1 --inv=OneOk
 0 OverrideGeneric --length=1 --inv=EmptyOk
 0 OverrideGeneric --length=1 --inv=SingleOk
 12 OverrideGeneric --length=1 --inv=SingleBad

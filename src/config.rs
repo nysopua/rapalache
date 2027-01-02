@@ -210,11 +210,16 @@ pub fn parse(text: &str) -> Res<Config> {
     }
 }
 
-/// The type of a definition without parameters
-fn type_of(d: &Def) -> &Ty {
-    match &d.ty {
-        Ty::Oper(ps, t) if ps.is_empty() => t,
-        t => t,
+/// The types of the places that use `n`
+fn uses<'a>(e: &'a Ex, n: &str, out: &mut Vec<&'a Ty>) {
+    match &e.k {
+        K::Name(m) if **m == *n => out.push(&e.ty),
+        K::Op(_, a) => a.iter().for_each(|x| uses(x, n, out)),
+        K::Let(ds, b) => {
+            ds.iter().for_each(|d| uses(&d.body, n, out));
+            uses(b, n, out);
+        }
+        _ => (),
     }
 }
 
@@ -277,13 +282,17 @@ pub fn overrides(m: &mut Module) -> Res<()> {
         if old.is_some_and(|i| m.defs[i].params.len() != d.params.len()) || (constant.is_some() && !d.params.is_empty()) {
             return input(format!("{} and {n} do not have the same number of parameters", d.name));
         }
-        let same = match (constant, old) {
-            (Some(ty), _) => ty == type_of(&d),
-            (None, Some(i)) => type_of(&m.defs[i]).fits(type_of(&d)),
+        let fits = match (constant, old) {
+            (Some(ty), _) => ty == d.ty.result(),
+            (None, Some(_)) => {
+                let mut places = vec![];
+                m.defs.iter().filter(|x| x.name != n).map(|x| &x.body).chain(&m.assumes).for_each(|x| uses(x, &n, &mut places));
+                places.iter().all(|ty| d.ty.result().fits(ty.result()))
+            }
             (None, None) => continue,
         };
-        if !same {
-            return input(format!("{} has another type than {n}", d.name));
+        if !fits {
+            return input(format!("{} has a type that does not fit where {n} is used", d.name));
         }
         if mentions(&d.body, &HashSet::from([n.clone()])) {
             return input(format!("{} uses {n}, which it replaces", d.name));
@@ -308,7 +317,7 @@ pub fn configure(c: &Config, m: &mut Module, cinit: Option<&str>) -> Res<Names> 
         let old = m.defs.iter().position(|d| *d.name == **n);
         let ty = match (constant, old) {
             (Some(t), _) => t.clone(),
-            (None, Some(i)) if m.defs[i].params.is_empty() => type_of(&m.defs[i]).clone(),
+            (None, Some(i)) if m.defs[i].params.is_empty() => m.defs[i].ty.result().clone(),
             (None, Some(_)) => return unsupported(format!("another definition for {n}, which has parameters, in the configuration file")),
             (None, None) => return input(format!("{n} in the configuration file is not a CONSTANT, and not a definition")),
         };
@@ -321,7 +330,7 @@ pub fn configure(c: &Config, m: &mut Module, cinit: Option<&str>) -> Res<Names> 
             Binding::Definition(d) => match m.defs.iter().find(|x| *x.name == **d) {
                 None => return input(format!("the configuration file replaces {n} by {d}, which is not a definition")),
                 Some(x) if !x.params.is_empty() => return input(format!("the configuration file replaces {n} by {d}, which has parameters")),
-                Some(x) if *type_of(x) != ty => return input(format!("the configuration file replaces {n} by {d}, which has another type")),
+                Some(x) if *x.ty.result() != ty => return input(format!("the configuration file replaces {n} by {d}, which has another type")),
                 Some(x) => op(ty.clone(), "OPER_APP", vec![mk(Ty::Oper(vec![], Rc::new(ty.clone())), K::Name(x.name.clone()))]),
             },
         };

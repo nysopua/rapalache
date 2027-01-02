@@ -12,6 +12,13 @@ Single(a) == {a}
 OVERRIDE_Single(b) == {b, b}
 Same(s) == s
 OVERRIDE_Same(s) == s \union {1}
+Unused == 1
+OVERRIDE_Unused == "a"
+\* @type: (a) => Bool;
+One(i) == i = i
+\* @type: (Int) => Bool;
+OVERRIDE_One(i) == i = 1
+OneOk == ~One(2)
 EmptyOk == S = {}
 SingleOk == Single(1) = {1} /\ Single("a") = {"a"}
 SingleBad == Single(1) = {2}
