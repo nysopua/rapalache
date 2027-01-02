@@ -279,7 +279,7 @@ pub fn overrides(m: &mut Module) -> Res<()> {
         }
         let same = match (constant, old) {
             (Some(ty), _) => ty == type_of(&d),
-            (None, Some(i)) => m.defs[i].ty == d.ty,
+            (None, Some(i)) => type_of(&m.defs[i]).fits(type_of(&d)),
             (None, None) => continue,
         };
         if !same {

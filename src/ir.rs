@@ -59,6 +59,11 @@ pub enum Ty {
 }
 
 impl Ty {
+    /// Can both be the same type, for some types in place of their variables?
+    pub fn fits(&self, other: &Ty) -> bool {
+        self.matches(other, &mut HashMap::new()) || other.matches(self, &mut HashMap::new())
+    }
+
     /// Is it a type without anything that is not known, such as a type variable?
     pub fn is_known(&self) -> bool {
         match self {

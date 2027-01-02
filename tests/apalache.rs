@@ -54,7 +54,7 @@ fn same_results_as_apalache_for_quint() {
 /// Our own specs, for mistakes that the others do not notice.
 #[test]
 fn own_specs() {
-    compare("specs", 1078);
+    compare("specs", 1083);
 }
 
 /// An invariant I and the temporal property []I are the same. So the results of Apalache for the invariants above are also the

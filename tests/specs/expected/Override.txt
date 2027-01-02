@@ -17,6 +17,11 @@
 255 OverrideTyped --length=1 --inv=Ok
 0 Override --length=1 --config=configs/override_same.cfg --inv=LimitOk
 12 Override --length=1 --config=configs/override_same.cfg --inv=NamesBad
+0 OverrideGeneric --length=1 --inv=EmptyOk
+0 OverrideGeneric --length=1 --inv=SingleOk
+12 OverrideGeneric --length=1 --inv=SingleBad
+0 OverrideGeneric --length=1 --inv=SameOk
+12 OverrideGeneric --length=1 --inv=SameBad
 # The file has another value than OVERRIDE_Limit.
 255 Override --length=1 --config=configs/override_other.cfg --inv=LimitOk
 # The file has another definition than OVERRIDE_Step.

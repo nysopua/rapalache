@@ -46,7 +46,12 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "OVERRIDE_N has another type than the definition N",
-        old: "(None, Some(i)) => m.defs[i].ty == d.ty,",
+        old: "(None, Some(i)) => type_of(&m.defs[i]).fits(type_of(&d)),",
         new: "(None, Some(_)) => true,",
+    },
+    Mutant {
+        name: "OVERRIDE_N needs the same names for type variables as N",
+        old: "(None, Some(i)) => type_of(&m.defs[i]).fits(type_of(&d)),",
+        new: "(None, Some(i)) => type_of(&m.defs[i]) == type_of(&d),",
     },
 ];
