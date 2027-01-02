@@ -1,0 +1,10 @@
+# Apalache 0.62.3 and 0.63.0 report a deadlock at the start for each of them, and with --no-deadlock that there is no execution.
+# But in TLA+, x goes up in each step. The explicit search agrees for the random specs that showed these
+0 NotEmpty --length=3 --next=Powerset
+12 NotEmpty --length=3 --next=Powerset --inv=Small
+0 NotEmpty --length=3 --next=FunctionSet
+12 NotEmpty --length=3 --next=FunctionSet --inv=Small
+0 NotEmpty --length=3 --next=EmptyFunction
+12 NotEmpty --length=3 --next=EmptyFunction --inv=Small
+0 NotEmpty --length=3 --next=SamePair
+12 NotEmpty --length=3 --next=SamePair --inv=Small

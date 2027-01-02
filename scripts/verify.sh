@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Checks everything that can show a wrong answer of rapalache. Takes about two minutes after the first build.
-#   scripts/verify.sh [--count=N] [--seed=N] [--mutants] [--goals [--no-mutants]] [--apalache=path/to/apalache-mc]
+#   scripts/verify.sh [--count=N] [--seed=N] [--mutants] [--goals [--no-mutants]] [--apalache=path/to/apalache-mc] [--stlaplus=path/to/apalache-mc]
 # It gets Quint for the random specs in Quint, so it needs npm.
 #   --goals measures the goals in goals.json, the mutants among them. It also gets Apalache and the examples of Quint, so it needs git and Java.
+#   --stlaplus takes the port of Apalache without Java (https://github.com/vjeux/stlaplus). It is fast, so it tries more specs, but only the original decides:
+#   with --apalache as well, each spec with a difference is tried again there. Without it, a difference is an error.
 #   With --no-mutants, it leaves them to GitHub, which tries them for each pull request in less time.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-count=3000 seed=$RANDOM mutants= goals= apalache= without=()
+count=3000 seed=$RANDOM mutants= goals= apalache= stlaplus= without=()
 for a in "$@"; do
   case $a in
     --count=*) count=${a#*=} ;;
@@ -15,6 +17,7 @@ for a in "$@"; do
     --goals) goals=1 ;;
     --no-mutants) without=(--no-mutants) ;;
     --apalache=*) apalache=${a#*=} ;;
+    --stlaplus=*) stlaplus=${a#*=} ;;
     *) echo "unknown option $a" >&2; exit 2 ;;
   esac
 done
@@ -83,6 +86,28 @@ fi
 if [ -n "$apalache" ]; then
   echo "== 40 random specs against Apalache"
   target/release/fuzz --count=40 --seed="$seed" --keep=target/fuzz --apalache="$apalache"
+fi
+if [ -n "$stlaplus" ]; then
+  echo "== 320 random specs against stlaplus"
+  code=0
+  found=$(target/release/fuzz --count=320 --seed="$seed" --keep=target/fuzz --apalache="$stlaplus") || code=$?
+  echo "$found"
+  # 1 is for differences. All else, such as a crash or too few answers, says that the run itself failed.
+  [ "$code" -le 1 ] || exit 1
+  if [ "$code" = 1 ]; then
+    if [ -z "$apalache" ]; then
+      echo "only the original Apalache decides: run this again with --seed=$seed --stlaplus=$stlaplus --apalache=path/to/apalache-mc" >&2
+      exit 1
+    fi
+    echo "== the specs with a difference against Apalache"
+    seeds=$(sed -n 's/^seed \([0-9]*\): .*/\1/p' <<< "$found") open=
+    for s in $seeds; do
+      # This also fails if the original has no answer.
+      target/release/fuzz --count=1 --seed="$s" --keep=target/fuzz --apalache="$apalache" || open="$open $s"
+    done
+    [ -n "$seeds" ] && [ -z "$open" ] || { echo "the original Apalache does not agree with rapalache, for the seeds$open" >&2; exit 1; }
+    echo "only stlaplus differs, for the seeds" $seeds
+  fi
 fi
 if [ -n "$mutants" ]; then
   echo "== mistakes on purpose"
