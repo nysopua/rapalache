@@ -185,6 +185,14 @@ impl Engine {
                 Ok(self.add(V::Fun(out)))
             }
             _ => {
+                // `settle` leaves these sets as they are, since they have many elements, or infinitely many.
+                if vs.iter().any(|v| !matches!(v, V::Set(_))) {
+                    let cs = cs.iter().map(|c| self.settle(*c)).collect::<Res<Vec<_>>>()?;
+                    if cs.iter().any(|c| !matches!(self.cell(*c), V::Set(_))) {
+                        return Ok(self.add(V::Any(cs.into_iter().zip(gs).collect())));
+                    }
+                    return self.merge(&gs, &cs);
+                }
                 let mut sets = vec![];
                 for c in &cs {
                     sets.push(self.elems(*c)?);

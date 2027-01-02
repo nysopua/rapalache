@@ -20,7 +20,7 @@ impl Engine {
         let mut sets = vec![];
         let mut size = 1usize;
         for p in args.chunks(2) {
-            let s = self.eval(&p[1], env)?;
+            let s = self.lazy(&p[1], env)?;
             let es = self.elems(s)?;
             size = size.saturating_mul(es.len());
             sets.push((p[0].as_name().unwrap().clone(), es));
@@ -42,6 +42,12 @@ impl Engine {
         go(self, &sets, env, t(true), f)
     }
 
+    /// The value of a definition, which can be used in several places.
+    fn named(&mut self, e: &E, env: &Env) -> Res<Id> {
+        let v = self.lazy(e, env)?;
+        if self.is_steady_set(v) { Ok(v) } else { self.settle(v) }
+    }
+
     pub(super) fn lookup(&mut self, n: &Rc<str>, env: &Env) -> Res<Id> {
         let mut e = env;
         while let Some(b) = e {
@@ -53,12 +59,10 @@ impl Engine {
                     }
                     Slot::Lazy(x, env, cache, ..) => {
                         if cache.get().is_none() {
-                            let r = self.watch(|e| e.eval(x, env))?;
+                            let r = self.keep(|e| e.named(x, env))?;
                             let _ = cache.set(r);
                         }
-                        let (id, v) = cache.get().unwrap().clone();
-                        self.note(v);
-                        Ok(id)
+                        Ok(self.reuse(cache.get().unwrap().clone()))
                     }
                 };
             }
@@ -71,6 +75,12 @@ impl Engine {
     }
 
     pub fn eval(&mut self, e: &E, env: &Env) -> Res<Id> {
+        let v = self.lazy(e, env)?;
+        self.settle(v)
+    }
+
+    /// `eval`, but a set stays as it was written. See `sets`.
+    pub(super) fn lazy(&mut self, e: &E, env: &Env) -> Res<Id> {
         let (o, a) = match &e.k {
             K::Name(n) => return self.lookup(n, env),
             K::Int(s) => {
@@ -89,23 +99,24 @@ impl Engine {
                 let (f, u) = (self.boolean(t(false)), self.boolean(t(true)));
                 return Ok(self.add_set([(f, t(true)), (u, t(true))]));
             }
-            K::Let(ds, b) => return self.eval(b, &bind_defs(env, ds)),
+            K::Let(ds, b) => return self.lazy(b, &bind_defs(env, ds)),
             K::Op(o, a) => (&**o, &a[..]),
         };
+        if let Some(s) = self.set_operator(o, a, env)? {
+            return Ok(s);
+        }
         Ok(match (o, a) {
             ("constant", [x]) => {
                 let key = Rc::as_ptr(e);
-                if let Some((_, id, v, cut)) = self.constants.get(&key).cloned() {
-                    self.note(v);
-                    self.cut.extend(cut);
-                    return Ok(id);
-                }
-                let before = self.cut.len();
-                let (id, v) = self.watch(|e| e.eval(x, &None))?;
-                let cut = self.cut[before..].to_vec();
-                self.constants.insert(key, (e.clone(), id, v.clone(), cut));
-                self.note(v);
-                id
+                let known = match self.constants.get(&key) {
+                    Some((_, known)) => known.clone(),
+                    None => {
+                        let known = self.keep(|e| e.named(x, &None))?;
+                        self.constants.insert(key, (e.clone(), known.clone()));
+                        known
+                    }
+                };
+                self.reuse(known)
             }
             ("PRIME", [x]) => {
                 let n = x.as_name().expect("the preprocessor moves primes to the variables");
@@ -135,12 +146,12 @@ impl Engine {
             ("IF_THEN_ELSE", [c, x, y]) if e.ty != Ty::Bool => {
                 let c = self.holds(c, env, false, false)?;
                 match c.as_bool() {
-                    Some(true) => return self.eval(x, env),
-                    Some(false) => return self.eval(y, env),
+                    Some(true) => return self.lazy(x, env),
+                    Some(false) => return self.lazy(y, env),
                     None => (),
                 }
-                let x = self.under(&c, |e| e.eval(x, env))?;
-                let y = self.under(&not(&c), |e| e.eval(y, env))?;
+                let x = self.under(&c, |e| e.lazy(x, env))?;
+                let y = self.under(&not(&c), |e| e.lazy(y, env))?;
                 self.merge(&[c.clone(), not(&c)], &[x, y])?
             }
             ("CASE" | "CASE_OTHER", _) if e.ty != Ty::Bool => {
@@ -242,10 +253,6 @@ impl Engine {
                     Ok(())
                 })?;
                 self.function(ps)?
-            }
-            ("FUN_SET", [d, r]) => {
-                let (d, r) = (self.eval(d, env)?, self.eval(r, env)?);
-                self.add(V::FunSet(d, r))
             }
             ("Apalache!SetAsFun", [s]) => {
                 let s = self.eval(s, env)?;
@@ -417,101 +424,6 @@ impl Engine {
                 }
                 self.add_set(es)
             }
-            ("SET_ENUM", _) => {
-                let es = a.iter().map(|x| Ok((self.eval(x, env)?, t(true)))).collect::<Res<Vec<_>>>()?;
-                self.add_set(es)
-            }
-            ("INT_RANGE", [x, y]) => {
-                let (x, y) = (self.integer(x, env)?, self.integer(y, env)?);
-                let es = self.interval(&x, &y)?;
-                self.add_set(es)
-            }
-            ("SET_UNION2", [x, y]) => {
-                let (x, y) = (self.eval(x, env)?, self.eval(y, env)?);
-                let es = self.elems(x)?.into_iter().chain(self.elems(y)?).collect::<Vec<_>>();
-                self.add_set(es)
-            }
-            ("SET_INTERSECT" | "SET_MINUS", [x, y]) => {
-                let (x, y) = if o == "SET_INTERSECT" && is_endless(x) { (y, x) } else { (x, y) };
-                // Each element looks at y again, and then something like a CHOOSE in it could have another value.
-                let whole = is_endless(y) && is_specified(y);
-                let (mut x, mut s) = (self.eval(x, env)?, if whole { None } else { Some(self.eval(y, env)?) });
-                if let (Some(s), "SET_INTERSECT", V::IntSet | V::NatSet | V::StrSet) = (&mut s, o, self.cell(x)) {
-                    std::mem::swap(&mut x, s);
-                }
-                let mut es = vec![];
-                for (c, g) in self.elems(x)? {
-                    let m = match s {
-                        Some(s) => self.member(c, s)?,
-                        None => self.under(&g, |e| e.member_of(c, y, env))?,
-                    };
-                    es.push((c, and([g, if o == "SET_MINUS" { not(&m) } else { m }])));
-                }
-                self.add_set(es)
-            }
-            ("SET_UNARY_UNION", [x]) => {
-                let x = self.eval(x, env)?;
-                let mut es = vec![];
-                for (s, g) in self.elems(x)? {
-                    for (c, h) in self.elems(s)? {
-                        es.push((c, and([g.clone(), h])));
-                    }
-                }
-                self.add_set(es)
-            }
-            ("SET_POWERSET", [x]) => {
-                let s = self.eval(x, env)?;
-                self.add(V::Pow(s))
-            }
-            ("SET_FILTER", [x, s, p]) => {
-                let s = self.eval(s, env)?;
-                let x = x.as_name().unwrap();
-                let mut es = vec![];
-                for (c, g) in self.elems(s)? {
-                    let h = self.under(&g, |e| e.holds(p, &bind(env, x, c), false, false))?;
-                    es.push((c, and([g, h])));
-                }
-                self.add_set(es)
-            }
-            ("SET_MAP", _) => {
-                let mut es = vec![];
-                self.product(&a[1..], env, &mut |this, env, g| {
-                    if g.as_bool() != Some(false) {
-                        es.push((this.under(&g, |e| e.eval(&a[0], env))?, g));
-                    }
-                    Ok(())
-                })?;
-                self.add_set(es)
-            }
-            ("SET_TIMES", _) | ("RECORD_SET", _) => {
-                let rec = o == "RECORD_SET";
-                let mut rows: Vec<(Vec<Id>, Bool)> = vec![(vec![], t(true))];
-                let sets: Vec<&E> = if rec { a.chunks(2).map(|p| &p[1]).collect() } else { a.iter().collect() };
-                for s in sets {
-                    let s = self.eval(s, env)?;
-                    let es = self.elems(s)?;
-                    small(rows.len().saturating_mul(es.len()))?;
-                    rows = rows
-                        .iter()
-                        .flat_map(|(r, g)| {
-                            es.iter().map(move |(e, h)| {
-                                (r.iter().copied().chain([*e]).collect(), and([g.clone(), h.clone()]))
-                            })
-                        })
-                        .collect();
-                }
-                let mut es = vec![];
-                for (r, g) in rows {
-                    let c = if rec {
-                        let names = a.chunks(2).map(|p| Ok(literal_name(&p[0])?.into())).collect::<Res<Vec<Rc<str>>>>()?;
-                        self.record(names.into_iter().zip(r).collect())
-                    } else {
-                        self.add(V::Tup(r))
-                    };
-                    es.push((c, g));
-                }
-                self.add_set(es)
-            }
             ("FiniteSets!Cardinality", [s]) => {
                 let s = self.eval(s, env)?;
                 let es = self.elems(s)?;
@@ -548,7 +460,7 @@ impl Engine {
                 let o_is_choose = o == "CHOOSE3";
                 let set = if o_is_choose {
                     let s = op(a[1].ty.clone(), "SET_FILTER", a.to_vec());
-                    self.eval(&s, env)?
+                    self.lazy(&s, env)?
                 } else {
                     self.eval(&a[0], env)?
                 };

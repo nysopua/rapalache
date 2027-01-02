@@ -1,4 +1,10 @@
-//! Sets: is a value in one, take one of its elements, go through all of them.
+//! Sets. A set is a value that can answer three questions: is `x` in it (`member`), take any one of its elements (`pick`), and go
+//! through all of them (`elems`). Only the last one needs a finite set. So a set stays as it was written, such as `V::Range` or
+//! `V::Where`, until something asks for all of its elements. It does not matter for the answers whether the spec writes a set where
+//! it is used, or gives it a name.
+//!
+//! `Engine::lazy` evaluates an expression and leaves a set like this. `Engine::eval` also lists the elements (see `settle`), so the sets
+//! inside of other values are `V::Set`, if they are finite.
 
 use super::*;
 
@@ -6,44 +12,42 @@ pub(super) const MAX_POWERSET: usize = 12;
 
 pub(super) const MAX_FUNCTIONS: usize = 5_000;
 
-/// Sets for which a choice or a membership test need not compute the set.
-pub(super) fn is_lazy(e: &E) -> bool {
-    let ops = ["INT_RANGE", "SET_POWERSET", "SET_TIMES", "RECORD_SET", "SET_UNION2", "SET_FILTER", "FUN_SET", "Sequences!Seq", "constant"];
-    match &e.k {
-        K::IntSet | K::NatSet => true,
-        K::Let(_, b) => is_lazy(b),
-        K::Op(o, a) if &**o == "SET_MAP" => a[1..].chunks(2).any(|p| is_lazy(&p[1])),
-        K::Op(o, a) if &**o == "SET_MINUS" => is_lazy(&a[0]),
-        K::Op(o, a) if &**o == "SET_INTERSECT" => a.iter().any(is_lazy),
-        K::Op(o, _) => ops.contains(&&**o),
-        _ => false,
-    }
+/// An expression with names for some values, which is evaluated later, in the state where it was written.
+pub struct Later {
+    names: Vec<Rc<str>>,
+    body: E,
+    env: Env,
+    cur: State,
+    next: State,
+    vague_next: HashMap<Rc<str>, Bool>,
 }
 
-/// Can the set be infinite, even if all that it reads is finite?
-pub(super) fn is_endless(e: &E) -> bool {
-    match &e.k {
-        K::IntSet | K::NatSet => true,
-        K::Op(o, a) => match &**o {
-            "SET_MINUS" => is_endless(&a[0]),
-            "SET_FILTER" => is_endless(&a[1]),
-            "SET_INTERSECT" => a.iter().all(is_endless),
-            "SET_UNION2" => a.iter().any(is_endless),
-            _ => false,
-        },
-        _ => false,
+/// Each `Later` is only equal to itself.
+#[derive(Clone)]
+pub struct Code(Rc<Later>);
+
+impl PartialEq for Code {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl Eq for Code {}
+impl std::hash::Hash for Code {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        Rc::as_ptr(&self.0).hash(h);
     }
 }
 
 /// Does TLA+ specify the value of `e`, so that two translations of it have the same one? This can say no too often.
-pub(super) fn is_specified(e: &E) -> bool {
+fn is_specified(e: &E) -> bool {
     match &e.k {
         K::Op(o, a) => {
             let ok = match &**o {
                 "FUN_APP" => matches!(a[0].ty, Ty::Tup(_) | Ty::Rec(_)),
                 "EQ" | "NE" | "AND" | "OR" | ANY | "NOT" | "LT" | "LE" | "GT" | "GE" | "PLUS" | "MINUS" | "UNARY_MINUS" | "SET_IN" | "SET_NOT_IN"
-                | "TUPLE" | "RECORD" | "SET_ENUM" | "SET_MAP" | "SET_FILTER" | "SET_TIMES" | "SET_UNION2" | "SET_MINUS" | "SET_INTERSECT"
-                | "RECORD_SET" | "FUN_SET" | "INT_RANGE" | "SET_POWERSET" | "Variants!Variant" | "constant" => true,
+                | "TUPLE" | "RECORD" | "SET_ENUM" | "SET_MAP" | "SET_FILTER" | "SET_TIMES" | "SET_UNION2" | "SET_UNARY_UNION" | "SET_MINUS" | "SET_INTERSECT"
+                | "RECORD_SET" | "FUN_SET" | "IF_THEN_ELSE" | "Sequences!Seq" | "MULT" | "EXISTS3" | "FORALL3" | "IMPLIES" | "EQUIV" | "DOMAIN" | "PRIME"
+                | "SUBSET_EQ" | "Sequences!Len" | "FiniteSets!Cardinality" | "FiniteSets!IsFiniteSet" | "LABEL" | "INT_RANGE" | "SET_POWERSET" | "Variants!Variant" | "constant" => true,
                 _ => false,
             };
             ok && a.iter().all(is_specified)
@@ -54,15 +58,242 @@ pub(super) fn is_specified(e: &E) -> bool {
 }
 
 impl Engine {
+    /// `{ x \in S: body }` and `{ body: x \in S, y \in T }`, for later
+    fn later(&self, names: Vec<Rc<str>>, body: &E, env: &Env) -> Code {
+        let (cur, next) = (self.cur.clone(), self.next.clone());
+        Code(Rc::new(Later { names, body: body.clone(), env: env.clone(), cur, next, vague_next: self.vague_next.clone() }))
+    }
+
+    /// Runs `f` with the body of `code` and its names for `xs`.
+    fn run<T>(&mut self, code: &Code, xs: &[Id], f: impl FnOnce(&mut Self, &E, &Env) -> Res<T>) -> Res<T> {
+        let Later { names, body, env, cur, next, vague_next } = &*code.0;
+        let env = names.iter().zip(xs).fold(env.clone(), |env, (n, x)| bind(&env, n, *x));
+        if self.cur == *cur && self.next == *next && self.vague_next == *vague_next {
+            return f(self, body, &env);
+        }
+        let now = (
+            std::mem::replace(&mut self.cur, cur.clone()),
+            std::mem::replace(&mut self.next, next.clone()),
+            std::mem::replace(&mut self.vague_next, vague_next.clone()),
+        );
+        let r = f(self, body, &env);
+        (self.cur, self.next, self.vague_next) = now;
+        r
+    }
+
+    fn test(&mut self, code: &Code, x: Id) -> Res<Bool> {
+        self.run(code, &[x], |this, p, env| this.holds(p, env, false, false))
+    }
+
+    /// A set that is only a part of the result, so that it is not always used.
+    fn part_of_set(&mut self, e: &E, env: &Env) -> Res<Id> {
+        let known = self.keep(|this| this.lazy(e, env))?;
+        Ok(if known.1.as_bool() == Some(false) && known.2.is_empty() { known.0 } else { self.add(V::Vague(known)) })
+    }
+
+    /// The operators whose result is a set. `None` for the others.
+    pub(super) fn set_operator(&mut self, o: &str, a: &[E], env: &Env) -> Res<Option<Id>> {
+        let v = match (o, a) {
+            ("SET_ENUM", _) => {
+                let es = a.iter().map(|x| Ok((self.eval(x, env)?, t(true)))).collect::<Res<Vec<_>>>()?;
+                return Ok(Some(self.add_set(es)));
+            }
+            ("INT_RANGE", [x, y]) => V::Range(self.integer(x, env)?, self.integer(y, env)?),
+            ("SET_POWERSET", [s]) => V::Pow(self.lazy(s, env)?),
+            ("FUN_SET", [d, r]) => V::FunSet(self.lazy(d, env)?, self.lazy(r, env)?),
+            ("Sequences!Seq", [s]) => V::Seqs(self.lazy(s, env)?),
+            ("SET_TIMES", _) => V::Tuples(a.iter().map(|s| self.lazy(s, env)).collect::<Res<_>>()?),
+            ("RECORD_SET", _) => {
+                let fields = a.chunks(2).map(|p| Ok((literal_name(&p[0])?.into(), self.lazy(&p[1], env)?)));
+                let mut fields = fields.collect::<Res<Vec<(Rc<str>, Id)>>>()?;
+                fields.sort_by(|a, b| a.0.cmp(&b.0));
+                V::Records(fields)
+            }
+            ("SET_UNION2", [x, y]) => V::Any(vec![(self.part_of_set(x, env)?, t(true)), (self.part_of_set(y, env)?, t(true))]),
+            ("SET_UNARY_UNION", [x]) => {
+                let x = self.lazy(x, env)?;
+                V::Any(self.elems(x)?)
+            }
+            ("SET_MINUS", [x, y]) => V::Minus(self.part_of_set(x, env)?, self.part_of_set(y, env)?),
+            ("SET_INTERSECT", [x, y]) => V::Both(self.part_of_set(x, env)?, self.part_of_set(y, env)?),
+            ("SET_FILTER", [x, s, p]) => V::Where(self.lazy(s, env)?, self.later(vec![x.as_name().unwrap().clone()], p, env)),
+            ("SET_MAP", [body, sets @ ..]) => {
+                let names = sets.chunks(2).map(|p| p[0].as_name().unwrap().clone()).collect();
+                V::Image(sets.chunks(2).map(|p| self.lazy(&p[1], env)).collect::<Res<_>>()?, self.later(names, body, env))
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(self.add(v)))
+    }
+
+    /// Does this set stay the same, if it is used more than once? Not if each use evaluates an expression again that TLA+ does not
+    /// specify, such as a CHOOSE. Such a set is listed before it gets a name or a place in another value.
+    pub(super) fn is_steady_set(&self, v: Id) -> bool {
+        let all = |ss: &[Id]| ss.iter().all(|s| self.is_steady_set(*s));
+        match self.cell(v) {
+            V::Pow(s) | V::Seqs(s) | V::Vague((s, ..)) => self.is_steady_set(*s),
+            V::FunSet(a, b) | V::Minus(a, b) | V::Both(a, b) => all(&[*a, *b]),
+            V::Tuples(ss) => all(ss),
+            V::Records(fs) => fs.iter().all(|f| self.is_steady_set(f.1)),
+            V::Any(ss) => ss.iter().all(|s| self.is_steady_set(s.0)),
+            V::Where(s, code) => self.is_steady_set(*s) && is_specified(&code.0.body),
+            V::Image(ss, code) => all(ss) && is_specified(&code.0.body),
+            _ => true,
+        }
+    }
+
+    /// Is this set surely finite, or surely infinite?
+    pub(super) fn is_finite(&self, set: Id) -> Option<bool> {
+        let all = |ss: &[Id]| ss.iter().all(|s| self.is_finite(*s) == Some(true)).then_some(true);
+        match self.cell(set) {
+            V::IntSet | V::NatSet | V::StrSet => Some(false),
+            V::Pow(s) => self.is_finite(*s),
+            V::Seqs(_) => None,
+            V::Minus(a, b) => match (self.is_finite(*a), self.is_finite(*b)) {
+                (Some(false), Some(true)) => Some(false),
+                (Some(true), _) => Some(true),
+                _ => None,
+            },
+            V::Both(a, b) => (self.is_finite(*a) == Some(true) || self.is_finite(*b) == Some(true)).then_some(true),
+            // A set that TLA+ does not specify can be infinite, whatever it is here.
+            V::Vague(..) => None,
+            V::Again(s) => self.is_finite(*s),
+            V::Where(s, _) => self.is_finite(*s).filter(|f| *f),
+            V::FunSet(d, r) => all(&[*d, *r]),
+            V::Tuples(ss) | V::Image(ss, _) => all(ss),
+            V::Records(fs) => all(&fs.iter().map(|f| f.1).collect::<Vec<_>>()),
+            V::Any(ss) => all(&ss.iter().map(|s| s.0).collect::<Vec<_>>()),
+            _ => Some(true),
+        }
+    }
+
+    /// At most how many elements does this set have? `None` if it is infinite, or has more than `list` allows.
+    fn size(&mut self, set: Id) -> Option<usize> {
+        let most = |n: Option<usize>, most: usize| n.filter(|n| *n <= most);
+        match self.cell(set).clone() {
+            V::Set(es) => Some(es.len()),
+            V::Range(lo, hi) => match (self.limits(&lo), self.limits(&hi)) {
+                (Some((Some(from), _)), Some((_, Some(to)))) => {
+                    most(usize::try_from(to.checked_sub(from)?.checked_add(1)?.max(0)).ok(), MAX_PRODUCT)
+                }
+                _ => Some(1),
+            },
+            V::Pow(s) => most(self.size(s), MAX_POWERSET).map(|n| 1 << n),
+            V::FunSet(d, r) => {
+                let (d, r) = (self.size(d)?, self.size(r)?);
+                most(r.checked_pow(d.try_into().ok()?), MAX_FUNCTIONS)
+            }
+            V::Tuples(ss) | V::Image(ss, _) => self.combined_size(&ss),
+            V::Records(fs) => self.combined_size(&fs.iter().map(|f| f.1).collect::<Vec<_>>()),
+            V::Any(ss) => ss.iter().try_fold(0usize, |n, s| n.checked_add(self.size(s.0)?)),
+            V::Both(a, b) => match (self.size(a), self.size(b)) {
+                (Some(m), Some(n)) => Some(m.max(n)),
+                (m, n) => m.or(n),
+            },
+            V::Vague((s, ..)) | V::Again(s) | V::Minus(s, _) | V::Where(s, _) => self.size(s),
+            _ => None,
+        }
+    }
+
+    fn combined_size(&mut self, sets: &[Id]) -> Option<usize> {
+        let n = sets.iter().try_fold(1usize, |n, s| n.checked_mul(self.size(*s)?));
+        n.filter(|n| *n <= MAX_PRODUCT)
+    }
+
+    /// Lists the elements of a set if they can be listed. A powerset and a set of functions stay, since they have many.
+    pub(super) fn settle(&mut self, v: Id) -> Res<Id> {
+        let s = self.list_finite(v)?;
+        Ok(if self.is_steady_set(s) { s } else { self.add(V::Again(s)) })
+    }
+
+    /// Runs `f` with the set `s` of `V::Again(s)`.
+    fn again<T>(&mut self, s: Id, f: impl FnOnce(&mut Self, Id) -> Res<T>) -> Res<T> {
+        let before = std::mem::replace(&mut self.guessed, false);
+        let (r, vague) = self.watch(|e| f(e, s))?;
+        let guessed = std::mem::replace(&mut self.guessed, before);
+        if guessed || vague.as_bool() != Some(false) {
+            return unsupported("a set that cannot be listed, with a condition or elements that TLA+ does not specify, if it has a name or is in another value");
+        }
+        Ok(r)
+    }
+
+    fn list_finite(&mut self, v: Id) -> Res<Id> {
+        match self.cell(v).clone() {
+            V::Range(..) | V::Tuples(_) | V::Records(_) | V::Minus(..) | V::Both(..) | V::Where(..) | V::Image(..)
+                if self.size(v).is_some() =>
+            {
+                self.expand(v)
+            }
+            V::Vague(known) => {
+                let s = self.reuse(known);
+                self.list_finite(s)
+            }
+            V::Any(ss) if self.size(v).is_some() => {
+                if ss.iter().any(|s| matches!(self.cell(s.0), V::Pow(_) | V::FunSet(..) | V::Any(_))) {
+                    let ss = ss.into_iter().map(|(s, g)| Ok((self.list_finite(s)?, g))).collect::<Res<Vec<_>>>()?;
+                    if ss.iter().any(|s| !matches!(self.cell(s.0), V::Set(_))) {
+                        return Ok(self.add(V::Any(ss)));
+                    }
+                }
+                self.expand(v)
+            }
+            V::Pow(s) => {
+                let s = self.list_finite(s)?;
+                Ok(self.add(V::Pow(s)))
+            }
+            V::FunSet(d, r) => {
+                let (d, r) = (self.list_finite(d)?, self.list_finite(r)?);
+                Ok(self.add(V::FunSet(d, r)))
+            }
+            _ => Ok(v),
+        }
+    }
+
     pub(super) fn subset(&mut self, a: Id, b: Id) -> Res<Bool> {
         if a == b {
             return Ok(t(true));
         }
-        let a = self.expand(a)?;
-        let V::Set(es) = self.cell(a).clone() else { unreachable!() };
+        match (self.cell(a).clone(), self.cell(b).clone()) {
+            (V::Again(s), _) => return self.again(s, |e, s| e.subset(s, b)),
+            (_, V::Again(s)) => return self.again(s, |e, s| e.subset(a, s)),
+            (V::Vague(known), _) => {
+                let s = self.reuse(known);
+                return self.subset(s, b);
+            }
+            (_, V::Vague(known)) => {
+                let s = self.reuse(known);
+                return self.subset(a, s);
+            }
+            (_, V::IntSet | V::StrSet) => return Ok(t(true)),
+            (V::IntSet, V::NatSet) => return Ok(t(false)),
+            (V::Pow(x), V::Pow(y)) => return self.subset(x, y),
+            (V::FunSet(d, r), V::FunSet(e, s)) if d == e => {
+                let none = self.elems(d)?.into_iter().map(|(_, g)| not(&g));
+                let none = and(none);
+                let all = self.subset(r, s)?;
+                return Ok(or([none, all]));
+            }
+            (V::Any(ss), _) => {
+                let mut c = vec![];
+                for (s, g) in ss {
+                    let all = self.under(&g, |e| e.subset(s, b))?;
+                    c.push(or([not(&g), all]));
+                }
+                return Ok(and(c));
+            }
+            // A part of an infinite set
+            (V::Minus(s, _) | V::Where(s, _), _) if self.is_finite(a) != Some(true) => {
+                let (all, vague) = self.watch(|e| e.subset(s, b))?;
+                if all.as_bool() == Some(true) {
+                    self.note(vague);
+                    return Ok(all);
+                }
+            }
+            _ => (),
+        }
         let mut c = vec![];
-        for (e, g) in es {
-            let m = self.member(e, b)?;
+        for (e, g) in self.elems(a)? {
+            let m = self.under(&g, |this| this.member(e, b))?;
             let x = or([not(&g), m]);
             if x.as_bool() == Some(false) {
                 return Ok(x);
@@ -73,6 +304,11 @@ impl Engine {
     }
 
     pub fn member(&mut self, x: Id, set: Id) -> Res<Bool> {
+        // If the elements are known already, they are as good.
+        let set = match self.cell(set) {
+            V::Where(..) | V::Image(..) if self.listed.contains_key(&set) => self.expand(set)?,
+            _ => set,
+        };
         Ok(match self.cell(set).clone() {
             V::Set(es) => {
                 // The cell itself, if its guard is true, needs no comparisons.
@@ -97,117 +333,109 @@ impl Engine {
                 }
                 and(c)
             }
+            V::Vague(known) => {
+                let s = self.reuse(known);
+                self.member(x, s)?
+            }
+            V::Again(s) => self.again(s, |e, s| e.member(x, s))?,
+            V::Seqs(s) => {
+                let (xs, n) = self.sequence(x)?;
+                let mut c = vec![];
+                for (i, x) in xs.into_iter().enumerate() {
+                    let m = self.member(x, s)?;
+                    c.push(or([not(&self.below(i, &n)), m]));
+                }
+                and(c)
+            }
+            V::Tuples(ss) => {
+                let V::Tup(xs) = self.cell(x).clone() else { return input("a set of tuples has only tuples") };
+                let mut c = vec![];
+                for (x, s) in xs.iter().zip(ss) {
+                    c.push(self.member(*x, s)?);
+                }
+                and(c)
+            }
+            V::Records(ss) => {
+                let V::Rec(fs) = self.cell(x).clone() else { return input("a set of records has only records") };
+                if fs.iter().map(|f| &f.0).ne(ss.iter().map(|s| &s.0)) {
+                    return unsupported("a record and a set of records with different fields");
+                }
+                let mut c = vec![];
+                for (f, s) in fs.iter().zip(ss) {
+                    c.push(self.member(f.1, s.1)?);
+                }
+                and(c)
+            }
             V::IntSet | V::StrSet => t(true),
             V::NatSet => match self.cell(x) {
                 V::I(i) => self.compare("GE", i, &Int::from_i64(0)),
                 _ => return input("Nat has only integers"),
             },
+            V::Range(lo, hi) => match self.cell(x) {
+                V::I(i) => and([self.compare("LE", &lo, i), self.compare("LE", i, &hi)]),
+                _ => return input("an interval has only integers"),
+            },
+            V::Any(ss) => {
+                let mut d = vec![];
+                for (s, g) in ss {
+                    let m = self.under(&g, |e| e.member(x, s))?;
+                    let m = and([g, m]);
+                    if m.as_bool() == Some(true) {
+                        return Ok(m);
+                    }
+                    d.push(m);
+                }
+                or(d)
+            }
+            V::Minus(a, b) | V::Both(a, b) => {
+                let m = self.member(x, a)?;
+                if m.as_bool() == Some(false) {
+                    return Ok(m);
+                }
+                let n = self.under(&m, |e| e.member(x, b))?;
+                and([m, if matches!(self.cell(set), V::Minus(..)) { not(&n) } else { n }])
+            }
+            V::Where(s, p) => {
+                let m = self.member(x, s)?;
+                if m.as_bool() == Some(false) {
+                    return Ok(m);
+                }
+                let p = self.under(&m, |e| e.test(&p, x))?;
+                and([m, p])
+            }
+            V::Image(..) => {
+                let s = self.expand(set)?;
+                self.member(x, s)?
+            }
             _ => return input(format!("{} is used as a set", self.kind(set))),
         })
     }
 
-    /// `x \in S`, where S need not be computed. This way, S can be infinite or large.
-    pub(super) fn member_of(&mut self, x: Id, set: &E, env: &Env) -> Res<Bool> {
-        if let K::Let(ds, b) = &set.k {
-            return self.member_of(x, b, &bind_defs(env, ds));
+    /// The set with all its elements listed.
+    pub(super) fn expand(&mut self, set: Id) -> Res<Id> {
+        if let V::Set(_) = self.cell(set) {
+            return Ok(set);
         }
-        match set.as_op() {
-            Some(("constant", [s])) if is_lazy(s) => return self.member_of(x, s, env),
-            Some(("FUN_SET", [d, r])) => {
-                if let V::Fun(ps) = self.cell(x).clone() {
-                    let d = self.eval(d, env)?;
-                    let own = self.add_set(ps.iter().map(|p| (p.0, p.2.clone())));
-                    let mut c = vec![self.equal(own, d)?];
-                    for (_, v, g) in ps {
-                        let m = self.member_of(v, r, env)?;
-                        c.push(or([not(&g), m]));
-                    }
-                    return Ok(and(c));
-                }
+        let known = match self.listed.get(&set) {
+            Some(known) => known.clone(),
+            None => {
+                let known = self.keep(|e| e.list(set))?;
+                self.listed.insert(set, known.clone());
+                known
             }
-            Some(("Sequences!Seq", [s])) => {
-                if let V::Seq(xs, n) = self.cell(x).clone() {
-                    let mut c = vec![];
-                    for (i, x) in xs.into_iter().enumerate() {
-                        let m = self.member_of(x, s, env)?;
-                        c.push(or([not(&self.below(i, &n)), m]));
-                    }
-                    return Ok(and(c));
-                }
-            }
-            Some(("INT_RANGE", [a, b])) => {
-                let (V::I(i), lo, hi) = (self.cell(x).clone(), self.integer(a, env)?, self.integer(b, env)?) else {
-                    return input("an interval has only integers");
-                };
-                return Ok(and([self.compare("LE", &lo, &i), self.compare("LE", &i, &hi)]));
-            }
-            Some(("SET_POWERSET", [s])) => {
-                let V::Set(es) = self.cell(x).clone() else { return Ok(self.eval(set, env).and_then(|s| self.member(x, s))?) };
-                let mut c = vec![];
-                for (e, g) in es {
-                    let m = self.member_of(e, s, env)?;
-                    c.push(or([not(&g), m]));
-                }
-                return Ok(and(c));
-            }
-            Some(("SET_TIMES", ss)) => {
-                if let V::Tup(xs) = self.cell(x).clone() {
-                    let mut c = vec![];
-                    for (x, s) in xs.iter().zip(ss) {
-                        c.push(self.member_of(*x, s, env)?);
-                    }
-                    return Ok(and(c));
-                }
-            }
-            Some(("RECORD_SET", a)) => {
-                if let V::Rec(fs) = self.cell(x).clone() {
-                    let mut c = vec![];
-                    for p in a.chunks(2) {
-                        let k = literal_name(&p[0])?;
-                        let Some(f) = fs.iter().find(|f| *f.0 == *k) else {
-                            return unsupported("a record and a set of records with different fields");
-                        };
-                        c.push(self.member_of(f.1, &p[1], env)?);
-                    }
-                    if fs.len() != a.len() / 2 {
-                        return unsupported("a record and a set of records with different fields");
-                    }
-                    return Ok(and(c));
-                }
-            }
-            Some(("SET_UNION2", [a, b])) => {
-                let (a, b) = (self.member_of(x, a, env)?, self.member_of(x, b, env)?);
-                return Ok(or([a, b]));
-            }
-            Some((o @ ("SET_MINUS" | "SET_INTERSECT"), [a, b])) => {
-                let m = self.member_of(x, a, env)?;
-                if m.as_bool() == Some(false) {
-                    return Ok(m);
-                }
-                let n = self.under(&m, |e| e.member_of(x, b, env))?;
-                return Ok(and([m, if o == "SET_MINUS" { not(&n) } else { n }]));
-            }
-            Some(("SET_FILTER", [v, s, p])) => {
-                let m = self.member_of(x, s, env)?;
-                if m.as_bool() == Some(false) {
-                    return Ok(m);
-                }
-                let p = self.under(&m, |e| e.holds(p, &bind(env, v.as_name().unwrap(), x), false, false))?;
-                return Ok(and([m, p]));
-            }
-            _ => (),
-        }
-        let s = self.eval(set, env)?;
-        self.member(x, s)
+        };
+        Ok(self.reuse(known))
     }
 
-    /// Turns a powerset into a set of its subsets, and leaves a finite set as it is.
-    pub(super) fn expand(&mut self, set: Id) -> Res<Id> {
-        match self.cell(set).clone() {
-            V::Set(_) => Ok(set),
+    fn list(&mut self, set: Id) -> Res<Id> {
+        let es = match self.cell(set).clone() {
+            V::Vague(known) => {
+                let s = self.reuse(known);
+                self.elems(s)?
+            }
+            V::Again(s) => self.again(s, |e, s| e.elems(s))?,
             V::Pow(s) => {
-                let s = self.expand(s)?;
-                let V::Set(es) = self.cell(s).clone() else { unreachable!() };
+                let es = self.elems(s)?;
                 if es.len() > MAX_POWERSET {
                     return unsupported(format!("the enumeration of SUBSET S for more than {MAX_POWERSET} possible elements"));
                 }
@@ -218,7 +446,7 @@ impl Engine {
                     let sub = self.add_set(ids.into_iter().map(|i| (i, t(true))));
                     subsets.push((sub, and(guards)));
                 }
-                Ok(self.add_set(subsets))
+                subsets
             }
             V::FunSet(d, r) => {
                 let (d, r) = (self.elems(d)?, self.elems(r)?);
@@ -244,11 +472,78 @@ impl Engine {
                 for (row, c) in rows {
                     es.push((self.function(row)?, c));
                 }
-                Ok(self.add_set(es))
+                es
             }
-            V::IntSet | V::NatSet | V::StrSet => unsupported("going through the elements of an infinite set"),
-            _ => input(format!("{} is used as a set", self.kind(set))),
+            V::Range(lo, hi) => self.interval(&lo, &hi)?,
+            V::Tuples(ss) => {
+                let rows = self.rows(&ss)?;
+                rows.into_iter().map(|(r, g)| (self.add(V::Tup(r)), g)).collect()
+            }
+            V::Records(fs) => {
+                let rows = self.rows(&fs.iter().map(|f| f.1).collect::<Vec<_>>())?;
+                let record = |r: Vec<Id>| V::Rec(fs.iter().map(|f| f.0.clone()).zip(r).collect());
+                rows.into_iter().map(|(r, g)| (self.add(record(r)), g)).collect()
+            }
+            V::Any(ss) => {
+                let mut es = vec![];
+                for (s, g) in ss {
+                    for (c, h) in self.under(&g, |e| e.elems(s))? {
+                        es.push((c, and([g.clone(), h])));
+                    }
+                }
+                es
+            }
+            V::Minus(a, b) => {
+                let mut es = vec![];
+                for (c, g) in self.elems(a)? {
+                    let m = self.under(&g, |e| e.member(c, b))?;
+                    es.push((c, and([g, not(&m)])));
+                }
+                es
+            }
+            V::Both(a, b) => {
+                let (a, b) = if self.size(a).is_some() { (a, b) } else { (b, a) };
+                let mut es = vec![];
+                for (c, g) in self.elems(a)? {
+                    let m = self.under(&g, |e| e.member(c, b))?;
+                    es.push((c, and([g, m])));
+                }
+                es
+            }
+            V::Where(s, p) => {
+                let mut es = vec![];
+                for (c, g) in self.elems(s)? {
+                    let h = self.under(&g, |e| e.test(&p, c))?;
+                    es.push((c, and([g, h])));
+                }
+                es
+            }
+            V::Image(ss, body) => {
+                let mut es = vec![];
+                for (xs, g) in self.rows(&ss)? {
+                    if g.as_bool() != Some(false) {
+                        let c = self.under(&g, |e| e.run(&body, &xs, |e, b, env| e.eval(b, env)))?;
+                        es.push((c, g));
+                    }
+                }
+                es
+            }
+            V::IntSet | V::NatSet | V::StrSet | V::Seqs(_) => return unsupported("going through the elements of an infinite set"),
+            _ => return input(format!("{} is used as a set", self.kind(set))),
+        };
+        Ok(self.add_set(es))
+    }
+
+    /// Each combination of possible elements
+    fn rows(&mut self, sets: &[Id]) -> Res<Vec<(Vec<Id>, Bool)>> {
+        let mut rows: Vec<(Vec<Id>, Bool)> = vec![(vec![], t(true))];
+        for s in sets {
+            let es = self.elems(*s)?;
+            small(rows.len().saturating_mul(es.len()))?;
+            let row = |r: &Vec<Id>, g: &Bool, (e, h): &(Id, Bool)| (r.iter().copied().chain([*e]).collect(), and([g.clone(), h.clone()]));
+            rows = rows.iter().flat_map(|(r, g)| es.iter().map(move |e| row(r, g, e))).collect();
         }
+        Ok(rows)
     }
 
     pub fn elems(&mut self, set: Id) -> Res<Vec<(Id, Bool)>> {
@@ -258,14 +553,40 @@ impl Engine {
         Ok(es)
     }
 
-    /// Takes some element of a set, and says when it is one: `None` if the set has no possible elements.
-    pub(super) fn pick_from(&mut self, set: Id) -> Res<Option<(Id, Bool)>> {
+    /// Any one element of a set, and the condition under which it is one. `None` if the set is empty.
+    pub fn pick(&mut self, set: &E, env: &Env) -> Res<Option<(Id, Bool)>> {
+        let s = self.lazy(set, env)?;
+        self.pick_from(s)
+    }
+
+    /// An element of each set
+    fn pick_each(&mut self, sets: &[Id]) -> Res<Option<(Vec<Id>, Bool)>> {
+        let (mut xs, mut gs) = (vec![], vec![]);
+        for s in sets {
+            let Some((x, g)) = self.pick_from(*s)? else { return Ok(None) };
+            xs.push(x);
+            gs.push(g);
+        }
+        Ok(Some((xs, and(gs))))
+    }
+
+    fn pick_from(&mut self, set: Id) -> Res<Option<(Id, Bool)>> {
         Ok(Some(match self.cell(set).clone() {
             V::IntSet => (self.add(V::I(Int::fresh_const("int"))), t(true)),
             V::NatSet => {
                 let i = self.fresh_int("nat", Known::Natural);
                 (self.add(V::I(i.clone())), i.ge(Int::from_i64(0)))
             }
+            V::Range(lo, hi) => {
+                let i = self.fresh_int("int", Known::Between(lo.clone(), hi.clone()));
+                let g = and([self.compare("LE", &lo, &i), self.compare("LE", &i, &hi)]);
+                (self.add(V::I(i)), g)
+            }
+            V::Vague(known) => {
+                let s = self.reuse(known);
+                return self.pick_from(s);
+            }
+            V::Again(s) => return self.again(s, |e, s| e.pick_from(s)),
             V::Pow(s) => {
                 let es = self.elems(s)?;
                 let sub = es.into_iter().map(|(e, g)| (e, and([g, Bool::fresh_const("sub")]))).collect::<Vec<_>>();
@@ -293,88 +614,54 @@ impl Engine {
                 }
                 (self.function(ps)?, and(gs))
             }
-            V::StrSet => return unsupported("a choice from STRING"),
-            _ => return input(format!("{} is used as a set", self.kind(set))),
-        }))
-    }
-
-    /// `pick_from` for an expression, so that the set can be infinite or large.
-    pub fn pick(&mut self, set: &E, env: &Env) -> Res<Option<(Id, Bool)>> {
-        if let K::Let(ds, b) = &set.k {
-            return self.pick(b, &bind_defs(env, ds));
-        }
-        if let Some((e, env)) = set.as_name().and_then(|n| definition(env, n)) {
-            if is_lazy(&e) && is_specified(&e) {
-                return self.pick(&e, &env);
+            V::Tuples(ss) => {
+                let Some((xs, g)) = self.pick_each(&ss)? else { return Ok(None) };
+                (self.add(V::Tup(xs)), g)
             }
-        }
-        match set.as_op() {
-            Some(("constant", [s])) if is_lazy(s) => self.pick(s, env),
-            // An element of { e: x \in S } is e for some x.
-            Some(("SET_MAP", a)) if is_lazy(set) => {
-                let (mut inner, mut gs) = (env.clone(), vec![]);
-                for p in a[1..].chunks(2) {
-                    let Some((x, g)) = self.pick(&p[1], env)? else { return Ok(None) };
-                    inner = bind(&inner, p[0].as_name().unwrap(), x);
-                    gs.push(g);
-                }
-                let g = and(gs);
-                Ok(Some((self.under(&g, |e| e.eval(&a[0], &inner))?, g)))
+            V::Records(fs) => {
+                let Some((xs, g)) = self.pick_each(&fs.iter().map(|f| f.1).collect::<Vec<_>>())? else { return Ok(None) };
+                (self.add(V::Rec(fs.into_iter().map(|f| f.0).zip(xs).collect())), g)
             }
-            Some(("FUN_SET", [d, r])) => {
-                let d = self.eval(d, env)?;
-                let (mut ps, mut gs) = (vec![], vec![]);
-                for (k, g) in self.elems(d)? {
-                    match self.pick(r, env)? {
-                        Some((v, h)) => {
-                            gs.push(or([not(&g), h]));
-                            ps.push((k, v, g));
-                        }
-                        None => gs.push(not(&g)),
+            V::Any(ss) if ss.iter().any(|s| !matches!(self.cell(s.0), V::Set(_))) => {
+                let (mut cells, mut gs) = (vec![], vec![]);
+                for (s, g) in ss {
+                    if let Some((x, h)) = self.under(&g, |e| e.pick_from(s))? {
+                        cells.push(x);
+                        gs.push(and([g, h]));
                     }
                 }
-                Ok(Some((self.function(ps)?, and(gs))))
-            }
-            Some(("INT_RANGE", [a, b])) => {
-                let (lo, hi) = (self.integer(a, env)?, self.integer(b, env)?);
-                let i = self.fresh_int("int", Known::Between(lo.clone(), hi.clone()));
-                let g = and([self.compare("LE", &lo, &i), self.compare("LE", &i, &hi)]);
-                Ok(Some((self.add(V::I(i)), g)))
-            }
-            Some(("SET_TIMES", ss)) => {
-                let (mut xs, mut gs) = (vec![], vec![]);
-                for s in ss {
-                    let Some((x, g)) = self.pick(s, env)? else { return Ok(None) };
-                    xs.push(x);
-                    gs.push(g);
+                if cells.is_empty() {
+                    return Ok(None);
                 }
-                Ok(Some((self.add(V::Tup(xs)), and(gs))))
+                let o = self.oracle(cells.len());
+                let c = self.merge(&o, &cells)?;
+                (c, or(o.iter().zip(gs).map(|(o, g)| and([o.clone(), g]))))
             }
-            Some(("RECORD_SET", a)) => {
-                let (mut xs, mut gs) = (vec![], vec![]);
-                for p in a.chunks(2) {
-                    let Some((x, g)) = self.pick(&p[1], env)? else { return Ok(None) };
-                    xs.push((literal_name(&p[0])?.into(), x));
-                    gs.push(g);
-                }
-                Ok(Some((self.record(xs), and(gs))))
+            V::Any(_) => {
+                let s = self.expand(set)?;
+                return self.pick_from(s);
             }
-            Some((o @ ("SET_MINUS" | "SET_INTERSECT"), [a, b])) if is_lazy(set) => {
+            V::Minus(a, b) | V::Both(a, b) => {
+                let minus = matches!(self.cell(set), V::Minus(..));
                 // Both orders are right, but the elements of an infinite set have no limits.
-                let (a, b) = if o == "SET_INTERSECT" && is_endless(a) { (b, a) } else { (a, b) };
-                let Some((x, g)) = self.pick(a, env)? else { return Ok(None) };
-                let m = self.under(&g, |e| e.member_of(x, b, env))?;
-                Ok(Some((x, and([g, if o == "SET_MINUS" { not(&m) } else { m }]))))
+                let (a, b) = if !minus && self.size(a).is_none() { (b, a) } else { (a, b) };
+                let Some((x, g)) = self.pick_from(a)? else { return Ok(None) };
+                let m = self.under(&g, |e| e.member(x, b))?;
+                (x, and([g, if minus { not(&m) } else { m }]))
             }
-            Some(("SET_FILTER", [v, s, p])) => {
-                let Some((x, g)) = self.pick(s, env)? else { return Ok(None) };
-                let p = self.under(&g, |e| e.holds(p, &bind(env, v.as_name().unwrap(), x), false, false))?;
-                Ok(Some((x, and([g, p]))))
+            V::Where(s, p) => {
+                let Some((x, g)) = self.pick_from(s)? else { return Ok(None) };
+                let p = self.under(&g, |e| e.test(&p, x))?;
+                (x, and([g, p]))
             }
-            _ => {
-                let s = self.eval(set, env)?;
-                self.pick_from(s)
+            // An element of { e: x \in S } is e for some x.
+            V::Image(ss, body) => {
+                let Some((xs, g)) = self.pick_each(&ss)? else { return Ok(None) };
+                (self.under(&g, |e| e.run(&body, &xs, |e, b, env| e.eval(b, env)))?, g)
             }
-        }
+            V::StrSet => return unsupported("a choice from STRING"),
+            V::Seqs(_) => return unsupported("a choice from Seq(S), which has sequences of each length"),
+            _ => return input(format!("{} is used as a set", self.kind(set))),
+        }))
     }
 }

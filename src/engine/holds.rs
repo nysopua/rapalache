@@ -104,7 +104,7 @@ impl Engine {
         let [x, s, rest @ ..] = sets else { return self.fails(body, env) };
         let mut all = vec![self.fails(s, env)?];
         if self.may_assert(body) || rest.iter().any(|x| self.may_assert(x)) {
-            let s = self.eval(s, env)?;
+            let s = self.lazy(s, env)?;
             for (c, g) in self.elems(s)? {
                 let f = self.fails_for(rest, body, &bind(env, x.as_name().unwrap(), c))?;
                 all.push(and([g, f]));
@@ -191,7 +191,7 @@ impl Engine {
                     return Ok(and([g, b]));
                 }
                 let exists = (o == "EXISTS3") != neg;
-                let s = self.eval(s, env)?;
+                let s = self.lazy(s, env)?;
                 let (mut r, mut vague) = (vec![], vec![]);
                 for (c, g) in self.elems(s)? {
                     self.spend(CHOICE)?;
@@ -223,22 +223,20 @@ impl Engine {
             }
             ("SET_IN" | "SET_NOT_IN", [x, s]) => {
                 let x = self.eval(x, env)?;
-                let r = self.member_of(x, s, env)?;
+                let s = self.lazy(s, env)?;
+                let r = self.member(x, s)?;
                 if o == "SET_NOT_IN" { not(&r) } else { r }
             }
             ("SET_SUBSET_EQ", [x, y]) => {
-                let x = self.eval(x, env)?;
-                let mut c = vec![];
-                for (e, g) in self.elems(x)? {
-                    let m = self.member_of(e, y, env)?;
-                    c.push(or([not(&g), m]));
-                }
-                and(c)
+                let (x, y) = (self.lazy(x, env)?, self.lazy(y, env)?);
+                self.subset(x, y)?
             }
             ("FiniteSets!IsFiniteSet", [x]) => {
-                let x = self.eval(x, env)?;
-                self.elems(x)?;
-                t(true)
+                let x = self.lazy(x, env)?;
+                match self.is_finite(x) {
+                    Some(b) => t(b),
+                    None => return unsupported("the question whether this set is finite"),
+                }
             }
             ("Apalache!Distinct", _) => {
                 let ids = a.iter().map(|x| self.eval(x, env)).collect::<Res<Vec<_>>>()?;

@@ -52,9 +52,8 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "only the first use of a LET is noted",
-        old: r#"                        let (id, v) = cache.get().unwrap().clone();
-                        self.note(v);"#,
-        new: r#"                        let (id, _) = cache.get().unwrap().clone();"#,
+        old: "Ok(self.reuse(cache.get().unwrap().clone()))",
+        new: "Ok(cache.get().unwrap().0)",
     },
     Mutant {
         name: "a condition on a vague next value is certain",
@@ -90,10 +89,5 @@ pub const ALL: &[Mutant] = &[
         name: "Quint: a reversed range",
         old: "self.note(not(&fine));",
         new: "let _ = fine;",
-    },
-    Mutant {
-        name: "the elements of a set without those of an infinite one",
-        old: "None => self.under(&g, |e| e.member_of(c, y, env))?,",
-        new: r#"None => t(o != "SET_MINUS"),"#,
     },
 ];

@@ -944,6 +944,24 @@ impl Run<'_> {
             V::IntSet => Value::Name("Int"),
             V::NatSet => Value::Name("Nat"),
             V::StrSet => Value::Name("STRING"),
+            V::Any(ss) => {
+                let on = ss.iter().filter(|(_, g)| truth(g)).map(|(s, _)| self.value(m, *s));
+                let mut all = vec![];
+                for s in on {
+                    match s {
+                        Value::Set(xs) => all.extend(xs),
+                        other if ss.len() == 1 => return other,
+                        _ => return Value::Name("a large set"),
+                    }
+                }
+                all.sort();
+                all.dedup();
+                Value::Set(all)
+            }
+            V::Vague((s, ..)) | V::Again(s) => self.value(m, *s),
+            V::Range(..) | V::Seqs(_) | V::Tuples(_) | V::Records(_) | V::Minus(..) | V::Both(..) | V::Where(..) | V::Image(..) => {
+                Value::Name("a set that is not listed")
+            }
         }
     }
 

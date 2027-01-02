@@ -70,7 +70,7 @@ Z3 of your system, or the one in the directory `Z3_LIBRARY_PATH_OVERRIDE`.
 | | |
 |---|---|
 | Values | Booleans, integers, strings, uninterpreted types, tuples, records, finite sets, functions (maps), sequences (lists), variants (sum types), nested in any way |
-| Sets | all operators of TLA+ on finite sets, `SUBSET`, `UNION`, `Cardinality`, `a..b`; `Int`, `Nat`, and sets such as `Nat \ {0}` where a witness or a membership test is enough |
+| Sets | all operators of TLA+ on finite sets, `SUBSET`, `UNION`, `Cardinality`, `a..b`; infinite sets and large ones, such as `Nat \ {0}`, `Seq(Int)`, `{i \in Int: i > x}`, `[a: Nat, b: Int]` and `(0..9000) \X (0..9000)`, where a witness or a membership test is enough |
 | Functions, sequences | `[x \in S \|-> e]`, `[S -> T]`, `EXCEPT`, `DOMAIN`, `SetAsFun`, the operators of `Sequences`, folds, `MkSeq`, `Repeat` |
 | Logic | quantifiers over sets, `CHOOSE`, `IF`, `CASE`, `LET`, operators with parameters, also with type variables, higher-order operators |
 | Actions | `x' = e`, `x' \in S`, `UNCHANGED`, disjunctions, quantifiers, `IF` and `CASE` over actions |
@@ -203,6 +203,10 @@ The original is the referee: expected results come from Apalache, never from rap
   that the variables can have, and refuses the spec if there are none, or if there are too many numbers between them.
 - Sets of functions can be expanded, up to 5000 functions.
 - Powersets can be compared, and stored in variables.
+- It does not matter for the answer whether a set is written where it is used, has a name, or is an argument or the value of a variable. So
+  `LET S == {i \in Int: i > x} IN 1 \in S` works, where Apalache only takes an infinite set in a few places. What needs each element, such as
+  `\E i \in Nat: P` in an invariant, is refused. So is such a set if it has a name and `CHOOSE` in its condition, since each use could take another value.
+- `IsFiniteSet(Nat)` is false. Apalache says that each set is finite.
 - For Quint, a false `assert` in a step is a violation, a false `assume` of another module is a mistake, and a place that is not there is refused.
   Apalache takes an `assert` for a condition of the step, never sees the `assume`, and lets `set` change nothing. See above.
 - A temporal property is also violated if the first steps break it whatever comes after them. Apalache needs a loop, so it

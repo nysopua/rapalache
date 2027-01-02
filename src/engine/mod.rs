@@ -32,7 +32,7 @@ pub use division::*;
 use eval::*;
 pub use holds::*;
 use numbers::*;
-use sets::*;
+pub use sets::Code;
 pub use terms::*;
 
 pub type Id = u32;
@@ -62,18 +62,43 @@ pub enum V {
     IntSet,
     NatSet,
     StrSet,
+    /// `a..b`. This one and those below are sets as they were written, see `sets`.
+    Range(Int, Int),
+    /// `Seq(S)`
+    Seqs(Id),
+    /// `S \X T`
+    Tuples(Vec<Id>),
+    /// `[a: S, b: T]`, sorted by name
+    Records(Vec<(Rc<str>, Id)>),
+    /// The union of the sets whose guards hold
+    Any(Vec<(Id, Bool)>),
+    /// A set that is vague, or adds to `cut`. This only matters where the set is used.
+    Vague(Kept),
+    /// This set, where each use evaluates something again that TLA+ may not specify. If it does not, the uses could differ, so they refuse it.
+    Again(Id),
+    /// `S \ T`
+    Minus(Id, Id),
+    /// `S \intersect T`
+    Both(Id, Id),
+    /// `{ x \in S: P }`
+    Where(Id, Code),
+    /// `{ e: x \in S, y \in T }`
+    Image(Vec<Id>, Code),
 }
 
 /// The values of the variables or the constants, by name.
 pub type State = HashMap<Rc<str>, Id>;
 
+/// A result for several uses: the value, when it is vague, and what it adds to `cut`. `Engine::reuse` says both again.
+type Kept = (Id, Bool, Vec<Bool>);
+
 enum Slot {
     /// With the condition under which it is vague
     Cell(Id, Bool),
     /// A LET definition, which is translated when it is first used.
-    /// With the result goes the condition under which it is vague (see `Engine::vague`). The others are for `Engine::fails` and
+    /// The others are for `Engine::fails` and
     /// `is_steady`.
-    Lazy(E, Env, OnceCell<(Id, Bool)>, OnceCell<Bool>, OnceCell<bool>),
+    Lazy(E, Env, OnceCell<Kept>, OnceCell<Bool>, OnceCell<bool>),
 }
 
 pub struct Bind {
@@ -143,7 +168,9 @@ pub struct Engine {
     /// With the condition under which TLA+ leaves the choice open
     as_fun: HashMap<Id, (Id, Bool)>,
     /// Definitions that are the same in all states, by their address. The expression is kept, so the address stays its own.
-    constants: HashMap<*const Ex, (E, Id, Bool, Vec<Bool>)>,
+    constants: HashMap<*const Ex, (E, Kept)>,
+    /// The elements of sets that were written in another way
+    listed: HashMap<Id, Kept>,
     pub strings: Vec<String>,
     /// The variant types of the spec, for values whose own type is not known.
     pub variants: Vec<Ty>,
@@ -208,20 +235,35 @@ impl Engine {
         Ok((r?, vague))
     }
 
+    /// The result of `f` for several uses. Each of them needs `reuse`.
+    fn keep(&mut self, f: impl FnOnce(&mut Self) -> Res<Id>) -> Res<Kept> {
+        let before = self.cut.len();
+        let (id, vague) = self.watch(f)?;
+        Ok((id, vague, self.cut.split_off(before)))
+    }
+
+    fn reuse(&mut self, (id, vague, cut): Kept) -> Id {
+        self.note(vague);
+        self.cut.extend(cut);
+        id
+    }
+
     /// `watch` with `strict`, so that it also notes numbers that TLA+ does not specify. It computes everything again, because what
     /// is known from before does not say this.
     pub fn watch_strictly<T>(&mut self, f: impl FnOnce(&mut Self) -> Res<T>) -> Res<(T, Bool)> {
-        let known = (std::mem::take(&mut self.constants), std::mem::take(&mut self.apps), std::mem::take(&mut self.as_fun));
+        let (constants, listed) = (std::mem::take(&mut self.constants), std::mem::take(&mut self.listed));
+        let (apps, as_fun) = (std::mem::take(&mut self.apps), std::mem::take(&mut self.as_fun));
         let (strict, guessed) = (std::mem::replace(&mut self.strict, true), self.guessed);
         let r = self.watch(f);
         (self.strict, self.guessed) = (strict, guessed);
-        (self.constants, self.apps, self.as_fun) = known;
+        (self.constants, self.listed, self.apps, self.as_fun) = (constants, listed, apps, as_fun);
         r
     }
 
     /// For a change of `trust`, since what was vague about a constant depends on it.
     pub fn forget_constants(&mut self) {
         self.constants.clear();
+        self.listed.clear();
     }
 
     pub fn start_watch(&mut self) -> Vec<Bool> {
@@ -312,7 +354,8 @@ impl Engine {
             V::Variant(..) => "a variant",
             V::Pow(_) => "a powerset",
             V::FunSet(..) => "a set of functions",
-            V::IntSet | V::NatSet | V::StrSet => "an infinite set",
+            V::IntSet | V::NatSet | V::StrSet | V::Seqs(_) => "an infinite set",
+            V::Range(..) | V::Tuples(_) | V::Records(_) | V::Any(_) | V::Vague(..) | V::Again(_) | V::Minus(..) | V::Both(..) | V::Where(..) | V::Image(..) => "a set",
         }
     }
 
@@ -363,7 +406,17 @@ impl Engine {
             }
             V::Pow(s) => V::Pow(self.freeze(s, memo)),
             V::FunSet(d, r) => V::FunSet(self.freeze(d, memo), self.freeze(r, memo)),
-            v => v,
+            V::Range(a, b) => V::Range(self.freeze_int(a), self.freeze_int(b)),
+            V::Seqs(s) => V::Seqs(self.freeze(s, memo)),
+            V::Tuples(ss) => V::Tuples(ss.into_iter().map(|s| self.freeze(s, memo)).collect()),
+            V::Records(fs) => V::Records(fs.into_iter().map(|(n, s)| (n, self.freeze(s, memo))).collect()),
+            V::Any(ss) => V::Any(ss.into_iter().map(|(s, g)| (self.freeze(s, memo), self.freeze_bool(g))).collect()),
+            V::Again(s) => V::Again(self.freeze(s, memo)),
+            V::Vague((s, v, cut)) => V::Vague((self.freeze(s, memo), self.freeze_bool(v), cut.into_iter().map(|c| self.freeze_bool(c)).collect())),
+            V::Minus(a, b) => V::Minus(self.freeze(a, memo), self.freeze(b, memo)),
+            V::Both(a, b) => V::Both(self.freeze(a, memo), self.freeze(b, memo)),
+            // `Later` has its own state.
+            v @ (V::IntSet | V::NatSet | V::StrSet | V::Where(..) | V::Image(..)) => v,
         };
         let r = self.add(v);
         memo.insert(id, r);

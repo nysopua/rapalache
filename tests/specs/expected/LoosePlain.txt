@@ -1,0 +1,9 @@
+12 LoosePlain --length=2 --inv=EqualBad
+12 LoosePlain --length=2 --inv=EqualBad2
+12 LoosePlain --length=2 --inv=InBad
+12 LoosePlain --length=2 --inv=RecordBad
+12 LoosePlain --length=1 --next=Guard --inv=SevenBad
+12 LoosePlain --length=2 --next=Keep --inv=OneBad
+0 LoosePlain --length=2 --next=Keep --inv=OneOk
+12 LoosePlain --length=2 --next=KeepUsed --inv=OneBad
+0 LoosePlain --length=2 --next=KeepUsed --inv=OneOk

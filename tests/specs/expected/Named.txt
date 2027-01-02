@@ -1,0 +1,66 @@
+# Apalache stops at most of these sets, so these results come from it for `NamedPlain`, which has conditions in their place.
+12 Named --length=2 --inv=ArgBad
+0 Named --length=2 --inv=ArgOk
+12 Named --length=2 --inv=BigBad
+0 Named --length=2 --inv=BigOk
+12 Named --length=2 --inv=EqualBad
+0 Named --length=2 --inv=EqualOk
+12 Named --length=2 --inv=FiniteBad
+0 Named --length=2 --inv=FiniteOk
+12 Named --length=2 --inv=FunBad
+0 Named --length=2 --inv=FunEmptyOk
+0 Named --length=2 --inv=FunOk
+12 Named --length=2 --inv=IfBad
+0 Named --length=2 --inv=IfOk
+12 Named --length=2 --inv=NestedBad
+12 Named --length=2 --inv=PowBad
+0 Named --length=2 --inv=PowOk
+12 Named --length=2 --inv=RecBad
+0 Named --length=2 --inv=RecOk
+12 Named --length=2 --inv=SeqBad
+12 Named --length=2 --inv=SeqBad2
+0 Named --length=2 --inv=SeqOk
+12 Named --length=2 --inv=StepBad
+0 Named --length=2 --inv=StepOk
+12 Named --length=2 --inv=TupBad
+0 Named --length=2 --inv=TupOk
+12 Named --length=2 --inv=Union2Bad
+12 Named --length=2 --inv=UnionBad
+0 Named --length=2 --inv=UnionOk
+12 Named --length=2 --inv=VagueBad
+0 Named --length=2 --inv=VagueOk
+12 Named --length=2 --inv=WhereBad
+12 Named --length=2 --inv=WhereBad2
+0 Named --length=2 --inv=WhereOk
+12 Named --length=2 --inv=WithinBad
+12 Named --length=2 --inv=WithinBad2
+0 Named --length=2 --inv=WithinOk
+0 Named --length=1 --next=Take --inv=ArgBad
+12 Named --length=1 --next=Take --inv=IfBad
+0 Named --length=1 --next=Take --inv=Union2Bad
+0 Named --length=1 --next=Take --inv=WithinBad2
+12 Named --length=2 --next=TakeArg --inv=ArgOk
+12 Named --length=2 --next=TakeArg --inv=FiniteBad
+12 Named --length=2 --next=TakeArg --inv=UnionBad
+12 Named --length=2 --next=TakeArg --inv=WhereOk
+12 Named --length=2 --next=TakeIf --inv=ArgOk
+0 Named --length=2 --next=TakeIf --inv=BigBad
+12 Named --length=2 --next=TakeIf --inv=EqualBad
+12 Named --length=2 --next=TakeIf --inv=WhereBad2
+0 Named --length=2 --next=TakeRecord --inv=ArgBad
+0 Named --length=2 --next=TakeRecord --inv=RecBad
+0 Named --length=2 --next=TakeRecord --inv=SeqOk
+0 Named --length=2 --next=TakeRecord --inv=UnionBad
+0 Named --length=2 --next=TakeUnion --inv=ArgBad
+12 Named --length=2 --next=TakeUnion --inv=BigOk
+0 Named --length=2 --next=TakeUnion --inv=RecBad
+0 Named --length=2 --next=TakeUnion --inv=UnionOk
+0 Named --length=2 --inv=FunEmptyOk2
+0 Named --length=2 --next=TakeArg --inv=GuardOk
+12 Named --length=2 --next=TakeArg --inv=GuardBad
+# The CHOOSE can have another value for each element, in Apalache too.
+12 Named --length=2 --inv=OnceOk
+12 Named --length=2 --inv=OnceOk2
+# Each use of the set would compute the CHOOSE again.
+75 Named --length=2 --inv=OnceInfinite
+75 Named --length=2 --inv=OnceNested

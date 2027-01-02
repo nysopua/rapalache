@@ -1,6 +1,6 @@
 //! Puts mistakes into a copy of the code, one at a time, and checks that the tests or the random specs notice each.
 //!
-//! The mistakes are in `mistakes`. `--only=WORD` tries only the mutants with this word in their name,
+//! The mistakes are in `mistakes`. `--only=WORD` tries only the mutants with this word in their name, or with this file, such as `engine/sets`,
 //! and `--part=2/8` the second of 8 parts, for several machines.
 //! `--random` leaves out the tests. Then it shows which mistakes the random specs would find without a test for each.
 //! `--quint=path/to/quint` also uses the random specs in Quint.
@@ -106,7 +106,7 @@ fn main() {
     let quint = options.iter().find_map(|a| a.strip_prefix("--quint=")).map(String::from);
     options.retain(|a| a != "--random" && !a.starts_with("--quint="));
     let chosen: Vec<(&str, &Mutant)> =
-        mistakes::all().filter(|(_, m)| only.iter().all(|o| m.name.contains(&o["--only=".len()..]))).skip(part - 1).step_by(of).collect();
+        mistakes::all().filter(|(file, m)| only.iter().map(|o| &o["--only=".len()..]).all(|o| m.name.contains(o) || *file == o)).skip(part - 1).step_by(of).collect();
     if chosen.is_empty() {
         eprintln!("no mutant has this word in its name");
         exit(2);
