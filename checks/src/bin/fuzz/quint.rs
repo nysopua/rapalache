@@ -771,7 +771,9 @@ impl Gen {
     /// A name that nothing around has. The same names come back in other places.
     fn fresh(&mut self, scope: &Scope) -> String {
         let skip = self.r.range(0, 1) as usize;
-        ('a'..='k').chain('p'..='r').map(String::from).filter(|n| scope.iter().all(|e| e.0 != *n)).nth(skip).expect("too deep")
+        let letters = || ('a'..='k').chain('p'..='r').map(String::from);
+        let more = (1..).flat_map(|i| letters().map(move |n| format!("{n}{i}")));
+        letters().chain(more).filter(|n| scope.iter().all(|e| e.0 != *n)).nth(skip).unwrap()
     }
 
     fn value_name(&mut self, t: T, scope: &Scope) -> Option<Q> {
@@ -1422,16 +1424,20 @@ fn compile(quint: &str, file: &Path, checks: &[Check]) {
     c.args((!props.is_empty()).then(|| format!("--temporal={props}"))).arg(file);
     let o = c.output().unwrap_or_else(|e| panic!("{quint}: {e}"));
     assert!(o.status.success(), "{}: {}", file.display(), tail(&o.stderr));
-    // Another run at the same time must not see half of it.
-    let part = file.with_extension(format!("{}.part", std::process::id()));
     let mut j: J = serde_json::from_slice(&o.stdout).unwrap();
     j.as_object_mut().unwrap().retain(|k, _| ["stage", "main", "errors", "modules", "types"].contains(&&**k));
     for m in j["modules"].as_array_mut().unwrap() {
         // All of them together, which only kept Quint from leaving them out
         m["declarations"].as_array_mut().unwrap().retain(|d| d["name"] != "q::inv" && d["name"] != "q::temporalProps");
     }
-    std::fs::write(&part, j.to_string()).unwrap();
-    std::fs::rename(part, out).unwrap();
+    store(&out, &j.to_string());
+}
+
+/// Another run at the same time can use the same files, so it must never see an empty one or a half of one.
+fn store(file: &Path, text: &str) {
+    let part = file.with_extension(format!("{}.part", std::process::id()));
+    std::fs::write(&part, text).unwrap();
+    std::fs::rename(part, file).unwrap();
 }
 
 const PER_FILE: usize = 20;
@@ -1443,7 +1449,7 @@ pub fn check(quint: &str, bin: &str, dir: &Path, seed: u64, keep: bool) -> (Vec<
     let mut h = DefaultHasher::new();
     text.hash(&mut h);
     let file = dir.join(format!("{seed}-{:016x}.qnt", h.finish()));
-    std::fs::write(&file, text).unwrap();
+    store(&file, &text);
     compile(quint, &file, &checks);
     let states = typed();
     let (mut kinds, mut bad) = (vec![], vec![]);
@@ -1572,4 +1578,37 @@ fn one(g: &Gen, c: &Check, bin: &str, json: &Path, states: &[State]) -> (String,
     };
     let goal = if !c.inductive.is_empty() { " by induction" } else { ["", " (observation)", " (temporal)"][c.goal as usize] };
     (format!("{why}{goal}"), bad)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two runs of `mutants` shared a file. One of them emptied it to write it again, while Quint read it for the other one.
+    #[test]
+    fn a_file_that_is_stored_again_is_never_empty() {
+        let file = std::env::temp_dir().join(format!("rapalache-store-{}.qnt", std::process::id()));
+        let text = "module main {}\n".repeat(1000);
+        store(&file, &text);
+        std::thread::scope(|s| {
+            let again = s.spawn(|| (0..2000).for_each(|_| store(&file, &text)));
+            while !again.is_finished() {
+                assert!(std::fs::read_to_string(&file).unwrap() == text, "half of the file");
+            }
+        });
+        std::fs::remove_file(file).unwrap();
+    }
+
+    /// Some specs have more names in one place than there are letters.
+    #[test]
+    fn names_never_run_out() {
+        let mut g = Gen::spec(1, 1).0;
+        let mut scope: Scope = vec![];
+        for _ in 0..100 {
+            let name = g.fresh(&scope);
+            scope.push((name, Kind::Hidden));
+        }
+        let names: BTreeSet<_> = scope.iter().map(|e| &e.0).collect();
+        assert!(names.len() == 100);
+    }
 }
