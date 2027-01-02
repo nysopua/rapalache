@@ -16,27 +16,17 @@ impl Engine {
             None => self.anything(ty)?,
         };
         if self.has_elements(r) {
-            self.note(when);
+            self.note(Doubt::missing(when));
         } else {
             self.guess(when);
         }
         Ok(r)
     }
 
-    /// A value is used that TLA+ does not specify if `when` holds, but that can be any of its type here.
-    pub(super) fn guess(&mut self, when: Bool) {
-        if when.as_bool() != Some(false) {
-            self.guessed = true;
-            if self.strict {
-                self.note(when);
-            }
-        }
-    }
-
     /// TLA+ does not say which arm a CASE takes if several guards hold, nor its value if none does and there is no OTHER.
     pub(super) fn arms(&mut self, guards: &[E], other: bool, env: &Env) -> Res<()> {
         self.guessed |= guards.len() > 1 || !other;
-        if self.strict {
+        if self.strict && !self.first_arm {
             let gs = guards.iter().map(|g| self.holds(g, env, false, false)).collect::<Res<Vec<_>>>()?;
             for (i, g) in gs.iter().enumerate() {
                 self.guess(and([g.clone(), or(gs[..i].iter().cloned())]));

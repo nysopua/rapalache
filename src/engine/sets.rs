@@ -19,7 +19,7 @@ pub struct Later {
     env: Env,
     cur: State,
     next: State,
-    vague_next: HashMap<Rc<str>, Bool>,
+    vague_next: HashMap<Rc<str>, Doubt>,
 }
 
 /// Each `Later` is only equal to itself.
@@ -87,8 +87,8 @@ impl Engine {
 
     /// A set that is only a part of the result, so that it is not always used.
     fn part_of_set(&mut self, e: &E, env: &Env) -> Res<Id> {
-        let known = self.keep(|this| this.lazy(e, env))?;
-        Ok(if known.1.as_bool() == Some(false) && known.2.is_empty() { known.0 } else { self.add(V::Vague(known)) })
+        let known = self.watch(|this| this.lazy(e, env))?;
+        Ok(if known.doubt().is_none() { *known.peek() } else { self.add(V::Vague(known)) })
     }
 
     /// The operators whose result is a set. `None` for the others.
@@ -131,7 +131,8 @@ impl Engine {
     pub(super) fn is_steady_set(&self, v: Id) -> bool {
         let all = |ss: &[Id]| ss.iter().all(|s| self.is_steady_set(*s));
         match self.cell(v) {
-            V::Pow(s) | V::Seqs(s) | V::Vague((s, ..)) => self.is_steady_set(*s),
+            V::Vague(v) => self.is_steady_set(*v.peek()),
+            V::Pow(s) | V::Seqs(s) => self.is_steady_set(*s),
             V::FunSet(a, b) | V::Minus(a, b) | V::Both(a, b) => all(&[*a, *b]),
             V::Tuples(ss) => all(ss),
             V::Records(fs) => fs.iter().all(|f| self.is_steady_set(f.1)),
@@ -190,7 +191,8 @@ impl Engine {
                 (Some(m), Some(n)) => Some(m.max(n)),
                 (m, n) => m.or(n),
             },
-            V::Vague((s, ..)) | V::Again(s) | V::Minus(s, _) | V::Where(s, _) => self.size(s),
+            V::Vague(v) => self.size(*v.peek()),
+            V::Again(s) | V::Minus(s, _) | V::Where(s, _) => self.size(s),
             _ => None,
         }
     }
@@ -209,12 +211,12 @@ impl Engine {
     /// Runs `f` with the set `s` of `V::Again(s)`.
     fn again<T>(&mut self, s: Id, f: impl FnOnce(&mut Self, Id) -> Res<T>) -> Res<T> {
         let before = std::mem::replace(&mut self.guessed, false);
-        let (r, vague) = self.watch(|e| f(e, s))?;
+        let r = self.watch(|e| f(e, s))?;
         let guessed = std::mem::replace(&mut self.guessed, before);
-        if guessed || vague.as_bool() != Some(false) {
+        if guessed || !r.doubt().is_none() {
             return unsupported("a set that cannot be listed, with a condition or elements that TLA+ does not specify, if it has a name or is in another value");
         }
-        Ok(r)
+        Ok(self.take(r))
     }
 
     fn list_finite(&mut self, v: Id) -> Res<Id> {
@@ -225,7 +227,7 @@ impl Engine {
                 self.expand(v)
             }
             V::Vague(known) => {
-                let s = self.reuse(known);
+                let s = self.take(known);
                 self.list_finite(s)
             }
             V::Any(ss) if self.size(v).is_some() => {
@@ -257,11 +259,11 @@ impl Engine {
             (V::Again(s), _) => return self.again(s, |e, s| e.subset(s, b)),
             (_, V::Again(s)) => return self.again(s, |e, s| e.subset(a, s)),
             (V::Vague(known), _) => {
-                let s = self.reuse(known);
+                let s = self.take(known);
                 return self.subset(s, b);
             }
             (_, V::Vague(known)) => {
-                let s = self.reuse(known);
+                let s = self.take(known);
                 return self.subset(a, s);
             }
             (_, V::IntSet | V::StrSet) => return Ok(t(true)),
@@ -283,10 +285,9 @@ impl Engine {
             }
             // A part of an infinite set
             (V::Minus(s, _) | V::Where(s, _), _) if self.is_finite(a) != Some(true) => {
-                let (all, vague) = self.watch(|e| e.subset(s, b))?;
-                if all.as_bool() == Some(true) {
-                    self.note(vague);
-                    return Ok(all);
+                let all = self.watch(|e| e.subset(s, b))?;
+                if all.peek().as_bool() == Some(true) {
+                    return Ok(self.take(all));
                 }
             }
             _ => (),
@@ -334,7 +335,7 @@ impl Engine {
                 and(c)
             }
             V::Vague(known) => {
-                let s = self.reuse(known);
+                let s = self.take(known);
                 self.member(x, s)?
             }
             V::Again(s) => self.again(s, |e, s| e.member(x, s))?,
@@ -419,18 +420,18 @@ impl Engine {
         let known = match self.listed.get(&set) {
             Some(known) => known.clone(),
             None => {
-                let known = self.keep(|e| e.list(set))?;
+                let known = self.watch(|e| e.list(set))?;
                 self.listed.insert(set, known.clone());
                 known
             }
         };
-        Ok(self.reuse(known))
+        Ok(self.take(known))
     }
 
     fn list(&mut self, set: Id) -> Res<Id> {
         let es = match self.cell(set).clone() {
             V::Vague(known) => {
-                let s = self.reuse(known);
+                let s = self.take(known);
                 self.elems(s)?
             }
             V::Again(s) => self.again(s, |e, s| e.elems(s))?,
@@ -583,7 +584,7 @@ impl Engine {
                 (self.add(V::I(i)), g)
             }
             V::Vague(known) => {
-                let s = self.reuse(known);
+                let s = self.take(known);
                 return self.pick_from(s);
             }
             V::Again(s) => return self.again(s, |e, s| e.pick_from(s)),

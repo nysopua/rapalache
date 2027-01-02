@@ -47,5 +47,7 @@ DomBad == Cardinality({f[i]: i \in DOMAIN f}) < 4
 AppBad == IF 1 \in DOMAIN f THEN Cardinality(R(1, f[1])) < 4 ELSE TRUE
 SumOk == ApaFoldSet(LAMBDA a, i: a + i, 0, R(1, x)) * 2 = x * (x + 1)
 SetLimitBad == \A i \in s: Cardinality(R(i, 3)) /= 8
+\* The elements do not matter for x = 1, and nothing limits them for other x.
+UnusedBad == (IF x = 1 THEN 0 ELSE Cardinality(R(f[9], f[9]))) = 1
 CountBad == s /= {9, 10}
 =============================================================================

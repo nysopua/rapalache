@@ -56,17 +56,15 @@ impl Engine {
             return Ok(t(false));
         }
         let key = (a.min(b), a.max(b));
-        if let Some(r) = self.eqs.get(&key) {
-            return Ok(r.clone());
-        }
-        let before = self.cut.len();
-        let (r, vague) = self.watch(|e| e.compare_cells(a, b))?;
-        // The next comparison has to say this again.
-        if vague.as_bool() == Some(false) && self.cut.len() == before {
-            self.eqs.insert(key, r.clone());
-        }
-        self.note(vague);
-        Ok(r)
+        let r = match self.eqs.get(&key) {
+            Some(r) => r.clone(),
+            None => {
+                let r = self.watch(|e| e.compare_cells(a, b))?;
+                self.eqs.insert(key, r.clone());
+                r
+            }
+        };
+        Ok(self.take(r))
     }
 
     fn compare_cells(&mut self, a: Id, b: Id) -> Res<Bool> {

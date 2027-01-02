@@ -98,7 +98,7 @@ An execution with the same view as a known violation is not looked at again, als
   as in `quint run`: in `all { x > 0, assert(x < 9) }`, the `assert` only matters for x > 0.
   In `any`, each part can be the first one. All parts of a value count, as in `(assert(x < 9) == true) or x < 100`.
   An `assert` inside of a fold, of `select`, or of an action that is an argument is refused.
-  In an invariant, the spec is refused if such an `assert` fails, also where the result does not depend on it.
+  In an invariant, a temporal property or an `assume`, the spec is refused if such an `assert` fails, also where the result does not depend on it.
   In an inductive invariant, it is a condition like any other.
 - `set` and `setBy` for a key that the map does not have, `replaceAt` and `slice` for a place that the list does not have, `tail` of an empty list, and
   `range(5, 2)`: if the result can depend on one of them, rapalache refuses the spec. To add a key to a map, use `put`.
@@ -146,6 +146,7 @@ earlier state, so that the steps between them can repeat forever. Six things to 
 - Fairness is not supported, neither here nor in Apalache. For Quint, `quint verify --backend tlc` supports it.
 - An `eventually` needs such a way back to be violated: without one, it could still happen later. If no execution of up to `--length` steps
   comes back to an earlier state, and something still has to happen in one of them, the result is "unsupported". Apalache says "no error" there.
+  The same holds if an execution only comes back with a value that TLA+ does not specify, such as `f[x]` for an x outside of the domain.
   A larger `--length` can help. A counter that only grows is a common reason, and then there is no way back at all.
   This also counts executions that end before the others do. To find them, rapalache goes through all choices of a step. If there are more than
   50000, fewer if each of them needs much work, or if they come from an infinite set and a condition reads them, the result is "unsupported", too.

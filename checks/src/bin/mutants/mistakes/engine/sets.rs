@@ -16,13 +16,14 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "two choices from a set that TLA+ does not specify",
-        old: "if guessed || vague.as_bool() != Some(false) {",
+        old: "if guessed || !r.doubt().is_none() {",
         new: "if false {",
     },
     Mutant {
         name: "a CHOOSE in a set with a name is the same each time",
-        old: "if guessed || vague",
-        new: "let _ = guessed;\n        if vague",
+        old: "if guessed || !r",
+        new: r#"let _ = guessed;
+        if !r"#,
     },
     Mutant {
         name: "each set with a name can be used again",
@@ -52,7 +53,7 @@ pub const ALL: &[Mutant] = &[
     Mutant {
         name: "a set that TLA+ does not specify is finite",
         old: "V::Vague(..) => None,",
-        new: "V::Vague((s, ..)) => self.is_finite(*s),",
+        new: "V::Vague(s) => self.is_finite(*s.peek()),",
     },
     Mutant {
         name: "the elements of a set without those of an infinite one",
@@ -61,8 +62,8 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "a set forgets that it has no certain value",
-        old: "{ known.0 } else { self.add(V::Vague(known)) }",
-        new: "{ known.0 } else { known.0 }",
+        old: "{ *known.peek() } else { self.add(V::Vague(known)) }",
+        new: "{ *known.peek() } else { *known.peek() }",
     },
     Mutant {
         name: "x \\in { y \\in S: P } only looks at P",
@@ -102,6 +103,6 @@ pub const ALL: &[Mutant] = &[
     Mutant {
         name: "the elements of a large set say once what is not certain",
         old: "self.listed.insert(set, known.clone());",
-        new: "self.listed.insert(set, (known.0, t(false), vec![]));",
+        new: "self.listed.insert(set, Vague::new(known.peek().clone(), Doubt::none()));",
     },
 ];

@@ -5,6 +5,11 @@ use crate::mistakes::Mutant;
 #[rustfmt::skip]
 pub const ALL: &[Mutant] = &[
     Mutant {
+        name: "a part with a doubt ends the search for one that decides the result without it",
+        old: "let decided = b.as_bool() == Some(!conj) && v.is_none();",
+        new: "let decided = b.as_bool() == Some(!conj);",
+    },
+    Mutant {
         name: "a witness for FORALL",
         old: r#"if (o == "EXISTS3") != neg && witness {"#,
         new: "if witness {",
@@ -20,46 +25,50 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "Quint: an assert inside of a value",
-        old: "if !self.trust {\n                    self.note(not(&b));",
-        new: "if false {\n                    self.note(not(&b));",
+        old: r#"if !self.trust {
+                    self.note(Doubt"#,
+        new: r#"if false {
+                    self.note(Doubt"#,
     },
     Mutant {
         name: "Quint: an assert after a part that decides the result",
-        old: "all.push(and([before.clone(), f]));",
+        old: "all.push(Vague::and(vec![before.clone(), f]));",
         new: "all.push(f);",
     },
     Mutant {
+        name: "Quint: a condition with Gen decides with only one value of it",
+        old: "if has_gen(e) { unsupported(",
+        new: "if false { unsupported(",
+    },
+    Mutant {
+        name: "Quint: an assert for an element that is missing",
+        old: "all.push(Vague::new(t(false), doubt));",
+        new: "let _ = doubt;",
+    },
+    Mutant {
         name: "Quint: an assert for no element",
-        old: "all.push(and([g, f]));",
+        old: "all.push(Vague::and(vec![Vague::sure(g), f]));",
         new: "all.push(f); let _ = g;",
     },
     Mutant {
         name: "Quint: any in the order of its parts",
-        old: "return Ok(or([first, b]));\n            }\n            K::Op(o, a) => (&**o, &a[..]),",
-        new: "return Ok(or([first, b]));\n            }\n            K::Op(o, a) => (if &**o == ANY { \"OR\" } else { &**o }, &a[..]),",
+        old: "return Ok(Vague::or(vec![self.fails_first(ds, &env)?, self.fails(b, &env)?]));\n            }\n            K::Op(o, a) => (&**o, &a[..]),",
+        new: "return Ok(Vague::or(vec![self.fails_first(ds, &env)?, self.fails(b, &env)?]));\n            }\n            K::Op(o, a) => (if &**o == ANY { \"OR\" } else { &**o }, &a[..]),",
     },
     Mutant {
         name: "Quint: an assert in a part of a value",
-        old: r#"_ => Ok(or(a.iter().map(|x| self.fails(x, env)).collect::<Res<Vec<_>>>()?)),
-        }
-    }
-
-    /// `fails`"#,
-        new: r#"_ => Ok(t(false)),
-        }
-    }
-
-    /// `fails`"#,
+        old: r#"_ => self.fails_any(a, env),"#,
+        new: r#"_ => Ok(never()),"#,
     },
     Mutant {
         name: "Quint: an assert in a definition of an action",
         old: "let _ = known.set(self.fails(d, env)?);",
-        new: "let _ = (d, env); let _ = known.set(t(false));",
+        new: "let _ = (d, env); let _ = known.set(never());",
     },
     Mutant {
         name: "Quint: an assert in a constant",
         old: r#"("constant", [x]) => self.fails(x, &None),"#,
-        new: r#"("constant", [_]) => Ok(t(false)),"#,
+        new: r#"("constant", [_]) => Ok(never()),"#,
     },
     Mutant {
         name: "Quint: an assert in the body of a set",
@@ -68,18 +77,18 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "Quint: an assert in a part of if",
-        old: r#"Ok(or([f, and([g.clone(), x]), and([not(&g), y])]))"#,
-        new: r#"{ let _ = (g, x, y); Ok(f) }"#,
+        old: r#"Ok(Vague::or(vec![f, Vague::and(vec![yes, x]), Vague::and(vec![no, y])]))"#,
+        new: r#"{ let _ = (yes, no, x, y); Ok(f) }"#,
     },
     Mutant {
         name: "Quint: an assert in both parts of if",
-        old: r#"Ok(or([f, and([g.clone(), x]), and([not(&g), y])]))"#,
-        new: r#"{ let _ = g; Ok(or([f, x, y])) }"#,
+        old: r#"Ok(Vague::or(vec![f, Vague::and(vec![yes, x]), Vague::and(vec![no, y])]))"#,
+        new: r#"{ let _ = (yes, no); Ok(Vague::or(vec![f, x, y])) }"#,
     },
     Mutant {
         name: "Quint: an assert for another case of match",
-        old: r#"all.push(and([before.clone(), g.clone(), f]));"#,
-        new: r#"all.push(and([before.clone(), f]));"#,
+        old: "now.extend([guard.clone(), self.fails(&p[1], env)?]);",
+        new: "now.push(self.fails(&p[1], env)?);",
     },
     Mutant {
         name: "Quint: an assert inside of a fold",

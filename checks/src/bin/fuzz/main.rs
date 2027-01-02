@@ -259,7 +259,9 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
         result = format!("{kind} for one meaning: {got}");
     } else if got == "unsupported" || got == "unknown" {
         // All forms of a property that the random specs have are supported.
-        if got == "unsupported" && spec.prop.is_some() && want != Answer::Undecided {
+        // But this search gives Tail(<<>>) and SubSeq(s, -2, -1) the value of Apalache, where TLA+ specifies none.
+        let own_value = ["Sequences!Tail", "Sequences!SubSeq"].iter().any(|o| json.contains(o)) && String::from_utf8_lossy(&q.stderr).contains("only come back");
+        if got == "unsupported" && spec.prop.is_some() && want != Answer::Undecided && !own_value {
             bad = Some(format!("explicit search says {want:?}, rapalache refuses it: {}", tail(&q.stderr)));
         }
         result = match want {
@@ -310,8 +312,9 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
             let text = String::from_utf8_lossy(&q.stdout);
             // An `assert` can fail after them, which ends the search.
             let got = text.lines().filter(|l| l.ends_with(": Inv is violated")).count();
-            // The spec can have another form for an observation, so that only this search is refused.
-            let refused = q.status.code() == Some(75);
+            // The spec can have another form for an observation, so that only this search is refused. Or the others need a value that
+            // TLA+ does not specify, and Apalache has one for it.
+            let refused = q.status.code() == Some(75) || got < want && text.contains("There can be more errors, because the search was not complete. Unsupported");
             result += if refused { " + refused for a view" } else { " + counts for a view" };
             if !refused && (q.status.code() != Some(12) || got != want.min(MOST)) {
                 bad = Some(format!("there are {want} violations with another {view}, rapalache: {}", tail(&q.stdout)));

@@ -53,7 +53,7 @@ pub enum Outcome {
     Inductive,
     /// The text says what is violated.
     Violation(Trace, String),
-    /// Only with `Options::max_error`: what is violated, and why the search ended before it was complete, if it did.
+    /// Only with `Options::max_error`: what is violated, and why there can be more, if the search was not complete.
     Violations(Vec<(Trace, String)>, Option<String>),
     Deadlock(Trace),
     /// The last state satisfies the definition with this place in `Options::observe`. If no execution of up to `length` steps
@@ -103,10 +103,10 @@ impl Mistakes {
     fn count(&self) -> (usize, usize) {
         (self.failed.len(), self.vague.len())
     }
-    /// Those after the first ones only matter if the parts before them hold.
-    fn only_if(&mut self, (f, v): (usize, usize), before: &[Bool]) {
-        for x in self.failed[f..].iter_mut().chain(&mut self.vague[v..]) {
-            *x = and(before.iter().cloned().chain([x.clone()]));
+    /// Those after the first ones only matter if the parts before them hold. What fails has to be real, so `real` says when they really do.
+    fn only_if(&mut self, (f, v): (usize, usize), before: &[Bool], real: &[Bool]) {
+        for (xs, before) in [(&mut self.failed[f..], real), (&mut self.vague[v..], before)] {
+            xs.iter_mut().for_each(|x| *x = and(before.iter().cloned().chain([x.clone()])));
         }
     }
 }
@@ -134,10 +134,14 @@ struct Run<'a> {
     consts: Vec<Rc<str>>,
     /// Where the states depend on a value of which only a part is translated (see `Engine::note`), and where an invariant does.
     vague_states: Option<String>,
+    /// When the states so far are not possible, see `Doubt::unreal`
+    unreal: Vec<Bool>,
     vague_inv: Option<String>,
     /// This temporal property says that something happens at some time, no execution of up to `length` steps comes back to one
     /// of its states, and in one of them it is still open whether it happens. So nothing could show a violation.
     no_loop: Option<String>,
+    /// There is a loop, but maybe only with a value that TLA+ does not specify. `no_loop` and `way_back` say what follows if so.
+    vague_loop: bool,
     /// Is there an execution that comes back to an earlier state? Only known to be false after `find_open`.
     way_back: bool,
     /// See `check_once`.
@@ -470,11 +474,13 @@ fn check_once(m: &Spec, opt: &Options, assumed: bool, strict: bool, ends: bool) 
         solver.set_params(&p).map_err(|e| Error::Input(format!("Z3 refuses its parameters: {e:?}")))?;
         let mut r = Run {
             opt, assumed, e: Engine::default(), solver, path: vec![], vars: m.vars.clone(), consts: m.consts.clone(),
-            vague_states: None, vague_inv: None, no_loop: None, mistakes: None, way_back: true, ends, loops: vec![],
+            vague_states: None, unreal: vec![], vague_inv: None, no_loop: None, vague_loop: false, mistakes: None, way_back: true, ends, loops: vec![],
             view, found: vec![], seen: vec![], random, skipped: false, left_out: false,
         };
         r.e.variants = m.variants();
         r.e.strict = strict;
+        // A temporal property is checked with these arms, so it is enough that they lead to a loop.
+        r.e.first_arm = !props.is_empty();
         (r.e.asserted, r.e.eager) = (prep.asserted.clone(), prep.eager.clone());
         r.e.rounding = spec.ways.borrow().now;
         Ok(r)
@@ -510,33 +516,65 @@ fn check_once(m: &Spec, opt: &Options, assumed: bool, strict: bool, ends: bool) 
     }
     let mut r = start(view, None)?;
     let result = r.search(cinit, &assumes, &init, &next, &invs, &props);
-    if !r.found.is_empty() {
-        let why = match result {
-            Ok(Outcome::Violation(t, what)) => {
-                r.found.push((t, what));
-                None
-            }
-            Ok(Outcome::Unknown(w)) => Some(format!("Z3 gave up: {w}")),
-            Err(e) => Some(e.to_string()),
-            // A deadlock comes after the violations. As in Apalache, it is not reported then.
-            Ok(_) => None,
-        };
-        return Ok((Outcome::Violations(r.found, why), false));
-    }
     spec.ways.borrow_mut().others.extend(&r.e.other_rounding);
+    let mut found = std::mem::take(&mut r.found);
+    let rest = conclude(r, result, spec, opt, assumed, strict, ends);
+    if found.is_empty() {
+        return rest;
+    }
+    let why = match rest {
+        Ok((Outcome::Violation(t, what), _)) => {
+            found.push((t, what));
+            (found.len() < opt.max_error).then(|| "It ends at an error that is not about an invariant".into())
+        }
+        Ok((Outcome::Unknown(w), _)) => Some(format!("Z3 gave up: {w}")),
+        Err(e) => Some(e.to_string()),
+        // A deadlock comes after the violations. As in Apalache, it is not reported then.
+        Ok(_) => None,
+    };
+    Ok((Outcome::Violations(found, why), false))
+}
+
+/// What follows from the result of a search, after the violations that it has found already. The arguments are those of `check_once`.
+fn conclude(mut r: Run, result: Res<Outcome>, spec: &Spec, opt: &Options, assumed: bool, strict: bool, ends: bool) -> Res<(Outcome, bool)> {
     let result = r.judge(result)?;
-    if let Some(name) = r.no_loop {
-        return unsupported(format!(
+    if r.vague_loop {
+        // A loop is claimed to be there, as an observation is. So it has to be there without such a value.
+        let opt = Options { inv: vec![], quiet: true, ..opt.clone() };
+        match check_once(spec, &opt, assumed, true, false) {
+            Ok((Outcome::NoError, _)) => (r.vague_loop, r.no_loop, r.way_back) = (false, None, true),
+            Ok((Outcome::Unknown(w), guessed)) => return Ok((Outcome::Unknown(w), guessed)),
+            _ => (),
+        }
+    }
+    let no_loop = |name: &str| {
+        if r.vague_loop {
+            return unsupported(format!(
+                "a property that something happens at some time, if executions only come back to one of their states with a value that TLA+ \
+                 does not specify. So {name} was not checked for the other values. Such a value is f[x] for an x outside of the domain, \
+                 Head(<<>>), a division by 0, or a CHOOSE without a witness or with several of them. A condition before it helps, such as \
+                 x \\in DOMAIN f (in Quint: f.keys().contains(x))"
+            ));
+        }
+        unsupported(format!(
             "a property that something happens at some time, if no execution of up to {} steps comes back to one of its states. \
              So {name} was not checked. A larger --length can help, or fewer values for the variables",
             opt.length
-        ));
+        ))
+    };
+    if let Some(name) = &r.no_loop {
+        return no_loop(name);
     }
     if !ends && !r.way_back {
         // Only the longest executions were asked so far whether they leave a property open.
         let opt = Options { inv: vec![], quiet: true, ..opt.clone() };
-        if let (Outcome::Unknown(w), guessed) = check_once(spec, &opt, assumed, strict, true)? {
-            return Ok((Outcome::Unknown(w), guessed));
+        match check_once(spec, &opt, assumed, strict, true) {
+            Ok((Outcome::Unknown(w), guessed)) => return Ok((Outcome::Unknown(w), guessed)),
+            Ok(_) => (),
+            Err(Error::Unsupported(e)) if r.vague_loop => {
+                return unsupported(format!("{e}. Executions only come back to one of their states with a value that TLA+ does not specify"))
+            }
+            Err(e) => return Err(e),
         }
     }
     Ok((result, r.e.guessed))
@@ -616,15 +654,10 @@ impl Run<'_> {
             self.e.consts = self.join(all)?;
         }
         for a in assumes {
-            let (mut b, mut vague) = self.e.watch(|e| e.holds(a, &None, false, true))?;
-            if self.e.strict {
-                b = and([b, not(&std::mem::replace(&mut vague, Bool::from_bool(false)))]);
-            }
-            if let Err(o) = self.note(&vague, true, || "an ASSUME".into()) {
+            let b = self.e.watch(|e| e.judge(a, &None, false))?;
+            let (b, doubt) = self.settled(b).apart();
+            if let Err(o) = self.note_states(doubt, || "an ASSUME".into()) {
                 return Ok(o);
-            }
-            if self.vague_states.is_none() {
-                self.e.cut.clear();
             }
             self.assert(&b);
         }
@@ -674,6 +707,9 @@ impl Run<'_> {
             self.e.cur = s.clone();
             self.path.push(s);
             for p in &mut props {
+                if self.e.strict {
+                    break; // It only asks whether an execution has a loop.
+                }
                 if let Some(possible) = &possible {
                     p.extend(&mut self.e, &self.path)?;
                     match self.find_end(p, possible)? {
@@ -693,7 +729,13 @@ impl Run<'_> {
             // An execution with a loop can go around it until the last step, so it is enough to ask there.
             let (_, back) = self.loops()?;
             match self.ask(&back, None) {
-                Query::Yes(_) => (),
+                Query::Yes(_) if self.e.strict || !self.e.guessed => (),
+                // Maybe there is only one for some of the values that TLA+ does not specify. Then it is as if there were none.
+                Query::Yes(_) => {
+                    self.vague_loop = true;
+                    return Ok(self.find_open(&props)?.unwrap_or(Outcome::NoError));
+                }
+                Query::No if self.e.strict => return Ok(Outcome::TooShort(self.opt.length)),
                 Query::No => return Ok(self.find_open(&props)?.unwrap_or(Outcome::NoError)),
                 Query::Unknown(w) => return Ok(Outcome::Unknown(w)),
             }
@@ -703,7 +745,7 @@ impl Run<'_> {
 
     /// The result of `search`, unless it depends on values that are missing.
     fn judge(&mut self, result: Res<Outcome>) -> Res<Outcome> {
-        // A violation is real (see `Engine::cut`), but without one, there can be others that need the values that are missing.
+        // A violation is real (see `Doubt::unreal`), but without one, there can be others that need the values that are missing.
         let vague = match &result {
             Ok(Outcome::Violation(..) | Outcome::Violations(..) | Outcome::Observed(..) | Outcome::Unknown(_)) | Err(Error::Unsupported(_)) => None,
             Ok(Outcome::Deadlock(_)) | Err(_) => self.vague_states.take(),
@@ -749,6 +791,9 @@ impl Run<'_> {
     /// Where no execution has a loop: remembers a property that needs one, and that an execution leaves open. The result is only for
     /// a solver that gives up.
     fn find_open(&mut self, props: &[Search]) -> Res<Option<Outcome>> {
+        if self.e.strict {
+            return Ok(None);
+        }
         self.way_back = false;
         for p in props.iter().filter(|p| p.needs_loop()) {
             match self.ask(&p.open(self.path.len() - 1), None) {
@@ -784,7 +829,7 @@ impl Run<'_> {
     fn check_temporal(&mut self, p: &mut Search) -> Res<Result<(), Outcome>> {
         let last = self.path.len() - 1;
         p.extend(&mut self.e, &self.path)?;
-        let whole = and(self.e.cut.iter().map(not));
+        let whole = self.real();
         let mut ways = vec![(vec![], p.now(last, Which::Sure), p.now(last, Which::Maybe))];
         if last > 0 && p.uses_loop() {
             let (loops, back) = self.loops()?;
@@ -814,7 +859,27 @@ impl Run<'_> {
                 }
             }
         }
-        Ok(Ok(()))
+        // This makes the spec a mistake, also if another part decides the result.
+        Ok(self.note(&p.fails(last), false, || format!("an assert in the temporal property {} after step {last}", p.name)))
+    }
+
+    /// For a condition on the states. With `strict`, they never depend on a value that TLA+ does not specify.
+    fn settled(&self, b: Vague<Bool>) -> Vague<Bool> {
+        if self.e.strict { Vague::new(b.surely(), Doubt::none()) } else { b }
+    }
+
+    /// The execution so far is possible, as far as `unreal` says.
+    fn real(&self) -> Bool {
+        not(&or(self.unreal.iter().cloned()))
+    }
+
+    /// `note` for the states
+    fn note_states(&mut self, doubt: Doubt, place: impl Fn() -> String) -> Result<(), Outcome> {
+        self.note(doubt.is_missing(), true, place)?;
+        if self.vague_states.is_some() && doubt.is_unreal().as_bool() != Some(false) {
+            self.unreal.push(doubt.is_unreal().clone());
+        }
+        Ok(())
     }
 
     /// Remembers the place if a value can be vague there. This needs one more question for the solver, but only for specs
@@ -958,7 +1023,8 @@ impl Run<'_> {
                 all.dedup();
                 Value::Set(all)
             }
-            V::Vague((s, ..)) | V::Again(s) => self.value(m, *s),
+            V::Vague(v) => self.value(m, *v.peek()),
+            V::Again(s) => self.value(m, *s),
             V::Range(..) | V::Seqs(_) | V::Tuples(_) | V::Records(_) | V::Minus(..) | V::Both(..) | V::Where(..) | V::Image(..) => {
                 Value::Name("a set that is not listed")
             }
@@ -979,7 +1045,6 @@ impl Run<'_> {
         for (no, tr) in ts {
             self.e.next = State::new();
             self.e.vague_next.clear();
-            let cuts = self.e.cut.len();
             // In the first state of an induction, an `assert` is a part of the invariant like any other.
             self.e.trust = step == 0 && self.opt.inductive.as_ref() == Some(&self.opt.init);
             self.mistakes = (!self.e.trust && tr.has_assert()).then(Mistakes::default);
@@ -987,11 +1052,12 @@ impl Run<'_> {
             if std::mem::take(&mut self.e.trust) {
                 self.e.forget_constants();
             }
-            let (mut cond, mut vague) = executed?;
+            let mut cond = executed?;
             if let Some(m) = self.mistakes.take() {
-                let failed = or(m.failed);
+                // What a strict search finds has to be there without an `assert` that only may fail.
+                let failed = or(m.failed.into_iter().chain(m.vague.iter().filter(|_| self.e.strict).cloned()));
                 let new = self.not_seen(None)?;
-                match self.ask(&and([failed.clone(), new]), None) {
+                match self.ask(&and([failed.clone(), new, self.real()]), None) {
                     Query::No => (),
                     Query::Yes(t) if self.opt.observe.is_empty() => {
                         let place = if step == 0 { "at the start" } else { "in the step after the last state" };
@@ -1000,26 +1066,20 @@ impl Run<'_> {
                     // A search for an observation reports no mistakes. It goes on where no `assert` fails, and then it cannot
                     // say that nothing reaches the observation.
                     Query::Yes(_) => {
-                        cond = and([cond, not(&failed)]);
+                        let (c, doubt) = cond.apart();
+                        cond = Vague::new(and([c, not(&failed)]), doubt);
                         self.vague_states.get_or_insert(format!("step {step}, where {ASSERT_FAILS}"));
                     }
                     Query::Unknown(w) => return Ok(Err(Outcome::Unknown(w))),
                 }
-                if let Err(o) = self.note(&or(m.vague), true, || format!("step {step}, next to an assert")) {
+                if let Err(o) = self.note_states(Doubt::missing(or(m.vague)), || format!("step {step}, next to an assert")) {
                     return Ok(Err(o));
                 }
             }
-            if self.e.strict {
-                // So the states never depend on such a value.
-                cond = and([cond, not(&std::mem::replace(&mut vague, Bool::from_bool(false)))]);
-            }
+            let (cond, doubt) = self.settled(cond).apart();
             let place = || if step == 0 { "the first state".to_string() } else { format!("step {step}") };
-            if let Err(o) = self.note(&vague, true, place) {
+            if let Err(o) = self.note_states(doubt, place) {
                 return Ok(Err(o));
-            }
-            if self.vague_states.is_none() {
-                // The states do not depend on any of these.
-                self.e.cut.truncate(cuts);
             }
             // From here on, `vague_states` says it.
             self.e.vague_next.clear();
@@ -1029,13 +1089,11 @@ impl Run<'_> {
             let mut next = std::mem::take(&mut self.e.next);
             if let (Some(view), false) = (self.view.clone(), constants) {
                 let old = std::mem::replace(&mut self.e.cur, next.clone());
-                let cuts = self.e.cut.len();
                 let value = self.e.watch_strictly(|e| e.eval(&view, &None));
-                let cut = self.e.cut.split_off(cuts);
                 self.e.cur = old;
-                let (value, vague) = value?;
+                let (value, doubt) = value?.apart();
                 // Otherwise the solver could choose another value for the same states, and find the same violation again.
-                match self.ask(&and([cond.clone(), or(cut.into_iter().chain([vague]))]), None) {
+                match self.ask(&and([cond.clone(), doubt.is_missing().clone()]), None) {
                     Query::No => (),
                     Query::Yes(_) => {
                         return unsupported(
@@ -1088,7 +1146,6 @@ impl Run<'_> {
 
     fn check_inv(&mut self, step: usize, no: usize, i: usize, inv: &Inv, cond: &Bool, next: &State) -> Res<Result<(), Outcome>> {
         let old = self.e.cur.clone();
-        let cuts = self.e.cut.len();
         // In an inductive invariant, an `assert` is a condition like any other.
         let condition = self.opt.inductive.as_ref() == Some(&inv.name);
         let broken = |e: &mut Engine, env: &Env| if condition { e.holds(&inv.body, env, true, true) } else { e.judge(&inv.body, env, true) };
@@ -1113,30 +1170,18 @@ impl Run<'_> {
         };
         self.e.cur = old;
         self.e.next = State::new();
-        let (bad, vague) = bad?;
-        let bad = and([cond.clone(), bad]);
+        let bad = bad?;
         if self.e.strict {
-            self.e.cut.truncate(cuts);
-            return Ok(match self.ask(&and([bad, not(&vague)]), Some(next)) {
+            return Ok(match self.ask(&and([cond.clone(), bad.surely()]), Some(next)) {
                 Query::Yes(t) => Err(Outcome::Observed(*t, inv.observes.expect("only a search for an observation is strict"))),
                 Query::No => Ok(()),
                 Query::Unknown(w) => Err(Outcome::Unknown(w)),
             });
         }
-        let cut = std::mem::take(&mut self.e.cut);
-        let whole: Vec<Bool> = cut.iter().map(not).collect();
-        // The ranges of the invariant do not matter either where its result is not vague.
-        let exact = and(whole[..cuts].iter().cloned().chain([not(&vague)]));
-        self.e.cut = cut[..cuts].to_vec();
-        let certain = and([bad.clone(), and(whole)]);
-        let mut found = self.ask(&certain, Some(next));
-        if matches!(found, Query::No) && cut.len() > cuts {
-            found = self.ask(&and([bad.clone(), exact]), Some(next));
-        }
-        match found {
+        match self.ask(&and([cond.clone(), bad.really(), self.real()]), Some(next)) {
             Query::No => {
-                // If only `cut` rules a violation out, the invariant or an earlier state is vague there.
-                let vague = and([cond.clone(), vague]);
+                // If a violation is only not real, something is missing for the invariant or an earlier state there.
+                let vague = and([cond.clone(), bad.doubt().is_missing().clone()]);
                 let kind = if inv.observes.is_some() { "observation" } else { "invariant" };
                 Ok(self.note(&vague, false, || format!("the {kind} {} after step {step}", inv.name)))
             }
@@ -1170,31 +1215,33 @@ impl Run<'_> {
         Ok(s)
     }
 
-    /// `exec`, and when its result is vague. `exec` goes through `self.e`, so it cannot be an argument of `Engine::watch`.
-    fn watch_exec(&mut self, tr: &T, env: &Env) -> Res<(Bool, Bool)> {
+    /// `exec`, with the doubt about its result. `exec` goes through `self.e`, so it cannot be an argument of `Engine::watch`.
+    fn watch_exec(&mut self, tr: &T, env: &Env) -> Res<Vague<Bool>> {
         let before = self.e.start_watch();
         let r = self.exec(tr, env);
-        let vague = self.e.end_watch(before);
-        Ok((r?, vague))
+        let doubt = self.e.end_watch(before);
+        Ok(Vague::new(r?, doubt))
     }
 
-    /// Evaluates a part of a transition, and remembers when it needs something that is not specified.
-    fn part<R>(&mut self, f: impl FnOnce(&mut Engine) -> Res<R>) -> Res<(R, Bool)> {
-        let (r, vague) = self.e.watch(f)?;
-        self.e.note(vague.clone());
+    /// Evaluates a part of a transition, and notes when it needs something that is not specified. The caller gets the doubt again, for
+    /// places that use the value later.
+    fn part<R>(&mut self, f: impl FnOnce(&mut Engine) -> Res<R>) -> Res<(R, Doubt)> {
+        let (r, doubt) = self.e.watch(f)?.apart();
+        self.e.note(doubt.clone());
         if let Some(m) = &mut self.mistakes {
-            m.vague.push(vague.clone());
+            m.vague.push(doubt.is_missing().clone());
         }
-        Ok((r, vague))
+        Ok((r, doubt))
     }
 
     /// Remembers when an `assert` in a part of a transition fails.
-    fn mistake(&mut self, fails: impl FnOnce(&mut Engine) -> Res<Bool>) -> Res<()> {
+    fn mistake(&mut self, fails: impl FnOnce(&mut Engine) -> Res<Vague<Bool>>) -> Res<()> {
         if self.mistakes.is_some() {
-            let (f, _) = self.e.watch(fails)?;
-            // Without the elements that are missing, this may not be real.
-            let whole = and(self.e.cut.iter().map(not));
-            self.mistakes.as_mut().unwrap().failed.push(and([f, whole]));
+            let f = fails(&mut self.e)?;
+            let m = self.mistakes.as_mut().unwrap();
+            m.failed.push(f.really());
+            // The result of the part can be clear where this is not.
+            m.vague.push(f.doubt().is_missing().clone());
         }
         Ok(())
     }
@@ -1208,51 +1255,54 @@ impl Run<'_> {
             }
             T::Assign(v, x) => {
                 self.mistake(|e| e.fails(x, env))?;
-                let (c, vague) = self.part(|e| e.eval(x, env))?;
+                let (c, doubt) = self.part(|e| e.eval(x, env))?;
                 self.e.next.insert(v.clone(), c);
-                self.e.vague_next.insert(v.clone(), vague);
+                self.e.vague_next.insert(v.clone(), doubt);
                 Ok(Bool::from_bool(true))
             }
             T::AssignIn(v, s) => {
                 self.mistake(|e| e.fails(s, env))?;
-                let (c, vague) = self.part(|e| e.pick(s, env))?;
+                let (c, doubt) = self.part(|e| e.pick(s, env))?;
                 let Some((c, g)) = c else { return Ok(Bool::from_bool(false)) };
                 self.e.next.insert(v.clone(), c);
-                self.e.vague_next.insert(v.clone(), vague);
+                self.e.vague_next.insert(v.clone(), doubt);
                 Ok(g)
             }
             T::And(ts) => {
-                let (mut r, mut vague) = (vec![], vec![]);
+                let (mut r, mut real, mut vague) = (vec![], vec![], vec![]);
                 for x in ts {
                     let before = self.mistakes.as_ref().map(Mistakes::count);
-                    let (b, v) = self.watch_exec(x, env)?;
+                    let b = self.watch_exec(x, env)?;
                     if let Some((m, before)) = self.mistakes.as_mut().zip(before) {
-                        m.only_if(before, &r);
+                        m.only_if(before, &r, &real);
                     }
+                    real.push(b.really());
+                    let (b, v) = b.apart();
                     vague.push((b.clone(), v));
                     if b.as_bool() == Some(false) {
-                        self.e.note(vague_junction(true, &vague));
+                        self.e.note(Doubt::of_parts(true, &vague));
                         return Ok(b);
                     }
                     r.push(b);
                 }
-                self.e.note(vague_junction(true, &vague));
+                self.e.note(Doubt::of_parts(true, &vague));
                 Ok(and(r))
             }
             T::Exists(x, s, body) => {
                 self.mistake(|e| e.fails(s, env))?;
-                let (c, vague) = self.part(|e| e.pick(s, env))?;
+                let (c, doubt) = self.part(|e| e.pick(s, env))?;
                 let Some((c, g)) = c else { return Ok(Bool::from_bool(false)) };
                 if g.as_bool() == Some(false) {
                     return Ok(g);
                 }
-                // A next value that comes from x is as vague as x.
+                let real = Vague::new(g.clone(), doubt.clone()).really();
+                // A next value that comes from x has the same doubt as x.
                 let before = self.mistakes.as_ref().map(Mistakes::count);
-                let (b, v) = self.watch_exec(body, &bind_vague(env, x, c, vague))?;
+                let (b, v) = self.watch_exec(body, &bind_vague(env, x, Vague::new(c, doubt)))?.apart();
                 if let Some((m, before)) = self.mistakes.as_mut().zip(before) {
-                    m.only_if(before, &[g.clone()]);
+                    m.only_if(before, &[g.clone()], &[real]);
                 }
-                self.e.note(and([g.clone(), v]));
+                self.e.note(v.only_if(&g));
                 Ok(and([g, b]))
             }
             T::Let(ds, body) => {

@@ -100,7 +100,7 @@ impl Engine {
         let (a_neg, b_neg) = (negative(a), negative(b));
         if !quotient && self.rounding == Rounding::Down {
             // TLC stops.
-            self.note(b_neg.clone());
+            self.note(Doubt::missing(b_neg.clone()));
         }
         let inexact = not(&eq_int(&rest, &Int::from_i64(0)));
         let possible = |x: &Bool| x.as_bool() != Some(false);
@@ -111,12 +111,9 @@ impl Engine {
             // It can also compute one copy of a definition and not the other. So the value is vague instead of one of the two.
             if self.rounding == Rounding::Apalache && !steady(self) {
                 self.folds = true;
-                self.note(differ.clone());
+                self.note(Doubt::missing(differ.clone()));
                 // -7 / -2 is 4 only for Apalache, and only if it does not compute it before. So this is no reason for a violation.
-                let both = and([differ.clone(), b_neg.clone()]);
-                if possible(&both) {
-                    self.cut.push(both);
-                }
+                self.note(Doubt::unreal(and([differ.clone(), b_neg.clone()])));
             }
         }
         if possible(&b_neg) && (!quotient || possible(&inexact)) {

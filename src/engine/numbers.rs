@@ -75,8 +75,7 @@ impl Engine {
         if unlimited || cases.is_empty() {
             // The limits leave out some exponents, such as f[x] for an x outside of the domain.
             let other = not(&or(cases.iter().map(|c| c.0.clone()).chain([unspecified.clone()])));
-            self.cut.push(other.clone());
-            self.note(other);
+            self.note(Doubt::unreal(other));
         }
         let last = cases.pop().map_or(zero, |c| c.1);
         let r = cases.iter().rev().fold(last, |r, (is, power)| ite_int(is, power, &r));
@@ -220,8 +219,7 @@ impl Engine {
         let some = self.compare("LE", a, b);
         let unlimited = self.is_unlimited(a) || self.is_unlimited(b);
         let (Some(from), Some(to)) = (self.limits(a), self.limits(b)) else {
-            self.cut.push(some.clone());
-            self.note(some);
+            self.note(Doubt::unreal(some));
             return Ok(vec![]);
         };
         let (Some(from), Some(to)) = (from.0, to.1) else {
@@ -230,9 +228,7 @@ impl Engine {
         if unlimited {
             let less = self.compare("LT", a, &Int::from_i128(from));
             let more = self.compare("GT", b, &Int::from_i128(to));
-            let cut = and([some, or([less, more])]);
-            self.cut.push(cut.clone());
-            self.note(cut);
+            self.note(Doubt::unreal(and([some, or([less, more])])));
         }
         if from > to {
             return Ok(vec![]);

@@ -103,10 +103,8 @@ impl Engine {
         };
         let plain = result.is_some_and(|r| self.is_plain_type(r));
         let key = (f, x, (!plain).then(|| ty.clone()));
-        if let Some((r, v, cut)) = self.apps.get(&key).cloned() {
-            self.cut.extend(cut);
-            self.note(v);
-            return Ok(r);
+        if let Some(r) = self.apps.get(&key).cloned() {
+            return Ok(self.take(r));
         }
         let (mut gs, mut cs) = (vec![], vec![]);
         match (self.cell(f).clone(), self.cell(x).clone()) {
@@ -127,17 +125,15 @@ impl Engine {
             }
             _ => return input(format!("{} is applied to {}", self.kind(f), self.kind(x))),
         }
-        let (none, mut cut) = (not(&or(gs.iter().cloned())), vec![]);
-        let (r, mut v) = self.watch(|e| e.choose_known(gs, cs, ty))?;
+        let none = not(&or(gs.iter().cloned()));
+        let (r, mut doubt) = self.watch(|e| e.choose_known(gs, cs, ty))?.apart();
         if !plain && !ty.is_known() {
             // The same f[x] can be there with its whole type, and then it has another value.
-            cut.push(none.clone());
-            v = or([v, none]);
+            doubt = doubt.or(Doubt::unreal(none));
         }
-        self.cut.extend(cut.iter().cloned());
-        self.apps.insert(key, (r, v.clone(), cut));
-        self.note(v);
-        Ok(r)
+        let r = Vague::new(r, doubt);
+        self.apps.insert(key, r.clone());
+        Ok(self.take(r))
     }
 
     /// The cell whose guard holds, where at most one does. If none does, the result can be anything.

@@ -5,6 +5,21 @@ use crate::mistakes::Mutant;
 #[rustfmt::skip]
 pub const ALL: &[Mutant] = &[
     Mutant {
+        name: "an assert in the other part of a temporal if",
+        old: "N::Fixed(_) | N::Copy(_) => vec![b(false); last + 1],",
+        new: "N::Fixed(_) => vec![b(false); last + 1], N::Copy(n) => n.fails(last),",
+    },
+    Mutant {
+        name: "an assert after a forall, which only one element decides",
+        old: "if asserts { e.watch(|e| e.holds(body, env, !neg, true))?.maybe() }",
+        new: "if asserts { not(&holds.surely()) }",
+    },
+    Mutant {
+        name: "an assert after a part of a temporal property that decides the result",
+        old: "before[i] = and([before[i].clone(), go_on]);",
+        new: "let _ = go_on;",
+    },
+    Mutant {
         name: "the state where a loop starts does not come again",
         old: r#"            inside = or([inside.clone(), l.clone()]);
             inside.clone()"#,
@@ -69,18 +84,18 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "a violation of a temporal property counts even if a range is cut off",
-        old: "or([whole, not(&vague)])",
-        new: "{ let _ = whole; Bool::from_bool(true) }",
+        old: "sure: holds.really()",
+        new: "sure: holds.peek().clone()",
     },
     Mutant {
         name: "a temporal property is never vague",
-        old: "maybe: or([holds, vague])",
-        new: "maybe: holds",
+        old: "or([holds.maybe(), fails.clone()])",
+        new: "or([holds.peek().clone(), fails.clone()])",
     },
     Mutant {
         name: "a temporal quantifier goes over a set that is not specified",
-        old: "if vague.as_bool() != Some(false) || e.cut.len() > cuts {",
-        new: "let _ = (vague, cuts); if false {",
+        old: "if !doubt.is_none() {",
+        new: "let _ = doubt; if false {",
     },
     Mutant {
         name: "different temporal formulas are equal",
@@ -89,7 +104,7 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "an IF with temporal branches needs its condition",
-        old: "F::And(vec![go(x, false)?, go(y, false)?]),",
+        old: "F::Copy(Box::new(F::And(vec![go(x, false)?, go(y, false)?]))),",
         new: "",
     },
     Mutant {
@@ -109,7 +124,7 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "Quint: an assert that a temporal property does not depend on",
-        old: "e.judge(body, env, neg)",
-        new: "e.holds(body, env, neg, true)",
+        old: "e.fails(body, env)?.maybe()",
+        new: "Bool::from_bool(false)",
     },
 ];

@@ -52,8 +52,8 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "only the first use of a LET is noted",
-        old: "Ok(self.reuse(cache.get().unwrap().clone()))",
-        new: "Ok(cache.get().unwrap().0)",
+        old: "Ok(self.take(cache.get().unwrap().clone()))",
+        new: "Ok(*cache.get().unwrap().peek())",
     },
     Mutant {
         name: "a condition on a vague next value is certain",
@@ -67,27 +67,27 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "Quint: a place that is not there",
-        old: "self.note(or([not(&inside), vague]));",
-        new: "self.note(vague); let _ = inside;",
+        old: "self.note(doubt.or(Doubt::missing(not(&inside))));",
+        new: "self.note(doubt); let _ = inside;",
     },
     Mutant {
         name: "Quint: the tail of an empty list",
-        old: "if o == TAIL { self.note(empty) } else { self.guess(empty) }",
+        old: "if o == TAIL { self.note(Doubt::missing(empty)) } else { self.guess(empty) }",
         new: "self.guess(empty);",
     },
     Mutant {
         name: "Quint: a reversed slice",
-        old: "self.note(or([reversed, outside]));",
-        new: "self.note(outside); let _ = reversed;",
+        old: "self.note(Doubt::missing(or([reversed, outside])));",
+        new: "self.note(Doubt::missing(outside)); let _ = reversed;",
     },
     Mutant {
         name: "Quint: a slice outside of the list",
-        old: "self.note(or([reversed, outside]));",
-        new: "self.note(reversed); let _ = outside;",
+        old: "self.note(Doubt::missing(or([reversed, outside])));",
+        new: "self.note(Doubt::missing(reversed)); let _ = outside;",
     },
     Mutant {
         name: "Quint: a reversed range",
-        old: "self.note(not(&fine));",
+        old: "self.note(Doubt::missing(not(&fine)));",
         new: "let _ = fine;",
     },
 ];

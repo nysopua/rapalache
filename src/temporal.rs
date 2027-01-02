@@ -62,14 +62,20 @@ enum F {
     Eventually(Box<F>),
     /// `\A x \in S` or `\E x \in S`
     Each { all: bool, x: Rc<str>, set: E, body: Box<F> },
+    /// Says something that follows from other parts. So it does not count where an `assert` is evaluated.
+    Copy(Box<F>),
 }
 
 /// What an atom says about one state or one step.
 struct Part {
-    /// It holds, and this does not need any values that the translation does not have (see `Engine::cut`).
+    /// It holds, and this does not need any values that the translation does not have (see `Doubt::unreal`).
     sure: Bool,
     /// It holds, or can hold for some values that the translation does not have (see `Engine::vague`).
     maybe: Bool,
+    /// The same for its negation. Only if the property has an `assert`.
+    maybe_not: Bool,
+    /// An `assert` in it fails, or can fail for such a value.
+    fails: Bool,
 }
 
 /// The same as `F`, for known sets.
@@ -89,6 +95,7 @@ enum N {
     Or(Vec<N>),
     Always(Box<N>),
     Eventually(Box<N>),
+    Copy(Box<N>),
 }
 
 pub struct Property {
@@ -100,6 +107,7 @@ pub struct Property {
 pub struct Search {
     pub name: String,
     negation: N,
+    asserts: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -116,7 +124,9 @@ impl Property {
 
     /// Goes through the elements of the sets, for which the constants need their values.
     pub fn open(&self, e: &mut Engine) -> Res<Search> {
-        Ok(Search { name: self.name.clone(), negation: open(&self.negation, &None, e)? })
+        let negation = open(&self.negation, &None, e)?;
+        let asserts = negation.has(false, &|n, _| matches!(n, N::Atom { body, .. } if e.may_assert(body)));
+        Ok(Search { name: self.name.clone(), negation, asserts })
     }
 }
 
@@ -210,7 +220,7 @@ fn build(e: &E, neg: bool, lets: &[Rc<Def>], vars: &HashSet<Rc<str>>) -> Res<F> 
             F::Or(vec![
                 F::And(vec![c(false)?, go(x, false)?]),
                 F::And(vec![c(true)?, go(y, false)?]),
-                F::And(vec![go(x, false)?, go(y, false)?]),
+                F::Copy(Box::new(F::And(vec![go(x, false)?, go(y, false)?]))),
             ])
         }
         ("EXISTS3" | "FORALL3", [x, s, p]) => {
@@ -242,13 +252,13 @@ fn open(f: &F, env: &Env, e: &mut Engine) -> Res<N> {
         F::Or(fs) => N::Or(all(fs)?),
         F::Always(f) => N::Always(Box::new(open(f, env, e)?)),
         F::Eventually(f) => N::Eventually(Box::new(open(f, env, e)?)),
+        F::Copy(f) => N::Copy(Box::new(open(f, env, e)?)),
         F::Each { all, x, set, body } => {
-            let cuts = e.cut.len();
-            let (elems, vague) = e.watch(|e| {
+            let (elems, doubt) = e.watch(|e| {
                 let s = e.eval(set, env)?;
                 e.elems(s)
-            })?;
-            if vague.as_bool() != Some(false) || e.cut.len() > cuts {
+            })?.apart();
+            if !doubt.is_none() {
                 return unsupported("a quantifier over a set that TLA+ does not specify, with a temporal operator inside");
             }
             let mut parts = vec![];
@@ -263,16 +273,16 @@ fn open(f: &F, env: &Env, e: &mut Engine) -> Res<N> {
 
 impl N {
     /// Translates the atoms for the last state of `path`, and for the step to it.
-    fn extend(&mut self, e: &mut Engine, path: &[State]) -> Res<()> {
+    fn extend(&mut self, e: &mut Engine, path: &[State], asserts: bool) -> Res<()> {
         match self {
             N::Fixed(_) => (),
-            N::And(ns) | N::Or(ns) => ns.iter_mut().try_for_each(|n| n.extend(e, path))?,
-            N::Always(n) | N::Eventually(n) => n.extend(e, path)?,
+            N::And(ns) | N::Or(ns) => ns.iter_mut().try_for_each(|n| n.extend(e, path, asserts))?,
+            N::Always(n) | N::Eventually(n) | N::Copy(n) => n.extend(e, path, asserts)?,
             N::Atom { body, env, neg, step, at, .. } => {
                 while at.len() + (*step as usize) < path.len() {
                     let i = at.len();
                     let next = if *step { path[i + 1].clone() } else { State::new() };
-                    at.push(Part::new(e, body, env, *neg, &path[i], next)?);
+                    at.push(Part::new(e, body, env, *neg, &path[i], next, asserts)?);
                 }
             }
         }
@@ -285,6 +295,7 @@ impl N {
             || match self {
                 N::And(ns) | N::Or(ns) => ns.iter().any(|n| n.has(inside, found)),
                 N::Always(n) | N::Eventually(n) => n.has(true, found),
+                N::Copy(n) => n.has(inside, found),
                 N::Fixed(_) | N::Atom { .. } => false,
             }
     }
@@ -299,7 +310,7 @@ impl N {
                 let enough = Some(matches!(self, N::Or(_)));
                 ns.iter().all(|n| n.constant()) || ns.iter().any(|n| matches!(n, N::Fixed(b) if b.as_bool() == enough))
             }
-            N::Always(n) | N::Eventually(n) => n.constant(),
+            N::Always(n) | N::Eventually(n) | N::Copy(n) => n.constant(),
         }
     }
 
@@ -319,6 +330,34 @@ impl N {
             N::Always(n) => until_end(n.pending(last, true), b(true), |a, b| and([a, b])),
             N::Eventually(n) if later && !n.constant() => vec![b(true); last + 1],
             N::Eventually(n) => until_end(n.pending(last, later), b(false), |a, b| or([a, b])),
+            N::Copy(n) => n.pending(last, later),
+        }
+    }
+
+    /// When an `assert` fails if this is evaluated in each of the states from 0 to `last`, in the order of its parts. What a part says
+    /// about other states is not known then, so the next one counts.
+    fn fails(&self, last: usize) -> Vec<Bool> {
+        let b = Bool::from_bool;
+        match self {
+            N::Fixed(_) | N::Copy(_) => vec![b(false); last + 1],
+            N::Atom { at, step, .. } => at.iter().map(|p| p.fails.clone()).chain(step.then(|| b(false))).collect(),
+            N::And(ns) | N::Or(ns) => {
+                let conj = matches!(self, N::And(_));
+                let (mut all, mut before) = (vec![b(false); last + 1], vec![b(true); last + 1]);
+                for n in ns {
+                    for (i, f) in n.fails(last).into_iter().enumerate() {
+                        all[i] = or([all[i].clone(), and([before[i].clone(), f])]);
+                        let go_on = match n {
+                            N::Fixed(x) => if conj { x.clone() } else { not(x) },
+                            N::Atom { at, .. } => at.get(i).map_or(b(true), |p| if conj { p.maybe.clone() } else { p.maybe_not.clone() }),
+                            _ => continue,
+                        };
+                        before[i] = and([before[i].clone(), go_on]);
+                    }
+                }
+                all
+            }
+            N::Always(n) | N::Eventually(n) => until_end(n.fails(last), b(false), |x, y| or([x, y])),
         }
     }
 
@@ -333,6 +372,7 @@ impl N {
             N::Always(n) if n.constant() => n.before(last, w),
             N::Always(_) => vec![Bool::from_bool(false); last + 1],
             N::Eventually(n) => until_end(n.before(last, w), Bool::from_bool(false), |a, b| or([a, b])),
+            N::Copy(n) => n.before(last, w),
         }
     }
 
@@ -351,6 +391,7 @@ impl N {
             N::Atom { at, .. } => at[..n].iter().map(|p| p.get(w)).collect(),
             N::And(ns) => columns(ns.iter().map(|x| x.with_loop(loops, w)).collect(), n, and),
             N::Or(ns) => columns(ns.iter().map(|x| x.with_loop(loops, w)).collect(), n, or),
+            N::Copy(x) => x.with_loop(loops, w),
             // From each state, all states of the loop come again after the last one.
             N::Always(x) => {
                 let x = x.with_loop(loops, w);
@@ -374,23 +415,23 @@ const MOST_CHOICES: usize = 50_000;
 /// A quantifier goes through all elements here, and not only through one that the solver chooses. So there is a limit for all of them.
 pub fn can_fail(e: &mut Engine, body: &E, cur: &State) -> Res<Bool> {
     e.budget = Some(MOST_CHOICES * CHOICE);
-    let r = Part::new(e, body, &None, true, cur, State::new());
+    let r = Part::new(e, body, &None, true, cur, State::new(), false);
     e.budget = None;
     Ok(r?.maybe)
 }
 
 impl Part {
     /// What `body`, or its negation, says about the state `cur` and the step to `next`.
-    fn new(e: &mut Engine, body: &E, env: &Env, neg: bool, cur: &State, next: State) -> Res<Part> {
+    fn new(e: &mut Engine, body: &E, env: &Env, neg: bool, cur: &State, next: State, asserts: bool) -> Res<Part> {
         let old = (std::mem::replace(&mut e.cur, cur.clone()), std::mem::replace(&mut e.next, next));
-        let cuts = e.cut.len();
-        let r = e.watch(|e| e.judge(body, env, neg));
+        let mut part = || {
+            let (holds, fails) = (e.watch(|e| e.holds(body, env, neg, true))?, e.fails(body, env)?.maybe());
+            let maybe_not = if asserts { e.watch(|e| e.holds(body, env, !neg, true))?.maybe() } else { Bool::from_bool(true) };
+            Ok(Part { sure: holds.really(), maybe: or([holds.maybe(), fails.clone()]), maybe_not, fails })
+        };
+        let r = part();
         (e.cur, e.next) = old;
-        let whole = and(e.cut.split_off(cuts).iter().map(not));
-        let (holds, vague) = r?;
-        // The ranges of the atom do not matter where its result is not vague.
-        let sure = and([holds.clone(), or([whole, not(&vague)])]);
-        Ok(Part { sure, maybe: or([holds, vague]) })
+        r
     }
 
     fn get(&self, w: Which) -> Bool {
@@ -419,7 +460,7 @@ fn until_end(mut xs: Vec<Bool>, end: Bool, join: impl Fn(Bool, Bool) -> Bool) ->
 impl Search {
     /// Has to be called after each step.
     pub fn extend(&mut self, e: &mut Engine, path: &[State]) -> Res<()> {
-        self.negation.extend(e, path)
+        self.negation.extend(e, path, self.asserts)
     }
 
     /// Does the property say that something happens at some time? Only an infinite execution can violate this.
@@ -435,6 +476,11 @@ impl Search {
     /// Does something still have to happen after `last` steps, as for an `<>P` without P so far? Only a loop could show that it never does.
     pub fn open(&self, last: usize) -> Bool {
         self.negation.pending(last, false).swap_remove(0)
+    }
+
+    /// An `assert` fails in one of the states so far, or can fail for a value that TLA+ does not specify.
+    pub fn fails(&self, last: usize) -> Bool {
+        self.negation.fails(last).swap_remove(0)
     }
 
     /// The property is violated in `last` steps, whatever comes after them.

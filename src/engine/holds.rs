@@ -13,17 +13,25 @@ pub fn case_as_or(o: &str, a: &[E]) -> E {
     op(Ty::Bool, "OR", d)
 }
 
+/// Refuses a condition with `Gen`, if it decides whether an `assert` is evaluated. The solver only looks for one value of it,
+/// but the next part of `(\E x \in {Gen(1)}: P(x)) \/ A` counts if P holds for none.
+fn decides(e: &E) -> Res<()> {
+    if has_gen(e) { unsupported("an assert after a condition with Gen, such as `or { ..generate(1).., assert(x) }`") } else { Ok(()) }
+}
+
 impl Engine {
     /// When does an `assert` in `e` fail, if the parts of `e` are evaluated in their order, as `quint run` does it?
-    pub fn fails(&mut self, e: &E, env: &Env) -> Res<Bool> {
+    ///
+    /// The doubt is only about this question. So there is none about a part that is not evaluated.
+    pub fn fails(&mut self, e: &E, env: &Env) -> Res<Vague<Bool>> {
+        let never = || Vague::sure(t(false));
         if !self.may_assert(e) {
-            return Ok(t(false));
+            return Ok(never());
         }
         let (o, a) = match &e.k {
             K::Let(ds, b) => {
                 let env = bind_defs(env, ds);
-                let (first, b) = (self.fails_first(ds, &env)?, self.fails(b, &env)?);
-                return Ok(or([first, b]));
+                return Ok(Vague::or(vec![self.fails_first(ds, &env)?, self.fails(b, &env)?]));
             }
             K::Op(o, a) => (&**o, &a[..]),
             // A definition is evaluated where it is used.
@@ -34,45 +42,54 @@ impl Engine {
                     }
                     return Ok(known.get().unwrap().clone());
                 }
-                _ => return Ok(t(false)),
+                _ => return Ok(never()),
             },
-            _ => return Ok(t(false)),
+            _ => return Ok(never()),
         };
         match (o, a) {
-            (ASSERT, [x]) => {
-                let inner = self.fails(x, env)?;
-                let bad = self.holds(x, env, true, false)?;
-                Ok(or([inner, bad]))
-            }
+            (ASSERT, [x]) => Ok(Vague::or(vec![self.fails(x, env)?, self.watch(|e| e.holds(x, env, true, false))?])),
             ("AND" | "OR" | "IMPLIES", _) => {
-                let (mut all, mut before) = (vec![], t(true));
+                let (mut all, mut before) = (vec![], Vague::sure(t(true)));
                 for (i, x) in a.iter().enumerate() {
                     let f = self.fails(x, env)?;
-                    all.push(and([before.clone(), f]));
+                    all.push(Vague::and(vec![before.clone(), f]));
+                    if !a[i + 1..].iter().any(|y| self.may_assert(y)) {
+                        break;
+                    }
+                    decides(x)?;
                     // The next part counts if this one does not decide the result.
-                    let go_on = self.holds(x, env, o == "OR" || (o == "IMPLIES" && i > 0), false)?;
-                    before = and([before, go_on]);
+                    let go_on = self.watch(|e| e.holds(x, env, o == "OR" || (o == "IMPLIES" && i > 0), false))?;
+                    before = Vague::and(vec![before, go_on]);
                 }
-                Ok(or(all))
+                Ok(Vague::or(all))
             }
             ("IF_THEN_ELSE", [c, x, y]) => {
-                let (f, g) = (self.fails(c, env)?, self.holds(c, env, false, false)?);
+                let f = self.fails(c, env)?;
+                if !self.may_assert(x) && !self.may_assert(y) {
+                    return Ok(f);
+                }
+                decides(c)?;
+                let yes = self.watch(|e| e.holds(c, env, false, false))?;
+                let no = yes.not();
                 let (x, y) = (self.fails(x, env)?, self.fails(y, env)?);
-                Ok(or([f, and([g.clone(), x]), and([not(&g), y])]))
+                Ok(Vague::or(vec![f, Vague::and(vec![yes, x]), Vague::and(vec![no, y])]))
             }
             // From `match`. The guards only compare tags.
             ("CASE" | "CASE_OTHER", _) => {
                 let (arms, other) = if o == "CASE" { (a, None) } else { (&a[1..], Some(&a[0])) };
-                let (mut all, mut before) = (vec![], t(true));
+                let (mut all, mut before) = (vec![], vec![]);
                 for p in arms.chunks(2) {
-                    let (g, f) = (self.holds(&p[0], env, false, false)?, self.fails(&p[1], env)?);
-                    all.push(and([before.clone(), g.clone(), f]));
-                    before = and([before, not(&g)]);
+                    let guard = self.watch(|e| e.holds(&p[0], env, false, false))?;
+                    let mut now = before.clone();
+                    now.extend([guard.clone(), self.fails(&p[1], env)?]);
+                    all.push(Vague::and(now));
+                    before.push(guard.not());
                 }
                 if let Some(x) = other {
-                    all.push(and([before, self.fails(x, env)?]));
+                    before.push(self.fails(x, env)?);
+                    all.push(Vague::and(before));
                 }
-                Ok(or(all))
+                Ok(Vague::or(all))
             }
             ("constant", [x]) => self.fails(x, &None),
             ("EXISTS3" | "FORALL3" | "SET_FILTER" | "CHOOSE3", [x, s, p]) => self.fails_for(&[x, s], p, env),
@@ -82,38 +99,49 @@ impl Engine {
                 if self.may_assert(body) {
                     return unsupported("an assert inside of a fold, or of select for a list");
                 }
-                Ok(or(rest.iter().map(|x| self.fails(x, env)).collect::<Res<Vec<_>>>()?))
+                self.fails_any(rest, env)
             }
             // All arguments are evaluated. For `any`, each of them can be the first one.
-            _ => Ok(or(a.iter().map(|x| self.fails(x, env)).collect::<Res<Vec<_>>>()?)),
+            _ => self.fails_any(a, env),
         }
     }
 
+    fn fails_any(&mut self, parts: &[E], env: &Env) -> Res<Vague<Bool>> {
+        Ok(Vague::or(parts.iter().map(|x| self.fails(x, env)).collect::<Res<_>>()?))
+    }
+
     /// `fails` for the definitions that `quint run` evaluates before the body of the LET. They are in `env` already.
-    pub fn fails_first(&mut self, defs: &[Rc<Def>], env: &Env) -> Res<Bool> {
+    pub fn fails_first(&mut self, defs: &[Rc<Def>], env: &Env) -> Res<Vague<Bool>> {
         let first: Vec<_> = defs.iter().filter(|d| self.eager.contains(&d.name)).collect();
         let all = first.iter().map(|d| match slot(env, &d.name) {
             Some(Slot::Lazy(x, env, ..)) => self.fails(x, env),
             _ => unreachable!("a definition of this LET"),
         });
-        Ok(or(all.collect::<Res<Vec<_>>>()?))
+        Ok(Vague::or(all.collect::<Res<_>>()?))
     }
 
     /// `fails` for a body that is evaluated for each element. `sets` has the name and the set for each of them.
-    pub(super) fn fails_for(&mut self, sets: &[&E], body: &E, env: &Env) -> Res<Bool> {
+    pub(super) fn fails_for(&mut self, sets: &[&E], body: &E, env: &Env) -> Res<Vague<Bool>> {
         let [x, s, rest @ ..] = sets else { return self.fails(body, env) };
         let mut all = vec![self.fails(s, env)?];
         if self.may_assert(body) || rest.iter().any(|x| self.may_assert(x)) {
-            let s = self.lazy(s, env)?;
-            for (c, g) in self.elems(s)? {
+            let (elems, doubt) = self
+                .watch(|e| {
+                    let s = e.lazy(s, env)?;
+                    e.elems(s)
+                })?
+                .apart();
+            // An element that is missing can make one fail.
+            all.push(Vague::new(t(false), doubt));
+            for (c, g) in elems {
                 let f = self.fails_for(rest, body, &bind(env, x.as_name().unwrap(), c))?;
-                all.push(and([g, f]));
+                all.push(Vague::and(vec![Vague::sure(g), f]));
             }
         }
-        Ok(or(all))
+        Ok(Vague::or(all))
     }
 
-    pub(super) fn may_assert(&self, e: &E) -> bool {
+    pub fn may_assert(&self, e: &E) -> bool {
         has_assert(e) || mentions(e, &self.asserted)
     }
 
@@ -136,15 +164,17 @@ impl Engine {
             let conj = conj != neg;
             let (mut r, mut vague) = (vec![], vec![]);
             for (p, n) in ps {
-                let (b, v) = this.watch(|e| e.holds(p, env, *n != neg, witness))?;
+                let (b, v) = this.watch(|e| e.holds(p, env, *n != neg, witness))?.apart();
+                // Another part can decide it without a doubt.
+                let decided = b.as_bool() == Some(!conj) && v.is_none();
                 vague.push((b.clone(), v));
-                if b.as_bool() == Some(!conj) {
-                    this.note(vague_junction(conj, &vague));
+                if decided {
+                    this.note(Doubt::of_parts(conj, &vague));
                     return Ok(b);
                 }
                 r.push(b);
             }
-            this.note(vague_junction(conj, &vague));
+            this.note(Doubt::of_parts(conj, &vague));
             Ok(if conj { and(r) } else { or(r) })
         };
         let atom = match (o, a) {
@@ -155,7 +185,7 @@ impl Engine {
             (ASSERT, [x]) => {
                 let b = self.holds(x, env, false, false)?;
                 if !self.trust {
-                    self.note(not(&b));
+                    self.note(Doubt::missing(not(&b)));
                 }
                 b
             }
@@ -195,17 +225,18 @@ impl Engine {
                 let (mut r, mut vague) = (vec![], vec![]);
                 for (c, g) in self.elems(s)? {
                     self.spend(CHOICE)?;
-                    let (b, v) = self.watch(|e| e.holds(p, &bind(env, x, c), neg_body, witness))?;
-                    let v = and([g.clone(), v]);
+                    let (b, v) = self.watch(|e| e.holds(p, &bind(env, x, c), neg_body, witness))?.apart();
+                    let v = v.only_if(&g);
                     let b = if exists { and([g, b]) } else { or([not(&g), b]) };
+                    let decided = b.as_bool() == Some(exists) && v.is_none();
                     vague.push((b.clone(), v));
-                    if b.as_bool() == Some(exists) {
-                        self.note(vague_junction(!exists, &vague));
+                    if decided {
+                        self.note(Doubt::of_parts(!exists, &vague));
                         return Ok(b);
                     }
                     r.push(b);
                 }
-                self.note(vague_junction(!exists, &vague));
+                self.note(Doubt::of_parts(!exists, &vague));
                 return Ok(if exists { or(r) } else { and(r) });
             }
             ("EQUIV", [x, y]) => {

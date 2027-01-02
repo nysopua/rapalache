@@ -16,8 +16,8 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "a violation counts even if a range is cut off",
-        old: r#"let whole: Vec<Bool> = cut.iter().map(not).collect();"#,
-        new: r#"let whole: Vec<Bool> = cut.iter().map(|_| Bool::from_bool(true)).collect();"#,
+        old: "bad.really(), self.real()]), Some(next))",
+        new: "bad.peek().clone(), self.real()]), Some(next))",
     },
     Mutant {
         name: "a deadlock is certain even if the states are vague",
@@ -26,18 +26,13 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "a next value from a vague set is certain",
-        old: "&bind_vague(env, x, c, vague)",
-        new: "&bind(env, x, c)",
+        old: "&bind_vague(env, x, Vague::new(c, doubt))",
+        new: "&{ let _ = doubt; bind(env, x, c) }",
     },
     Mutant {
         name: "vague states are forgotten",
         old: r#"self.vague_states.take().or(self.vague_inv.take())"#,
         new: r#"self.vague_inv.take()"#,
-    },
-    Mutant {
-        name: "a range that does not matter hides violations",
-        old: r#"found = self.ask(&and([bad.clone(), exact]), Some(next));"#,
-        new: r#"let _ = exact;"#,
     },
     Mutant {
         name: "a loop between different states",
@@ -51,8 +46,23 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "a violation of a temporal property counts even if a step needs a range that is cut off",
-        old: "let whole = and(self.e.cut.iter().map(not));",
+        old: "let whole = self.real();",
         new: "let whole = Bool::from_bool(true);",
+    },
+    Mutant {
+        name: "a loop that needs a value that TLA+ does not specify",
+        old: "Query::Yes(_) if self.e.strict || !self.e.guessed => (),",
+        new: "Query::Yes(_) => (),",
+    },
+    Mutant {
+        name: "an assert in a transition that only may fail, next to a part that decides the result",
+        old: "m.vague.push(f.doubt().is_missing().clone());",
+        new: "",
+    },
+    Mutant {
+        name: "a loop that needs one arm of a CASE is not there",
+        old: "r.e.first_arm = !props.is_empty();",
+        new: "",
     },
     Mutant {
         name: "no word about a missing loop",
@@ -71,8 +81,8 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "an execution that ends before the others is forgotten if a step has an assert",
-        old: "if !ends && !r.way_back {",
-        new: "if !ends && !r.way_back && !next.iter().any(T::has_assert) {",
+        old: "let possible = self.ends.then(",
+        new: "let possible = (self.ends && !next.iter().any(T::has_assert)).then(",
     },
     Mutant {
         name: "an execution counts as ended although it may go on",
@@ -111,9 +121,8 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "an observation after a step that is not specified",
-        old: r#"// So the states never depend on such a value.
-                cond = and([cond, not(&std::mem::replace(&mut vague, Bool::from_bool(false)))]);"#,
-        new: "vague = Bool::from_bool(false);",
+        old: "if self.e.strict { Vague::new(b.surely(), Doubt::none()) } else { b }",
+        new: "if self.e.strict { Vague::new(b.peek().clone(), Doubt::none()) } else { b }",
     },
     Mutant {
         name: "an inductive invariant need not hold at the start",
@@ -154,18 +163,18 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "Quint: an assert is only a condition",
-        old: ".failed.push(and([f, whole]));",
-        new: ".failed.push(Bool::from_bool(false)); let _ = (f, whole);",
+        old: ".failed.push(f.really());",
+        new: ".failed.push(Bool::from_bool(false)); let _ = f;",
     },
     Mutant {
         name: "Quint: an assert after a condition that is false",
-        old: "m.only_if(before, &r);",
+        old: "m.only_if(before, &r, &real);",
         new: "let _ = (m, before);",
     },
     Mutant {
         name: "Quint: an assert for an element that is not in the set",
-        old: "m.only_if(before, &[g.clone()]);",
-        new: "let _ = (m, before);",
+        old: "m.only_if(before, &[g.clone()], &[real]);",
+        new: "let _ = (m, before, real);",
     },
     Mutant {
         name: "Quint: an assert that fails during the search for an observation",
@@ -199,8 +208,8 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "Quint: an assert in a value before a condition that is false",
-        old: "self.note(&or(m.vague), true,",
-        new: "self.note(&Bool::from_bool(false), true,",
+        old: "self.note_states(Doubt::missing(or(m.vague)),",
+        new: "self.note_states(Doubt::none(),",
     },
     Mutant {
         name: "Quint: an assert in an inductive invariant at the start",
@@ -209,8 +218,8 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "Quint: an assert that only fails for elements that are missing",
-        old: ".failed.push(and([f, whole]));",
-        new: ".failed.push(f); let _ = whole;",
+        old: ".failed.push(f.really());",
+        new: ".failed.push(f.peek().clone());",
     },
     Mutant {
         name: "Quint: a constant with an assert in an inductive invariant",
@@ -220,26 +229,26 @@ pub const ALL: &[Mutant] = &[
     Mutant {
         name: "Quint: an assert in a next value",
         old: r#"self.mistake(|e| e.fails(x, env))?;
-                let (c, vague) = self.part(|e| e.eval(x"#,
-        new: r#"let (c, vague) = self.part(|e| e.eval(x"#,
+                let (c, doubt) = self.part(|e| e.eval(x"#,
+        new: r#"let (c, doubt) = self.part(|e| e.eval(x"#,
     },
     Mutant {
         name: "Quint: an assert in the set of a next value",
         old: r#"self.mistake(|e| e.fails(s, env))?;
-                let (c, vague) = self.part(|e| e.pick(s, env))?;
+                let (c, doubt) = self.part(|e| e.pick(s, env))?;
                 let Some((c, g)) = c else { return Ok(Bool::from_bool(false)) };
                 self.e.next"#,
-        new: r#"let (c, vague) = self.part(|e| e.pick(s, env))?;
+        new: r#"let (c, doubt) = self.part(|e| e.pick(s, env))?;
                 let Some((c, g)) = c else { return Ok(Bool::from_bool(false)) };
                 self.e.next"#,
     },
     Mutant {
         name: "Quint: an assert in the set of a nondet",
         old: r#"self.mistake(|e| e.fails(s, env))?;
-                let (c, vague) = self.part(|e| e.pick(s, env))?;
+                let (c, doubt) = self.part(|e| e.pick(s, env))?;
                 let Some((c, g)) = c else { return Ok(Bool::from_bool(false)) };
                 if"#,
-        new: r#"let (c, vague) = self.part(|e| e.pick(s, env))?;
+        new: r#"let (c, doubt) = self.part(|e| e.pick(s, env))?;
                 let Some((c, g)) = c else { return Ok(Bool::from_bool(false)) };
                 if"#,
     },
@@ -250,8 +259,8 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "Quint: an observation after an assert that fails",
-        old: "cond = and([cond, not(&failed)]);",
-        new: "",
+        old: "Vague::new(and([c, not(&failed)]), doubt)",
+        new: "Vague::new(c, doubt)",
     },
     Mutant {
         name: "a history without the last state",
@@ -275,8 +284,33 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "several violations, then no error",
-        old: r#"if !r.found.is_empty() {"#,
-        new: r#"if !r.found.is_empty() && !matches!(result, Ok(Outcome::NoError | Outcome::TooShort(_))) {"#,
+        old: "if found.is_empty() {",
+        new: "if found.is_empty() || matches!(rest, Ok((Outcome::NoError | Outcome::TooShort(_), _))) {",
+    },
+    Mutant {
+        name: "no word about errors after those that are found, which a value that is not specified can hide",
+        old: "Err(e) => Some(e.to_string()),\n        // A deadlock",
+        new: "Err(_) => None,\n        // A deadlock",
+    },
+    Mutant {
+        name: "no word about errors after one that is not about an invariant",
+        old: "(found.len() < opt.max_error).then(",
+        new: "false.then(",
+    },
+    Mutant {
+        name: "an assert that an assume does not depend on",
+        old: "let b = self.e.watch(|e| e.judge(a, &None, false))?;",
+        new: "let b = self.e.watch(|e| e.holds(a, &None, false, true))?;",
+    },
+    Mutant {
+        name: "an observation after an assert that only may fail",
+        old: "m.vague.iter().filter(|_| self.e.strict)",
+        new: "m.vague.iter().filter(|_| false)",
+    },
+    Mutant {
+        name: "an assert in a part of a temporal property that another part decides",
+        old: "Ok(self.note(&p.fails(last), false,",
+        new: "Ok(self.note(&Bool::from_bool(false), false,",
     },
     Mutant {
         name: "the same violation is found again",
@@ -295,8 +329,8 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "several violations: the view can have any value",
-        old: r#"or(cut.into_iter().chain([vague]))"#,
-        new: r#"{ let _ = (cut, vague); Bool::from_bool(false) }"#,
+        old: "doubt.is_missing().clone()]), None)",
+        new: "{ let _ = doubt; Bool::from_bool(false) }]), None)",
     },
     Mutant {
         name: "simulate always takes the first transition",
@@ -333,8 +367,8 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "an assert that fails only after a known violation ends the search",
-        old: r#"self.ask(&and([failed.clone(), new]), None)"#,
-        new: r#"self.ask(&and([failed.clone(), or([new, Bool::from_bool(true)])]), None)"#,
+        old: "self.ask(&and([failed.clone(), new, self.real()]), None)",
+        new: "self.ask(&and([failed.clone(), or([new, Bool::from_bool(true)]), self.real()]), None)",
     },
     Mutant {
         name: "a known violation in a first state hides an assert that fails in another",

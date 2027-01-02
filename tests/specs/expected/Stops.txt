@@ -5,3 +5,8 @@
 0 Stops --length=4 --init=initFive --next=pick --temporal=gets6
 12 Stops --length=4 --next=bad --temporal=gets6
 0 Stops --length=4 --init=initFive --next=bad --temporal=gets6
+# By hand: a violation of the first two would be wrong.
+75 Stops --length=2 --next=afterOr
+75 Stops --length=2 --next=afterIf
+0 Stops --length=2 --next=inside
+12 Stops --length=2 --next=insideBad

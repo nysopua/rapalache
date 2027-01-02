@@ -12,5 +12,10 @@ module Stops {
   }
   // The assert fails at 0.
   action bad = all { assert(x > 4), x' = 6, n' = n + 1 }
+  // An assert after a condition about any value. Some k is 1, so none of the two asserts of false is evaluated.
+  action afterOr = all { or { { nondet k: int = apalache::generate(1) k == 1 }, assert(false) }, x' = x, n' = n }
+  action afterIf = all { if ({ nondet k: int = apalache::generate(1) k == 1 }) true else assert(false), x' = x, n' = n }
+  action inside = { nondet k: int = apalache::generate(1) all { k > 0, assert(k > 0), x' = k, n' = n } }
+  action insideBad = { nondet k: int = apalache::generate(1) all { k > 0, assert(k > 1), x' = k, n' = n } }
   temporal gets6 = eventually(x == 6)
 }

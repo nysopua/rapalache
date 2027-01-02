@@ -1,0 +1,16 @@
+# By hand: it depends on the order in which Apalache computes this whether the assert fails.
+75 MayFail --length=2 --next=first --inv=positive
+75 MayFail --length=2 --next=each --inv=positive
+75 MayFail --length=2 --next=either --inv=positive
+75 MayFail --length=2 --next=step --inv=firstInv
+75 MayFail --length=2 --next=step --temporal=steps
+0 MayFail --length=2 --next=last --inv=positive
+0 MayFail --length=2 --next=step --inv=lastInv
+0 MayFail --length=2 --next=step --temporal=lastProperty
+75 MayFail --length=2 --next=up --observation=is2
+75 MayFail --length=2 --next=step --inv=gone
+0 MayFail --length=2 --next=step --inv=anyway
+75 MayFail --length=2 --next=step --temporal=other
+0 MayFail --length=2 --next=step --temporal=decided
+0 MayFail --length=2 --next=step --temporal=choice
+0 MayFail --length=2 --next=step --temporal=every

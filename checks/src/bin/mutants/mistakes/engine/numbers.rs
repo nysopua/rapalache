@@ -41,9 +41,9 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "a range with an end that has no limits is empty",
-        old: r#"            self.note(some);
+        old: r#"            self.note(Doubt::unreal(some));
 "#,
-        new: r#""#,
+        new: "",
     },
     Mutant {
         name: "a power with a negative exponent is 1",
@@ -62,8 +62,10 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "a power forgets the exponents that were left out",
-        old: "self.note(other);\n        }",
-        new: "let _ = other;\n        }",
+        old: r#"            self.note(Doubt::unreal(other));
+"#,
+        new: r#"            let _ = other;
+"#,
     },
     Mutant {
         name: "the cases of a power start at 0",
