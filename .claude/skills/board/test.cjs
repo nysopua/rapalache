@@ -118,8 +118,25 @@ const one = (list, more) => ({ works: { a: { title: '作業A', state: 'moving', 
         assert.equal(await p.locator('img').count(), 0);
       }
     },
+    '済んだ作業だけのとき、何も動いていないとは言わず、いつの記録かを出す': async () => {
+      let p = await open(one([...PASS, 'merge'], { state: 'done' }));
+      assert.equal(await p.innerText('h1'), '記録されている作業は、すべて済んでいます');
+      assert.match(await p.innerText('#last'), /最後の記録: 01-01 09:00.*まだ書かれていないかもしれません/);
+      await p.evaluate(() => window.put('log', 'z', { work: 'a', n: 99, k: 'make', t: new Date().toISOString(), what: 'y' }));
+      assert.match(await p.innerText('#last'), /\(0分前\)$/);
+    },
+    'これからの作業は、進めている数に入れず、2本まで出す': async () => {
+      const d = one(PASS);
+      for (const i of [1, 2, 3]) d.works['p' + i] = { title: 'これから' + i, state: 'planned', order: i };
+      const p = await open(d);
+      assert.match(await p.innerText('h1'), /1件をClaudeが進めています/);
+      assert.equal(await p.locator('#map .lane').count(), 3);
+      assert.equal(await p.locator('.v').count(), 1);
+      await p.click('#more');
+      assert.equal(await p.locator('#map .lane').count(), 4);
+    },
     '記録がないとき、読めないとき': async () => {
-      assert.match(await (await open({ works: {}, log: {}, orders: {}, acks: {}, measures: {}, features: {} })).innerText('h1'), /動いている作業はありません/);
+      assert.match(await (await open({ works: {}, log: {}, orders: {}, acks: {}, measures: {}, features: {} })).innerText('h1'), /作業の記録がまだありません/);
       assert.match(await (await open(null)).innerText('h1'), /読めませんでした/);
     },
   };

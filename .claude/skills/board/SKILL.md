@@ -36,6 +36,7 @@ description: rapalacheの作業の現在地と、Apalacheを覆う進み具合�
 
 - `title` はかなえたいことで、18字くらいまで。`intent` は何をかなえるか。`untried` は試していない書き方。
 - `state` は `planned`(これから)、`moving`(Claudeの番)、`waiting`(人の番。`ask` に1文で聞く)、`stopped`(止めている)、`done`(マージした)。変えるときは先に読み、版を `ifVersion` に渡す。
+- **作業は、PRを作るときではなく、始めるときに書く。** 書くまで、画面では動いていないように見える。順番が決まっている次の作業も、`planned` で書く。
 - `thread` は作業中のスレッド、`pr` はPRのアドレス。どちらも `https://` から書く。
 
 ## Apalacheを覆うまで

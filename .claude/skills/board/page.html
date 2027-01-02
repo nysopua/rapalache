@@ -31,7 +31,7 @@ button,textarea{font:inherit;color:inherit}button{cursor:pointer}button:focus-vi
 @media(max-width:700px){.cover{grid-template-columns:minmax(0,1fr)}.feats{grid-auto-flow:row}.feats li{display:grid;grid-template-columns:38px minmax(0,1fr);gap:0 12px;padding:0 0 14px}.feats li+li::before{display:none}.feats .o{margin:0}.det{grid-template-columns:minmax(0,1fr)}.log li{grid-template-columns:96px minmax(0,1fr)}.log span{grid-column:1/-1}}
 @media(prefers-reduced-motion:reduce){.halo{animation:none}}
 </style></head><body>
-<header><div class="in"><h1 id="now" aria-live="polite">読み込んでいます</h1><p id="far" hidden><a href="#cs"></a></p><div id="asks"></div><div id="map"></div><button class="pill" id="more" hidden style="margin-top:12px"></button></div></header>
+<header><div class="in"><h1 id="now" aria-live="polite">読み込んでいます</h1><p id="last"></p><p id="far" hidden><a href="#cs"></a></p><div id="asks"></div><div id="map"></div><button class="pill" id="more" hidden style="margin-top:12px"></button></div></header>
 <section id="cs" hidden><div class="in"><h2>Apalacheを覆うまで</h2><div class="cover" id="cover"></div><h3 id="fh">足す機能</h3><ol class="feats" id="feats"></ol></div></section>
 <section><div class="in"><h2 id="name"></h2>
 <form id="order" hidden><div class="row" id="acts"></div><label for="say" style="display:block;margin-top:12px">ひとこと伝える</label><textarea id="say" maxlength="1000"></textarea><button class="pill" id="send">伝える</button><p id="reply" aria-live="polite"></p></form>
@@ -45,7 +45,7 @@ const WORD={pass:'通過',fail:'不通過',run:'未了'},VERDICT={pass:'合格',
 const MISS={open:'見逃しあり',ok:'見逃しを了承',gone:'見逃しを解消'};
 const STATE={moving:['robot','Claudeの番'],waiting:['person','あなたの番'],stopped:['pause','止めています'],planned:['robot','これから'],done:['check','マージ済み']},KIND={stop:'止める',go:'進める',say:'ひとこと',test:'試し'};
 const LINES=['light-dark(#1b7a87,#46b3c0)','light-dark(#6a4fb3,#ab95ec)','light-dark(#2f62b8,#80aaf0)','light-dark(#3f7d2c,#86c46f)','light-dark(#b03579,#ee83b8)','light-dark(#8a5a1c,#d3a363)'];
-const TOP=62,DONE=3,LATE=5*60e3;
+const TOP=62,DONE=3,NEXT=2,OLD=60,LATE=5*60e3;
 let works=[],log=[],orders=[],acks=[],measures=[],features=[],all=false,sel=null,small=false,comments=null,can='off',busy=false,trouble='',loaded=false;
 // ログを順に読んで今の状態にする。「作る」の行が来たら、検査はすべて未了に戻る。
 function fold(w){
@@ -75,7 +75,7 @@ function reply(o){
  if(!a)return Date.now()-Date.parse(o.t)>LATE?`<span class="err">${name}に、まだ返事がありません。スレッドで直接伝えてください。</span>`:`${name}を送りました。Claudeの返事を待っています。`;
  return `${name}${a.s==='got'?'をClaudeが受け取りました。':a.s==='no'?'はできませんでした。':'は済みました。'}${esc(a.what||'')}`;
 }
-function rows(){const r={waiting:0,stopped:1,moving:2,planned:3,done:4},L=[...works].sort((a,b)=>(r[a.state]??2)-(r[b.state]??2)||(a.order||0)-(b.order||0));const end=w=>String(log.filter(s=>s.work===w.id).at(-1)?.t||''),old=L.filter(w=>w.state==='done').sort((a,b)=>end(b).localeCompare(end(a)));return[...L.filter(w=>w.state!=='done'),...old.filter((w,i)=>all||i<DONE||w.id===sel)]}
+function rows(){const r={waiting:0,stopped:1,moving:2,planned:3,done:4},L=[...works].sort((a,b)=>(r[a.state]??2)-(r[b.state]??2)||(a.order||0)-(b.order||0));const end=w=>String(log.filter(s=>s.work===w.id).at(-1)?.t||''),old=L.filter(w=>w.state==='done').sort((a,b)=>end(b).localeCompare(end(a)));const few=(l,n)=>l.filter((w,i)=>all||i<n||w.id===sel);return[...L.filter(w=>!['planned','done'].includes(w.state)),...few(L.filter(w=>w.state==='planned'),NEXT),...few(old,DONE)]}
 // 機能の状態は、その作業の路線から決める。機能の側には書かない。
 function feature(f){const w=works.find(w=>w.id===f.work);return!w||w.state==='planned'?['','まだ']:w.state==='done'?['done','済み']:w.state==='stopped'?['busy','止めています']:['busy',w.state==='waiting'?'作業中(あなたの番)':'作業中']}
 function cover(){
@@ -103,7 +103,7 @@ function map(){
  const W=Math.round($('map').clientWidth);if(!W)return;small=W<620;
  const R=rows(),LANE=(small?222:166)+(R.some(w=>fold(w).miss.length)?26:0),pad=small?34:74,x=k=>pad+K.indexOf(k)*(W-2*pad)/4,H=TOP+Math.max(R.length,1)*LANE,cw=small?62:116,focus=document.activeElement?.closest?.('#map button'),key=focus&&[focus.dataset.id,focus.dataset.w];
  $('map').innerHTML=`<svg viewBox="0 0 ${W} ${H}" height="${H}" aria-hidden="true">${K.map(k=>`<rect class="st" x="${x(k)-cw/2}" y="1" width="${cw}" height="${H-2}" rx="30"/>${icon(V[k][1],x(k),18,.9,'var(--mute)')}<text class="sn" x="${x(k)}" y="48" font-size="${small?(k==='third'?11.5:13):16}">${V[k][0]}</text>`).join('')}${R.map((w,i)=>line(w,TOP+i*LANE+(small?138:94),x)).join('')}</svg>`+R.map((w,i)=>{const f=fold(w),p=last(w.id,['stop','go']),wait=open(p)?`「${KIND[p.kind]}」の返事待ち`:stateOf(w)[1];
-  return`<div class="lane${small?' small':''}${sel&&sel!==w.id?' off':''}" style="top:${TOP+i*LANE}px;height:${LANE-6}px;--l:${w.line}"><button class="pick" data-id="${esc(w.id)}" aria-pressed="${sel===w.id}" aria-label="${esc(w.title)}。${sum(f)}。${f.miss.length?`残る見逃し: ${esc(missed(f))}。`:''}${wait}"></button><div class="head"><b>${esc(w.title)}${prNo(w)?` <small>${prNo(w)}</small>`:''}</b><span class="end"><span class="v ${f.verdict}">${VERDICT[f.verdict]}</span><small>${wait}</small>${act(w)}</span></div>${f.miss.length?`<small class="miss">残る見逃し: ${esc(missed(f))}</small>`:''}</div>`}).join('');
+  return`<div class="lane${small?' small':''}${sel&&sel!==w.id?' off':''}" style="top:${TOP+i*LANE}px;height:${LANE-6}px;--l:${w.line}"><button class="pick" data-id="${esc(w.id)}" aria-pressed="${sel===w.id}" aria-label="${esc(w.title)}。${sum(f)}。${f.miss.length?`残る見逃し: ${esc(missed(f))}。`:''}${wait}"></button><div class="head"><b>${esc(w.title)}${prNo(w)?` <small>${prNo(w)}</small>`:''}</b><span class="end">${w.state==='planned'&&!f.version?'':`<span class="v ${f.verdict}">${VERDICT[f.verdict]}</span>`}<small>${wait}</small>${act(w)}</span></div>${f.miss.length?`<small class="miss">残る見逃し: ${esc(missed(f))}</small>`:''}</div>`}).join('');
  if(key)[...document.querySelectorAll('#map button')].find(b=>b.dataset.id===key[0]&&b.dataset.w===key[1])?.focus({preventScroll:true});
 }
 const two=n=>String(n).padStart(2,'0'),time=t=>{const d=new Date(t);return isNaN(d)?'<time>時刻なし</time>':`<time datetime="${esc(t)}">${two(d.getMonth()+1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}</time>`};
@@ -112,10 +112,14 @@ function draw(){
  [...works].sort((a,b)=>a.id.localeCompare(b.id)).forEach((w,i)=>w.line=LINES[i%LINES.length]);
  if(sel&&!works.some(w=>w.id===sel))sel=null;
  const live=works.filter(w=>w.state!=='done'),you=live.filter(w=>w.state==='waiting'),stop=live.filter(w=>w.state==='stopped'),w=works.find(w=>w.id===sel);
- $('now').textContent=!live.length?'今、動いている作業はありません':you.length?`${live.length}件のうち${you.length}件が、あなたの番です`:`あなたの番はありません。${live.length-stop.length?`${live.length-stop.length}件をClaudeが進めます`:`${stop.length}件を止めています`}`;
+ const next=live.filter(w=>w.state==='planned'),going=live.length-you.length-stop.length-next.length;
+ $('now').textContent=!works.length?'作業の記録がまだありません':!live.length?'記録されている作業は、すべて済んでいます':you.length?`${live.length}件のうち${you.length}件が、あなたの番です`:`あなたの番はありません。${going?`${going}件をClaudeが進めています`:stop.length?`${stop.length}件を止めています`:`これからの作業が${next.length}件あります`}`;
+ // 記録は手で書くので、遅れうる。画面が空なのを「何も動いていない」と読ませないため、いつの記録かを必ず出す。
+ const t=log.reduce((m,s)=>Math.max(m,Date.parse(s.t)||0),0),min=Math.max(0,Math.floor((Date.now()-t)/6e4));
+ $('last').innerHTML=t?`最後の記録: ${time(new Date(t).toISOString())}(${min<60?`${min}分前`:min<2880?`${Math.floor(min/60)}時間前`:`${Math.floor(min/1440)}日前`})${min<OLD?'':'<b>。このあとに動いた作業は、まだ書かれていないかもしれません</b>'}`:'';
  $('asks').innerHTML=you.map(w=>`<button class="ask" data-id="${esc(w.id)}">${esc(w.ask||'判断を待っています。')}<small>${esc(w.title)}</small></button>`).join('');
  map();cover();
- const old=works.filter(w=>w.state==='done').length;$('more').hidden=old<=DONE;$('more').textContent=all?'済んだ作業を3本だけにする':`済んだ作業を全部見る(${old}本)`;
+ const old=works.filter(w=>w.state==='done').length;$('more').hidden=old<=DONE&&next.length<=NEXT;$('more').textContent=all?'一部だけを見る':`全部見る(これから${next.length}本、済み${old}本)`;
  $('order').hidden=!w||w.state==='done';$('det').className='det'+(w?'':' all');
  if(!w){$('name').textContent='最近の動き';$('det').innerHTML=`<ol class="log">${log.map(s=>[s,works.find(w=>w.id===s.work)]).filter(p=>p[1]).sort((a,b)=>String(b[0].t).localeCompare(String(a[0].t))||b[0].n-a[0].n).slice(0,10).map(p=>entry(...p)).join('')}</ol>`}
  else{const f=fold(w);$('name').innerHTML=`<i style="--l:${w.line}"></i>${esc(w.title)} <button class="pill" data-all>全部に戻る</button>`;
