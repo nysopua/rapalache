@@ -154,20 +154,35 @@ fn fits(t: &Ty) -> bool {
     }
 }
 
-/// The same set of integers as a part of an infinite one, in one of three ways
-fn in_integers(s: Ex, way: usize) -> Ex {
+/// The same set of integers with the help of an infinite one, in one of eight ways. `n` is another number each time.
+fn in_integers(s: Ex, way: usize, n: usize) -> Ex {
     let t = s.ty.clone();
     let all = op(&t, "Int", vec![]);
-    match way % 3 {
+    let minus = |a: Ex, b: Ex| op(&t, "SET_MINUS", vec![a, b]);
+    let (q, r, i) = (format!("inf_q{n}"), format!("inf_r{n}"), format!("inf_i{n}"));
+    let (named, infinite, one) = (name(&t, &q), name(&t, &r), name(&Ty::Int, &i));
+    let define = |x: &String, v: Ex, b: Ex| Ex { ty: t.clone(), k: K::Let(x.clone(), Box::new(v), Box::new(b)) };
+    // { i \in Int: i \in q }
+    let filter = op(&t, "SET_FILTER", vec![one.clone(), all.clone(), op(&Ty::Bool, "SET_IN", vec![one.clone(), named.clone()])]);
+    match way % 8 {
         0 => op(&t, "SET_INTERSECT", vec![all, s]),
         1 => op(&t, "SET_INTERSECT", vec![s, all]),
-        _ => op(&t, "SET_MINUS", vec![all.clone(), op(&t, "SET_MINUS", vec![all, s])]),
+        2 => minus(all.clone(), minus(all, s)),
+        3 => define(&q, s, filter),
+        4 => define(&q, s, define(&r, filter, infinite)),
+        5 => define(&r, minus(all.clone(), s), minus(all, infinite)),
+        6 => {
+            let none = op(&t, "SET_ENUM", vec![]);
+            op(&t, "SET_UNARY_UNION", vec![op(&set(&t), "SET_ENUM", vec![none, minus(all.clone(), minus(all, s))])])
+        }
+        // { i + 1: i \in { i \in Int: i + 1 \in q } }
+        _ => {
+            let more = op(&Ty::Int, "PLUS", vec![one.clone(), int(1)]);
+            let before = op(&t, "SET_FILTER", vec![one.clone(), all, op(&Ty::Bool, "SET_IN", vec![more, named.clone()])]);
+            let last = name(&Ty::Int, &format!("inf_j{n}"));
+            define(&q, s, op(&t, "SET_MAP", vec![op(&Ty::Int, "PLUS", vec![last.clone(), int(1)]), last, before]))
+        }
     }
-}
-
-/// An infinite set, which cannot be the argument of a definition
-fn is_endless(e: &Ex) -> bool {
-    matches!(&e.k, K::Op("Int", _)) || matches!(&e.k, K::Op("SET_MINUS", a) if is_endless(&a[0]))
 }
 
 /// Writes every third `x \in S` about integers with an infinite set.
@@ -178,7 +193,8 @@ fn with_infinite(e: &Ex, n: &mut usize) -> Ex {
             if matches!(*o, "SET_IN" | "SET_NOT_IN") && a[1].ty == set(&Ty::Int) {
                 *n += 1;
                 if *n % 3 == 1 {
-                    a[1] = in_integers(a[1].clone(), *n / 3);
+                    // Nothing can list the elements of the last one.
+                    a[1] = in_integers(a[1].clone(), *n / 3 % 7, *n);
                 }
             }
             K::Op(o, a)
@@ -212,7 +228,7 @@ fn with_gen(e: &Ex, n: &mut usize) -> Ex {
                     let inside = op(&Ty::Bool, "SET_IN", vec![a[0].clone(), set]);
                     a[2] = op(&Ty::Bool, "AND", vec![inside, a[2].clone()]);
                 } else if *n % 4 == 2 && a[0].ty == Ty::Int {
-                    a[1] = in_integers(a[1].clone(), *n / 4);
+                    a[1] = in_integers(a[1].clone(), *n / 4, *n + 1_000_000);
                 }
             }
         }
@@ -248,7 +264,7 @@ fn ex(&mut self, e: &Ex) -> J {
         K::Op(o, a) => {
             let args: Vec<J> = a.iter().map(|x| self.ex(x)).collect();
             let plain = json!({"oper": o, "args": args});
-            let Some(u) = element(o, &e.ty, a).filter(|_| is_value(e) && !a.iter().any(is_endless)) else { return node(&ty, "OperEx", plain) };
+            let Some(u) = element(o, &e.ty, a).filter(|_| is_value(e)) else { return node(&ty, "OperEx", plain) };
             self.values += 1;
             if self.values % 5 != 0 {
                 return node(&ty, "OperEx", plain);

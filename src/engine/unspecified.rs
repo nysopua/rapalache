@@ -149,7 +149,11 @@ impl Engine {
                 self.side.push(or(is));
                 V::Variant(n, out)
             }
-            (V::IntSet | V::NatSet | V::StrSet | V::Pow(_) | V::FunSet(..), _) => return Ok(like),
+            (
+                V::IntSet | V::NatSet | V::StrSet | V::Pow(_) | V::FunSet(..) | V::Range(..) | V::Seqs(_) | V::Tuples(_) | V::Records(_) | V::Any(_)
+                | V::Vague(..) | V::Again(_) | V::Minus(..) | V::Both(..) | V::Where(..) | V::Image(..),
+                _,
+            ) => return Ok(like),
             _ => return unsupported(format!("a value of type {ty:?} about which nothing is known")),
         };
         Ok(self.add(v))

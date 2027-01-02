@@ -1,0 +1,59 @@
+12 NamedPlain --length=2 --inv=ArgBad
+0 NamedPlain --length=2 --inv=ArgOk
+12 NamedPlain --length=2 --inv=BigBad
+0 NamedPlain --length=2 --inv=BigOk
+12 NamedPlain --length=2 --inv=EqualBad
+0 NamedPlain --length=2 --inv=EqualOk
+12 NamedPlain --length=2 --inv=FiniteBad
+0 NamedPlain --length=2 --inv=FiniteOk
+12 NamedPlain --length=2 --inv=FunBad
+0 NamedPlain --length=2 --inv=FunEmptyOk
+0 NamedPlain --length=2 --inv=FunOk
+12 NamedPlain --length=2 --inv=IfBad
+0 NamedPlain --length=2 --inv=IfOk
+12 NamedPlain --length=2 --inv=NestedBad
+12 NamedPlain --length=2 --inv=PowBad
+0 NamedPlain --length=2 --inv=PowOk
+12 NamedPlain --length=2 --inv=RecBad
+0 NamedPlain --length=2 --inv=RecOk
+12 NamedPlain --length=2 --inv=SeqBad
+12 NamedPlain --length=2 --inv=SeqBad2
+0 NamedPlain --length=2 --inv=SeqOk
+12 NamedPlain --length=2 --inv=StepBad
+0 NamedPlain --length=2 --inv=StepOk
+12 NamedPlain --length=2 --inv=TupBad
+0 NamedPlain --length=2 --inv=TupOk
+12 NamedPlain --length=2 --inv=Union2Bad
+12 NamedPlain --length=2 --inv=UnionBad
+0 NamedPlain --length=2 --inv=UnionOk
+12 NamedPlain --length=2 --inv=VagueBad
+0 NamedPlain --length=2 --inv=VagueOk
+12 NamedPlain --length=2 --inv=WhereBad
+12 NamedPlain --length=2 --inv=WhereBad2
+0 NamedPlain --length=2 --inv=WhereOk
+12 NamedPlain --length=2 --inv=WithinBad
+12 NamedPlain --length=2 --inv=WithinBad2
+0 NamedPlain --length=2 --inv=WithinOk
+0 NamedPlain --length=1 --next=Take --inv=ArgBad
+12 NamedPlain --length=1 --next=Take --inv=IfBad
+0 NamedPlain --length=1 --next=Take --inv=Union2Bad
+0 NamedPlain --length=1 --next=Take --inv=WithinBad2
+12 NamedPlain --length=2 --next=TakeArg --inv=ArgOk
+12 NamedPlain --length=2 --next=TakeArg --inv=FiniteBad
+12 NamedPlain --length=2 --next=TakeArg --inv=UnionBad
+12 NamedPlain --length=2 --next=TakeArg --inv=WhereOk
+12 NamedPlain --length=2 --next=TakeIf --inv=ArgOk
+0 NamedPlain --length=2 --next=TakeIf --inv=BigBad
+12 NamedPlain --length=2 --next=TakeIf --inv=EqualBad
+12 NamedPlain --length=2 --next=TakeIf --inv=WhereBad2
+0 NamedPlain --length=2 --next=TakeRecord --inv=ArgBad
+0 NamedPlain --length=2 --next=TakeRecord --inv=RecBad
+0 NamedPlain --length=2 --next=TakeRecord --inv=SeqOk
+0 NamedPlain --length=2 --next=TakeRecord --inv=UnionBad
+0 NamedPlain --length=2 --next=TakeUnion --inv=ArgBad
+12 NamedPlain --length=2 --next=TakeUnion --inv=BigOk
+0 NamedPlain --length=2 --next=TakeUnion --inv=RecBad
+0 NamedPlain --length=2 --next=TakeUnion --inv=UnionOk
+0 NamedPlain --length=2 --inv=FunEmptyOk2
+0 NamedPlain --length=2 --next=TakeArg --inv=GuardOk
+12 NamedPlain --length=2 --next=TakeArg --inv=GuardBad

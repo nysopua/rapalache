@@ -1,0 +1,36 @@
+12 KeptPlain --length=4 --inv=AboveBad
+0 KeptPlain --length=4 --inv=AboveOk
+0 KeptPlain --length=4 --inv=NameOk
+12 KeptPlain --length=4 --inv=RecordBad
+0 KeptPlain --length=4 --inv=RecordOk
+12 KeptPlain --length=4 --inv=SmallBad
+0 KeptPlain --length=4 --inv=TakeBad
+0 KeptPlain --length=4 --inv=TakeOk
+0 KeptPlain --length=4 --inv=ZeroBad
+12 KeptPlain --length=2 --next=Either --inv=AboveBad
+12 KeptPlain --length=2 --next=Either --inv=AboveOk
+0 KeptPlain --length=2 --next=Either --inv=NameOk
+0 KeptPlain --length=2 --next=Either --inv=RecordBad
+0 KeptPlain --length=2 --next=Either --inv=RecordOk
+12 KeptPlain --length=2 --next=Either --inv=SmallBad
+0 KeptPlain --length=2 --next=Either --inv=TakeBad
+0 KeptPlain --length=2 --next=Either --inv=TakeOk
+12 KeptPlain --length=2 --next=Either --inv=ZeroBad
+0 KeptPlain --length=3 --next=Move --inv=AboveBad
+12 KeptPlain --length=3 --next=Move --inv=AboveOk
+0 KeptPlain --length=3 --next=Move --inv=NameOk
+12 KeptPlain --length=3 --next=Move --inv=RecordBad
+0 KeptPlain --length=3 --next=Move --inv=RecordOk
+12 KeptPlain --length=3 --next=Move --inv=SmallBad
+0 KeptPlain --length=3 --next=Move --inv=TakeBad
+0 KeptPlain --length=3 --next=Move --inv=TakeOk
+0 KeptPlain --length=3 --next=Move --inv=ZeroBad
+12 KeptPlain --length=2 --next=Take --inv=AboveBad
+0 KeptPlain --length=2 --next=Take --inv=AboveOk
+0 KeptPlain --length=2 --next=Take --inv=NameOk
+12 KeptPlain --length=2 --next=Take --inv=RecordBad
+12 KeptPlain --length=2 --next=Take --inv=RecordOk
+12 KeptPlain --length=2 --next=Take --inv=SmallBad
+12 KeptPlain --length=2 --next=Take --inv=TakeBad
+0 KeptPlain --length=2 --next=Take --inv=TakeOk
+0 KeptPlain --length=2 --next=Take --inv=ZeroBad

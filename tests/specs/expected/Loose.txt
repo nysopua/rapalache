@@ -1,0 +1,15 @@
+# rapalache refuses these, since such a set can have any elements, or infinitely many. In `LoosePlain`, where each of them has one of a few
+# values, Apalache finds a violation for each except for OneOk. So 0 would be wrong for the others, and 12 for OneOk.
+75 Loose --length=2 --inv=EqualBad
+75 Loose --length=2 --inv=EqualBad2
+75 Loose --length=2 --inv=FiniteBad
+75 Loose --length=2 --inv=FiniteBad2
+75 Loose --length=2 --inv=InBad
+75 Loose --length=2 --inv=RecordBad
+75 Loose --length=1 --next=Guard --inv=SevenBad
+75 Loose --length=2 --next=Keep --inv=OneBad
+75 Loose --length=2 --next=Keep --inv=OneOk
+75 Loose --length=2 --next=KeepUsed --inv=OneBad
+75 Loose --length=2 --next=KeepUsed --inv=OneOk
+# By hand: {x} is finite, and so is a part of it.
+0 Loose --length=2 --inv=FiniteOk

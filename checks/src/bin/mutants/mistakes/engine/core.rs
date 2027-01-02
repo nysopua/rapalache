@@ -11,7 +11,12 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "a view takes values from before, without what is not specified about them",
-        old: "let known = (std::mem::take(&mut self.constants), std::mem::take(&mut self.apps), std::mem::take(&mut self.as_fun));",
-        new: "let known = (self.constants.clone(), self.apps.clone(), self.as_fun.clone());",
+        old: "let (apps, as_fun) = (std::mem::take(&mut self.apps), std::mem::take(&mut self.as_fun));",
+        new: "let (apps, as_fun) = (self.apps.clone(), self.as_fun.clone());",
+    },
+    Mutant {
+        name: "a set in a variable forgets the numbers that were left out",
+        old: "self.cut.extend(cut);",
+        new: "let _ = cut;",
     },
 ];

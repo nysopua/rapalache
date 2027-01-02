@@ -2,6 +2,10 @@
 
 use super::*;
 
+fn is_set(v: &V) -> bool {
+    !matches!(v, V::B(_) | V::I(_) | V::S(_) | V::Tup(_) | V::Rec(_) | V::Fun(_) | V::Seq(..) | V::Variant(..))
+}
+
 impl Engine {
     /// Does the cell have this value?
     pub fn is(&self, id: Id, v: &Value) -> Res<Bool> {
@@ -55,7 +59,18 @@ impl Engine {
         if let Some(r) = self.eqs.get(&key) {
             return Ok(r.clone());
         }
-        let r = match (self.cell(a).clone(), self.cell(b).clone()) {
+        let before = self.cut.len();
+        let (r, vague) = self.watch(|e| e.compare_cells(a, b))?;
+        // The next comparison has to say this again.
+        if vague.as_bool() == Some(false) && self.cut.len() == before {
+            self.eqs.insert(key, r.clone());
+        }
+        self.note(vague);
+        Ok(r)
+    }
+
+    fn compare_cells(&mut self, a: Id, b: Id) -> Res<Bool> {
+        Ok(match (self.cell(a).clone(), self.cell(b).clone()) {
             (V::B(x), V::B(y)) => iff(&x, &y),
             (V::I(x), V::I(y)) | (V::S(x), V::S(y)) => eq_int(&x, &y),
             (V::Tup(x), V::Tup(y)) if x.len() == y.len() => {
@@ -74,14 +89,6 @@ impl Engine {
                     c.push(self.equal(x.1, y.1)?);
                 }
                 and(c)
-            }
-            (V::Set(_), V::Set(_)) => {
-                let x = self.subset(a, b)?;
-                if x.as_bool() == Some(false) {
-                    x
-                } else {
-                    and([x, self.subset(b, a)?])
-                }
             }
             (V::Fun(x), V::Fun(y)) => {
                 let mut c = vec![];
@@ -128,16 +135,19 @@ impl Engine {
                 and(c)
             }
             (V::Pow(x), V::Pow(y)) => self.equal(x, y)?,
-            (V::Pow(_) | V::FunSet(..), V::Set(_) | V::Pow(_) | V::FunSet(..)) | (V::Set(_), V::Pow(_) | V::FunSet(..)) => {
-                let (a, b) = (self.expand(a)?, self.expand(b)?);
-                self.equal(a, b)?
-            }
-            // Different infinite sets, or an infinite one and a finite one.
-            (V::IntSet | V::NatSet, V::IntSet | V::NatSet | V::Set(_)) | (V::Set(_), V::IntSet | V::NatSet) => t(false),
-            (V::StrSet, V::Set(_)) | (V::Set(_), V::StrSet) => t(false),
+            (V::IntSet, V::NatSet) | (V::NatSet, V::IntSet) => t(false),
+            (x, y) if is_set(&x) && is_set(&y) => match (self.is_finite(a), self.is_finite(b)) {
+                (Some(x), Some(y)) if x != y => t(false),
+                _ => {
+                    let x = self.subset(a, b)?;
+                    if x.as_bool() == Some(false) {
+                        x
+                    } else {
+                        and([x, self.subset(b, a)?])
+                    }
+                }
+            },
             _ => return unsupported(format!("the comparison of {} with {}", self.kind(a), self.kind(b))),
-        };
-        self.eqs.insert(key, r.clone());
-        Ok(r)
+        })
     }
 }
