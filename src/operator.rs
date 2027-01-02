@@ -1,4 +1,8 @@
 //! The operators of an expression. Another one does not exist, so a misspelled one does not compile.
+//!
+//! An `Op` takes values. Its arguments are expressions like any other, and it is the same before and after the preprocessing.
+//! A `Form` has arguments of its own kinds, such as the name that a quantifier binds, or an operator. The preprocessing has a case
+//! for each, and nothing after it sees one (see `prepared`).
 
 /// An operator of TLA+ or of Apalache, or one that is only known here. The arguments are in the order of Apalache.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -14,14 +18,6 @@ pub enum Op {
     Case,
     /// The value of OTHER first, and then as `Case`
     CaseOther,
-    /// name, set, body. So do `Forall`, `Choose` and `Filter`.
-    Exists,
-    Forall,
-    Choose,
-    /// The same without a set
-    ExistsAny,
-    ForallAny,
-    ChooseAny,
     Eq,
     Ne,
     Distinct,
@@ -42,9 +38,6 @@ pub enum Op {
     BigUnion,
     Intersect,
     SetMinus,
-    Filter,
-    /// body, name, set, name, set, ... So does `FunCtor`.
-    Map,
     Times,
     Powerset,
     Cardinality,
@@ -54,7 +47,6 @@ pub enum Op {
     Apply,
     Domain,
     Except,
-    FunCtor,
     FunSet,
     SetAsFun,
     Tuple,
@@ -75,37 +67,16 @@ pub enum Op {
     SubSeq,
     Len,
     Capacity,
-    Select,
-    MkSeq,
-
-    /// Before the preprocessing: operator, start, set or sequence (for `Repeat`: operator, number, start).
-    /// After it: the names of the operator, its body, start, set or sequence or number.
-    Fold(Fold),
 
     // Steps
-    Prime,
-    Unchanged,
-    Enabled,
     /// `x' := e`
     Assign,
-    /// `[A]_v` and `<A>_v`. After the preprocessing, they are only in a temporal property, where it matters that it has this form.
-    /// Then the only argument is what they mean.
-    KeepOr,
-    MustChange,
     Temporal(Temporal),
 
     // Of Apalache
-    /// The first argument is an operator, and the others are its arguments.
-    OperApp,
     Guess,
     /// `Gen(n)` is some value of its type, a new one for each place where it is written.
     Gen,
-    /// These only say something about their first argument.
-    Label,
-    Skolem,
-    Expand,
-    ConstCardinality,
-    TypeHint,
 
     // Only known here
     /// `any { a, b }` of Quint: like `Or`, but each of them can be the first one that is evaluated.
@@ -124,14 +95,88 @@ pub enum Op {
     Put,
     /// tag, variant: the value of a variant, where a condition around it says that it has the tag
     Payload,
-    /// A value that is the same in all states
-    Constant,
     /// Always true. It has the guards of the CASE of an action, and says where TLA+ does not specify which of its arms is taken.
     OneArm,
-    /// The body of a definition that could not be read. Its only argument says why.
-    Unreadable,
     /// Another operator of Apalache. The first argument is its name, and the others are its arguments.
     Unknown,
+}
+
+/// What the preprocessing turns into something else
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Form {
+    /// The first argument is an operator, and the others are its arguments.
+    OperApp,
+    /// These only say something about their first argument.
+    Label,
+    Skolem,
+    Expand,
+    ConstCardinality,
+    TypeHint,
+    /// name, set, body
+    Each(Each),
+    /// The same without a set: name, body
+    ExistsAny,
+    ForallAny,
+    ChooseAny,
+    /// body, name, set, name, set, ...
+    Build(Build),
+    /// operator, start, set or sequence (for `Repeat`: operator, number, start)
+    Fold(Fold),
+    /// number, operator
+    MkSeq,
+    /// sequence, operator
+    Select,
+    Prime,
+    Unchanged,
+    Enabled,
+    /// action, variables
+    Bracket(Bracket),
+    /// The body of a definition that could not be read. Its only argument says why.
+    Unreadable,
+}
+
+/// An operator as it is written
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Syntax {
+    Op(Op),
+    Form(Form),
+}
+
+impl From<Op> for Syntax {
+    fn from(o: Op) -> Syntax {
+        Syntax::Op(o)
+    }
+}
+impl From<Form> for Syntax {
+    fn from(f: Form) -> Syntax {
+        Syntax::Form(f)
+    }
+}
+
+/// What looks at a condition for each element of a set
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Each {
+    Exists,
+    Forall,
+    Choose,
+    Filter,
+}
+
+/// What makes a value for each element of a set
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Build {
+    /// `{ e: x \in S, y \in T }`
+    Map,
+    /// `[x \in S, y \in T |-> e]`
+    Fun,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Bracket {
+    /// `[A]_v`
+    KeepOr,
+    /// `<A>_v`
+    MustChange,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -175,7 +220,10 @@ pub enum Temporal {
 }
 
 macro_rules! names {
-    ($($op:ident $(($family:ident::$member:ident))? = $name:literal,)*) => {
+    (
+        Op { $($op:ident $(($family:ident::$member:ident))? = $name:literal,)* }
+        Form { $($form:ident $(($form_family:ident::$form_member:ident))? = $form_name:literal,)* }
+    ) => {
         impl Op {
             /// The name in the JSON of Apalache. It has no name with `rapalache!`, but `checks` makes specs with them.
             pub fn name(self) -> &'static str {
@@ -183,125 +231,130 @@ macro_rules! names {
                     $(Op::$op $(($family::$member))? => $name,)*
                 }
             }
+        }
 
-            pub fn read(name: &str) -> Option<Op> {
-                match name {
-                    $($name => Some(Op::$op $(($family::$member))?),)*
-                    _ => None,
-                }
+        impl Syntax {
+            pub fn read(name: &str) -> Option<Syntax> {
+                Some(match name {
+                    $($name => Op::$op $(($family::$member))?.into(),)*
+                    $($form_name => Form::$form $(($form_family::$form_member))?.into(),)*
+                    _ => return None,
+                })
             }
         }
     };
 }
 
 names! {
-    And = "AND",
-    Or = "OR",
-    Not = "NOT",
-    Implies = "IMPLIES",
-    Equiv = "EQUIV",
-    If = "IF_THEN_ELSE",
-    Case = "CASE",
-    CaseOther = "CASE_OTHER",
-    Exists = "EXISTS3",
-    Forall = "FORALL3",
-    Choose = "CHOOSE3",
-    ExistsAny = "EXISTS2",
-    ForallAny = "FORALL2",
-    ChooseAny = "CHOOSE2",
-    Eq = "EQ",
-    Ne = "NE",
-    Distinct = "Apalache!Distinct",
-    Arith(Arith::Plus) = "PLUS",
-    Arith(Arith::Minus) = "MINUS",
-    Arith(Arith::Mult) = "MULT",
-    Arith(Arith::Div) = "DIV",
-    Arith(Arith::Mod) = "MOD",
-    Arith(Arith::Pow) = "POW",
-    Compare(Compare::Lt) = "LT",
-    Compare(Compare::Le) = "LE",
-    Compare(Compare::Gt) = "GT",
-    Compare(Compare::Ge) = "GE",
-    Negate = "UNARY_MINUS",
-    Interval = "INT_RANGE",
-    Set = "SET_ENUM",
-    In = "SET_IN",
-    NotIn = "SET_NOT_IN",
-    SubsetEq = "SET_SUBSET_EQ",
-    Union = "SET_UNION2",
-    BigUnion = "SET_UNARY_UNION",
-    Intersect = "SET_INTERSECT",
-    SetMinus = "SET_MINUS",
-    Filter = "SET_FILTER",
-    Map = "SET_MAP",
-    Times = "SET_TIMES",
-    Powerset = "SET_POWERSET",
-    Cardinality = "FiniteSets!Cardinality",
-    IsFinite = "FiniteSets!IsFiniteSet",
-    Apply = "FUN_APP",
-    Domain = "DOMAIN",
-    Except = "EXCEPT",
-    FunCtor = "FUN_CTOR",
-    FunSet = "FUN_SET",
-    SetAsFun = "Apalache!SetAsFun",
-    Tuple = "TUPLE",
-    Record = "RECORD",
-    RecordSet = "RECORD_SET",
-    Variant = "Variants!Variant",
-    VariantTag = "Variants!VariantTag",
-    VariantGetUnsafe = "Variants!VariantGetUnsafe",
-    VariantGetOrElse = "Variants!VariantGetOrElse",
-    VariantFilter = "Variants!VariantFilter",
-    Seqs = "Sequences!Seq",
-    Append = "Sequences!Append",
-    Concat = "Sequences!Concat",
-    Head = "Sequences!Head",
-    Tail = "Sequences!Tail",
-    SubSeq = "Sequences!SubSeq",
-    Len = "Sequences!Len",
-    Capacity = "ApalacheInternal!__ApalacheSeqCapacity",
-    Select = "Sequences!SelectSeq",
-    MkSeq = "Apalache!MkSeq",
-    Fold(Fold::Set) = "Apalache!ApaFoldSet",
-    Fold(Fold::Left) = "Apalache!ApaFoldSeqLeft",
-    Fold(Fold::Right) = "rapalache!FoldRight",
-    Fold(Fold::Repeat) = "Apalache!Repeat",
-    Prime = "PRIME",
-    Unchanged = "UNCHANGED",
-    Enabled = "ENABLED",
-    Assign = "Apalache!:=",
-    KeepOr = "STUTTER",
-    MustChange = "NO_STUTTER",
-    Temporal(Temporal::Always) = "GLOBALLY",
-    Temporal(Temporal::Eventually) = "EVENTUALLY",
-    Temporal(Temporal::LeadsTo) = "LEADS_TO",
-    Temporal(Temporal::Guarantees) = "GUARANTEES",
-    Temporal(Temporal::WeakFairness) = "WEAK_FAIRNESS",
-    Temporal(Temporal::StrongFairness) = "STRONG_FAIRNESS",
-    Temporal(Temporal::Exists) = "TEMPORAL_EXISTS",
-    Temporal(Temporal::Forall) = "TEMPORAL_FORALL",
-    OperApp = "OPER_APP",
-    Guess = "Apalache!Guess",
-    Gen = "Apalache!Gen",
-    Label = "LABEL",
-    Skolem = "Apalache!Skolem",
-    Expand = "Apalache!Expand",
-    ConstCardinality = "Apalache!ConstCardinality",
-    TypeHint = "Apalache!<:",
-    Any = "rapalache!Any",
-    Assert = "rapalache!Assert",
-    Replace = "rapalache!Replace",
-    Slice = "rapalache!Slice",
-    Rest = "rapalache!Tail",
-    Quotient = "rapalache!Quotient",
-    Remainder = "rapalache!Remainder",
-    Range = "rapalache!Range",
-    Put = "rapalache!Put",
-    Payload = "rapalache!Payload",
-    Constant = "rapalache!Constant",
-    OneArm = "rapalache!OneArm",
-    Unreadable = "rapalache!Unreadable",
-    Unknown = "rapalache!Unknown",
+    Op {
+        And = "AND",
+        Or = "OR",
+        Not = "NOT",
+        Implies = "IMPLIES",
+        Equiv = "EQUIV",
+        If = "IF_THEN_ELSE",
+        Case = "CASE",
+        CaseOther = "CASE_OTHER",
+        Eq = "EQ",
+        Ne = "NE",
+        Distinct = "Apalache!Distinct",
+        Arith(Arith::Plus) = "PLUS",
+        Arith(Arith::Minus) = "MINUS",
+        Arith(Arith::Mult) = "MULT",
+        Arith(Arith::Div) = "DIV",
+        Arith(Arith::Mod) = "MOD",
+        Arith(Arith::Pow) = "POW",
+        Compare(Compare::Lt) = "LT",
+        Compare(Compare::Le) = "LE",
+        Compare(Compare::Gt) = "GT",
+        Compare(Compare::Ge) = "GE",
+        Negate = "UNARY_MINUS",
+        Interval = "INT_RANGE",
+        Set = "SET_ENUM",
+        In = "SET_IN",
+        NotIn = "SET_NOT_IN",
+        SubsetEq = "SET_SUBSET_EQ",
+        Union = "SET_UNION2",
+        BigUnion = "SET_UNARY_UNION",
+        Intersect = "SET_INTERSECT",
+        SetMinus = "SET_MINUS",
+        Times = "SET_TIMES",
+        Powerset = "SET_POWERSET",
+        Cardinality = "FiniteSets!Cardinality",
+        IsFinite = "FiniteSets!IsFiniteSet",
+        Apply = "FUN_APP",
+        Domain = "DOMAIN",
+        Except = "EXCEPT",
+        FunSet = "FUN_SET",
+        SetAsFun = "Apalache!SetAsFun",
+        Tuple = "TUPLE",
+        Record = "RECORD",
+        RecordSet = "RECORD_SET",
+        Variant = "Variants!Variant",
+        VariantTag = "Variants!VariantTag",
+        VariantGetUnsafe = "Variants!VariantGetUnsafe",
+        VariantGetOrElse = "Variants!VariantGetOrElse",
+        VariantFilter = "Variants!VariantFilter",
+        Seqs = "Sequences!Seq",
+        Append = "Sequences!Append",
+        Concat = "Sequences!Concat",
+        Head = "Sequences!Head",
+        Tail = "Sequences!Tail",
+        SubSeq = "Sequences!SubSeq",
+        Len = "Sequences!Len",
+        Capacity = "ApalacheInternal!__ApalacheSeqCapacity",
+        Assign = "Apalache!:=",
+        Temporal(Temporal::Always) = "GLOBALLY",
+        Temporal(Temporal::Eventually) = "EVENTUALLY",
+        Temporal(Temporal::LeadsTo) = "LEADS_TO",
+        Temporal(Temporal::Guarantees) = "GUARANTEES",
+        Temporal(Temporal::WeakFairness) = "WEAK_FAIRNESS",
+        Temporal(Temporal::StrongFairness) = "STRONG_FAIRNESS",
+        Temporal(Temporal::Exists) = "TEMPORAL_EXISTS",
+        Temporal(Temporal::Forall) = "TEMPORAL_FORALL",
+        Guess = "Apalache!Guess",
+        Gen = "Apalache!Gen",
+        Any = "rapalache!Any",
+        Assert = "rapalache!Assert",
+        Replace = "rapalache!Replace",
+        Slice = "rapalache!Slice",
+        Rest = "rapalache!Tail",
+        Quotient = "rapalache!Quotient",
+        Remainder = "rapalache!Remainder",
+        Range = "rapalache!Range",
+        Put = "rapalache!Put",
+        Payload = "rapalache!Payload",
+        OneArm = "rapalache!OneArm",
+        Unknown = "rapalache!Unknown",
+    }
+    Form {
+        Each(Each::Exists) = "EXISTS3",
+        Each(Each::Forall) = "FORALL3",
+        Each(Each::Choose) = "CHOOSE3",
+        ExistsAny = "EXISTS2",
+        ForallAny = "FORALL2",
+        ChooseAny = "CHOOSE2",
+        Each(Each::Filter) = "SET_FILTER",
+        Build(Build::Map) = "SET_MAP",
+        Build(Build::Fun) = "FUN_CTOR",
+        Select = "Sequences!SelectSeq",
+        MkSeq = "Apalache!MkSeq",
+        Fold(Fold::Set) = "Apalache!ApaFoldSet",
+        Fold(Fold::Left) = "Apalache!ApaFoldSeqLeft",
+        Fold(Fold::Right) = "rapalache!FoldRight",
+        Fold(Fold::Repeat) = "Apalache!Repeat",
+        Prime = "PRIME",
+        Unchanged = "UNCHANGED",
+        Enabled = "ENABLED",
+        Bracket(Bracket::KeepOr) = "STUTTER",
+        Bracket(Bracket::MustChange) = "NO_STUTTER",
+        OperApp = "OPER_APP",
+        Label = "LABEL",
+        Skolem = "Apalache!Skolem",
+        Expand = "Apalache!Expand",
+        ConstCardinality = "Apalache!ConstCardinality",
+        TypeHint = "Apalache!<:",
+    }
 }
 
 impl std::fmt::Display for Op {

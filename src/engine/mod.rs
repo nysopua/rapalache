@@ -20,8 +20,7 @@ mod terms;
 mod unspecified;
 
 use crate::checker::Value;
-use crate::ir::*;
-use crate::prep::{has_assert, has_gen, mentions};
+use crate::prepared::*;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;

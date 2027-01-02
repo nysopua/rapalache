@@ -2,7 +2,7 @@
 //! before `quint compile` puts them together, from `quint typecheck --out`.
 
 use rapalache::checker::{check, Options};
-use rapalache::ir::{self, input, unsupported, Def, Error, Op, Res, Ty, K};
+use rapalache::ir::{self, input, unsupported, Def, Error, Form, Op, Res, Ty, K};
 use serde_json::{json, Value as J};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -216,7 +216,7 @@ impl Resolver<'_> {
         // A state machine that does nothing.
         m.vars.push("x".into());
         let zero = ir::mk(Ty::Int, K::Int("0".into()));
-        let x = ir::op(Ty::Int, Op::Prime, vec![ir::name(Ty::Int, "x")]);
+        let x = ir::op(Ty::Int, Form::Prime, vec![ir::name(Ty::Int, "x")]);
         let body = ir::op(Ty::Bool, Op::Eq, vec![x, zero]);
         m.defs.push(Def::value("start".into(), body));
         let opt = Options {

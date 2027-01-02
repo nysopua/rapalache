@@ -255,6 +255,7 @@ a set is a list of cells that can be its elements, each with a condition for bei
 | `src/modules.rs` | calls `quint`, and finds the modules to check in a `.qnt` file | |
 | `src/quint.rs` | reads the output of `quint compile` | `Quint.scala` in `tla-io` |
 | `src/prep.rs` | applies operators, moves primes to variables | `tla-pp` |
+| `src/prepared.rs` | an expression after `src/prep.rs`, as the files below use it | |
 | `src/trans.rs` | finds the assignments and splits actions into transitions | `tla-assignments` |
 | `src/engine/` | translates to SMT, with one file for each concern: `sets`, `functions`, `numbers`, `choices`, ... | `tla-bmcmt`: `rules`, `CherryPick`, `LazyEquality`, `Arena` |
 | `src/temporal.rs` | when an execution violates a temporal property | `LoopEncoder`, `TableauEncoder` in `tla-pp` |

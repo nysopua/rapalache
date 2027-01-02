@@ -59,13 +59,13 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "mustChange is allowed inside of always",
-        old: "always(part(x, Op::KeepOr)?)",
-        new: "always(part(x, if bracket(x, Op::MustChange).is_some() { Op::MustChange } else { Op::KeepOr })?)",
+        old: "always(part(x, Bracket::KeepOr)?)",
+        new: "always(part(x, if bracket(x, Bracket::MustChange).is_some() { Bracket::MustChange } else { Bracket::KeepOr })?)",
     },
     Mutant {
         name: "orKeep is allowed inside of eventually",
-        old: "eventually(part(x, Op::MustChange)?)",
-        new: "eventually(part(x, if bracket(x, Op::KeepOr).is_some() { Op::KeepOr } else { Op::MustChange })?)",
+        old: "eventually(part(x, Bracket::MustChange)?)",
+        new: "eventually(part(x, if bracket(x, Bracket::KeepOr).is_some() { Bracket::KeepOr } else { Bracket::MustChange })?)",
     },
     Mutant {
         name: "a loop is not used if eventually is inside of eventually",

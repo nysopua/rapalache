@@ -11,7 +11,7 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "a witness for FORALL",
-        old: r#"if (o == Op::Exists) != neg && witness {"#,
+        old: r#"if exists && witness {"#,
         new: "if witness {",
     },
     Mutant {
@@ -67,13 +67,13 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "Quint: an assert in a constant",
-        old: r#"(Op::Constant, [x]) => self.fails(x, &None),"#,
-        new: r#"(Op::Constant, [_]) => Ok(never()),"#,
+        old: r#"K::Constant(x) => return self.fails(x, &None),"#,
+        new: r#"K::Constant(_) => return Ok(never()),"#,
     },
     Mutant {
         name: "Quint: an assert in the body of a set",
-        old: r#"(Op::Map | Op::FunCtor, [p, sets @ ..]) => self"#,
-        new: r#"(Op::Map | Op::FunCtor, [p, sets @ ..]) if false => self"#,
+        old: r#"K::Build(_, p, over) => return self"#,
+        new: r#"K::Build(_, p, over) if false => return self"#,
     },
     Mutant {
         name: "Quint: an assert in a part of if",
@@ -93,8 +93,8 @@ pub const ALL: &[Mutant] = &[
     Mutant {
         name: "Quint: an assert inside of a fold",
         old: r#"if self.may_assert(body) {
-                    return unsupported("an assert ins"#,
+            return unsupported("an assert ins"#,
         new: r#"if false {
-                    return unsupported("an assert ins"#,
+            return unsupported("an assert ins"#,
     },
 ];

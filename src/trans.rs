@@ -1,8 +1,7 @@
 //! Finds the symbolic transitions of an action: a list of alternatives, each of which gives every variable
 //! its next value exactly once. This is the job of `tla-assignments` in Apalache.
 
-use crate::ir::*;
-use crate::prep::{has_assert, mentions};
+use crate::prepared::*;
 use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
 
@@ -58,8 +57,8 @@ pub fn transitions(action: &E, vars: &[Rc<str>], what: &str) -> Res<Vec<T>> {
 }
 
 fn primed(e: &E) -> Option<&Rc<str>> {
-    match e.as_op() {
-        Some((Op::Prime, [x])) => x.as_name(),
+    match &e.k {
+        K::Next(n) => Some(n),
         _ => None,
     }
 }
@@ -88,9 +87,9 @@ fn assigns(e: &E, done: &Vars) -> bool {
             Op::If => assigns(&a[1], done) || assigns(&a[2], done),
             Op::Case => a.chunks(2).any(|p| assigns(&p[1], done)),
             Op::CaseOther => assigns(&a[0], done) || a[1..].chunks(2).any(|p| assigns(&p[1], done)),
-            Op::Exists => assigns(&a[2], done),
             _ => false,
         },
+        K::Each(Each::Exists, _, _, b) => assigns(b, done),
         K::Let(_, b) => assigns(b, done),
         _ => false,
     }
@@ -99,10 +98,8 @@ fn assigns(e: &E, done: &Vars) -> bool {
 /// The first primed variable in `e` without a next value.
 fn missing(e: &Ex, done: &Vars) -> Option<Rc<str>> {
     match &e.k {
-        K::Op(o, a) if *o == Op::Prime => a[0].as_name().filter(|n| !done.contains(*n)).cloned(),
-        K::Op(_, a) => a.iter().find_map(|x| missing(x, done)),
-        K::Let(ds, b) => missing(b, done).or_else(|| ds.iter().find_map(|d| missing(&d.body, done))),
-        _ => None,
+        K::Next(n) => (!done.contains(n)).then(|| n.clone()),
+        _ => e.parts().into_iter().find_map(|x| missing(x, done)),
     }
 }
 fn ready(e: &E, done: &Vars) -> R<()> {
@@ -166,15 +163,14 @@ fn split(e: &E, done: &Vars, all: &Vars) -> R<Vec<(T, Vars)>> {
                 es.push(and(other));
                 alternatives(es)
             }
-            Op::Exists => {
-                ready(&a[1], done)?;
-                let x = a[0].as_name().expect("the preprocessor makes each bound variable a name");
-                let inner = split(&a[2], done, all)?;
-                Ok(inner.into_iter().map(|(t, d)| (T::Exists(x.clone(), a[1].clone(), Box::new(t)), d)).collect())
-            }
             _ => unreachable!("assigns() accepts only the operators above"),
         },
-        _ => unreachable!("assigns() accepts only operators and LET"),
+        K::Each(_, x, s, b) => {
+            ready(s, done)?;
+            let inner = split(b, done, all)?;
+            Ok(inner.into_iter().map(|(t, d)| (T::Exists(x.clone(), s.clone(), Box::new(t)), d)).collect())
+        }
+        _ => unreachable!("assigns() accepts only operators, LET and quantifiers"),
     }
 }
 
@@ -188,13 +184,11 @@ fn possible_then(ts: &[&T]) -> E {
     let Some((t, rest)) = ts.split_first() else { return boolean(true) };
     let then = |first: &[&T]| possible_then(&[first, rest].concat());
     let some = |x: &Rc<str>, s: &E, body: E| {
-        // The elements of {} can have a type that is not known.
-        let ty = if let Ty::Set(ty) = &s.ty { (**ty).clone() } else { s.ty.clone() };
         // Without a need for the value, this does not go through all elements.
         if nonempty(s) && !mentions(&body, &HashSet::from([x.clone()])) {
             return body;
         }
-        op(Ty::Bool, Op::Exists, vec![name(ty, x), name_next(s), body])
+        mk(Ty::Bool, K::Each(Each::Exists, x.clone(), name_next(s), body))
     };
     match t {
         T::Cond(e) => and(vec![name_next(e), then(&[])]),
@@ -205,7 +199,7 @@ fn possible_then(ts: &[&T]) -> E {
         T::And(ts) => then(&ts.iter().collect::<Vec<_>>()),
         T::Exists(x, s, t) => some(x, s, then(&[t])),
         T::Let(ds, t) => {
-            let ds = ds.iter().map(|d| Rc::new(Def { body: name_next(&d.body), ..(**d).clone() })).collect();
+            let ds = ds.iter().map(|d| Def::value(d.name.clone(), name_next(&d.body))).collect();
             let_used(ds, then(&[t]))
         }
     }
@@ -227,9 +221,9 @@ fn let_used(ds: Vec<Rc<Def>>, body: E) -> E {
 fn nonempty(s: &E) -> bool {
     match &s.k {
         K::IntSet | K::NatSet => true,
+        K::Constant(s) => nonempty(s),
         K::Op(o, a) => match o {
             Op::Powerset => true,
-            Op::Constant => nonempty(&a[0]),
             Op::FunSet => nonempty(&a[1]),
             Op::Set => !a.is_empty(),
             Op::Union => a.iter().any(nonempty),
@@ -249,14 +243,7 @@ fn name_next(e: &E) -> E {
     if let Some(n) = primed(e) {
         return name(e.ty.clone(), &next_name(n));
     }
-    match &e.k {
-        K::Op(o, a) => mk(e.ty.clone(), K::Op(*o, a.iter().map(name_next).collect())),
-        K::Let(ds, b) => {
-            let ds = ds.iter().map(|d| Rc::new(Def { body: name_next(&d.body), ..(**d).clone() })).collect();
-            mk(e.ty.clone(), K::Let(ds, name_next(b)))
-        }
-        _ => e.clone(),
-    }
+    if has_prime(e) { e.map(&mut name_next) } else { e.clone() }
 }
 
 fn one_arm(arms: &[E]) -> E {

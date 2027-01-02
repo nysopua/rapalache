@@ -35,7 +35,8 @@ pub(super) fn variable(e: &E, env: &Env, consts: &State) -> Option<Rc<str>> {
             Some(Slot::Cell(..)) => None,
             None => (!consts.contains_key(n)).then(|| n.clone()),
         },
-        K::Op(o, a) if matches!(o, Op::Apply | Op::Prime) => variable(&a[0], env, consts),
+        K::Next(n) => Some(n.clone()),
+        K::Op(Op::Apply, a) => variable(&a[0], env, consts),
         _ => None,
     }
 }

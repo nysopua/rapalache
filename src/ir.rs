@@ -193,7 +193,7 @@ pub enum K {
     NatSet,
     BoolSet,
     StrSet,
-    Op(Op, Vec<E>),
+    Op(Syntax, Vec<E>),
     Let(Vec<Rc<Def>>, E),
 }
 
@@ -213,6 +213,22 @@ impl Def {
     /// A definition without parameters
     pub fn value(name: Rc<str>, body: E) -> Rc<Def> {
         Rc::new(Def { name, ty: body.ty.clone(), params: vec![], body, recursive: false })
+    }
+
+    /// One that could not be read. The spec is refused if it is used.
+    pub fn not_read(name: &str, why: &Error) -> Rc<Def> {
+        Def::value(name.into(), op(Ty::Bool, Form::Unreadable, vec![mk(Ty::Str, K::Str(why.to_string()))]))
+    }
+
+    /// Why it could not be read, if so
+    pub fn unreadable(&self) -> Option<&str> {
+        match self.body.as_op()? {
+            (Syntax::Form(Form::Unreadable), [x]) => match &x.k {
+                K::Str(why) => Some(why),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 
     /// The definition for a place where it has the type `ty`, if its own type has variables. If the types do not fit, this is
@@ -304,8 +320,8 @@ impl Module {
 pub fn mk(ty: Ty, k: K) -> E {
     Rc::new(Ex { ty, k })
 }
-pub fn op(ty: Ty, o: Op, args: Vec<E>) -> E {
-    mk(ty, K::Op(o, args))
+pub fn op(ty: Ty, o: impl Into<Syntax>, args: Vec<E>) -> E {
+    mk(ty, K::Op(o.into(), args))
 }
 pub fn name(ty: Ty, n: &str) -> E {
     mk(ty, K::Name(n.into()))
@@ -323,12 +339,22 @@ impl Ex {
         };
         mk(self.ty.instance(at), k)
     }
-    pub fn as_op(&self) -> Option<(Op, &[E])> {
+    pub fn as_op(&self) -> Option<(Syntax, &[E])> {
         match &self.k {
             K::Op(o, a) => Some((*o, a)),
             _ => None,
         }
     }
+    /// Is this name anywhere in it? It can be the name of something else there.
+    pub fn mentions(&self, name: &str) -> bool {
+        match &self.k {
+            K::Name(n) => **n == *name,
+            K::Op(_, a) => a.iter().any(|x| x.mentions(name)),
+            K::Let(ds, b) => b.mentions(name) || ds.iter().any(|d| d.body.mentions(name)),
+            _ => false,
+        }
+    }
+
     pub fn as_name(&self) -> Option<&Rc<str>> {
         match &self.k {
             K::Name(n) => Some(n),
@@ -560,9 +586,9 @@ fn read_ex(j: &J) -> Res<E> {
         "OperEx" => {
             let n = text(j, "oper")?;
             let mut args = list(j, "args")?.iter().map(read_ex).collect::<Res<Vec<_>>>()?;
-            let o = Op::read(n).unwrap_or_else(|| {
+            let o = Syntax::read(n).unwrap_or_else(|| {
                 args.insert(0, mk(Ty::Str, K::Str(n.into())));
-                Op::Unknown
+                Op::Unknown.into()
             });
             K::Op(o, args)
         }
@@ -621,8 +647,7 @@ pub fn read_module(src: &str) -> Res<Module> {
                 Ok(x) => r.defs.push(x),
                 // Only a definition that is used has to be readable.
                 Err(e) => {
-                    let why = op(Ty::Bool, Op::Unreadable, vec![mk(Ty::Str, K::Str(e.to_string()))]);
-                    r.defs.push(Def::value(text(d, "name")?.into(), why))
+                    r.defs.push(Def::not_read(text(d, "name")?, &e))
                 }
             },
             "TlaAssumeDecl" => {

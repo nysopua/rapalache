@@ -19,19 +19,14 @@
 //! one direction only: if more of them are true, there are more violations.
 
 use crate::engine::*;
-use crate::ir::*;
-use crate::prep::{has_prime, mentions};
+use crate::prepared::*;
 use std::collections::HashSet;
 use std::rc::Rc;
 use z3::ast::Bool;
 
 
 pub fn is_temporal(e: &Ex) -> bool {
-    match &e.k {
-        K::Op(o, a) => matches!(o, Op::Temporal(_)) || a.iter().any(|x| is_temporal(x)),
-        K::Let(ds, b) => is_temporal(b) || ds.iter().any(|d| is_temporal(&d.body)),
-        _ => false,
-    }
+    e.any(&|e| matches!(e.k, K::Op(Op::Temporal(_), _)))
 }
 
 /// The negation of a property, or a part of it.
@@ -136,7 +131,7 @@ fn close(e: &E, lets: &[Rc<Def>]) -> E {
 /// Does `e` read one of these variables? A definition that is not used does not count.
 fn reads_state(e: &E, vars: &HashSet<Rc<str>>) -> bool {
     match &e.k {
-        K::Name(n) => vars.contains(n),
+        K::Name(n) | K::Next(n) => vars.contains(n),
         K::Let(ds, b) => {
             let mut vars = vars.clone();
             for d in ds {
@@ -146,15 +141,14 @@ fn reads_state(e: &E, vars: &HashSet<Rc<str>>) -> bool {
             }
             reads_state(b, &vars)
         }
-        K::Op(_, a) => a.iter().any(|x| reads_state(x, vars)),
-        _ => false,
+        _ => e.parts().into_iter().any(|x| reads_state(x, vars)),
     }
 }
 
 /// The action in `[A]_v` or `<A>_v`, together with what the brackets say. `form` is which of them.
-fn bracket(e: &E, form: Op) -> Option<E> {
+fn bracket(e: &E, form: Bracket) -> Option<E> {
     match &e.k {
-        K::Op(o, a) if *o == form => Some(a[0].clone()),
+        K::Bracket(o, a) if *o == form => Some(a.clone()),
         K::Let(ds, b) => Some(mk(e.ty.clone(), K::Let(ds.clone(), bracket(b, form)?))),
         _ => None,
     }
@@ -181,15 +175,22 @@ fn build(e: &E, neg: bool, lets: &[Rc<Def>], vars: &HashSet<Rc<str>>) -> Res<F> 
     let (o, a) = match &e.k {
         K::Let(ds, b) if !ds.iter().any(|d| is_temporal(&d.body)) => return build(b, neg, &[lets, ds].concat(), vars),
         K::Op(o, a) => (*o, &a[..]),
+        K::Each(o @ (Each::Exists | Each::Forall), x, s, p) => {
+            let set = close(s, lets);
+            if is_temporal(&set) || has_prime(&set) || mentions(&set, vars) {
+                return unsupported("a quantifier over a set that depends on the state, with a temporal operator inside");
+            }
+            return Ok(F::Each { all: (*o == Each::Forall) != neg, x: x.clone(), set, body: Box::new(go(p, false)?) });
+        }
         _ => return unsupported("a temporal operator inside of a value"),
     };
-    let part = |x: &E, form: Op| match bracket(x, form) {
+    let part = |x: &E, form: Bracket| match bracket(x, form) {
         Some(a) if !is_temporal(&a) => Ok(F::Atom { body: close(&a, lets), neg, constant: false, step: true }),
         _ => go(x, false),
     };
     Ok(match (o, a) {
-        (Op::Temporal(Temporal::Always), [x]) => always(part(x, Op::KeepOr)?),
-        (Op::Temporal(Temporal::Eventually), [x]) => eventually(part(x, Op::MustChange)?),
+        (Op::Temporal(Temporal::Always), [x]) => always(part(x, Bracket::KeepOr)?),
+        (Op::Temporal(Temporal::Eventually), [x]) => eventually(part(x, Bracket::MustChange)?),
         (Op::Temporal(Temporal::LeadsTo), [x, y]) => always(one(go(x, true)?, eventually(go(y, false)?))),
         (Op::Not, [x]) => go(x, true)?,
         (Op::And | Op::Or | Op::Any, _) => {
@@ -211,14 +212,6 @@ fn build(e: &E, neg: bool, lets: &[Rc<Def>], vars: &HashSet<Rc<str>>) -> Res<F> 
                 F::And(vec![c(true)?, go(y, false)?]),
                 F::Copy(Box::new(F::And(vec![go(x, false)?, go(y, false)?]))),
             ])
-        }
-        (Op::Exists | Op::Forall, [x, s, p]) => {
-            let set = close(s, lets);
-            if is_temporal(&set) || has_prime(&set) || mentions(&set, vars) {
-                return unsupported("a quantifier over a set that depends on the state, with a temporal operator inside");
-            }
-            let x = x.as_name().expect("the preprocessor makes each bound variable a name").clone();
-            F::Each { all: (o == Op::Forall) != neg, x, set, body: Box::new(go(p, false)?) }
         }
         (Op::Temporal(Temporal::WeakFairness | Temporal::StrongFairness), _) => {
             return unsupported(

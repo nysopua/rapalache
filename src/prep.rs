@@ -1,7 +1,9 @@
 //! Preprocessing: applies the user's operators, gives each bound name a name of its own, and moves primes
 //! down to the state variables. In Apalache, this is spread over the passes Desugarer, Inline and Priming.
+//! It takes an expression as it was written (`ir::Ex`) and returns one for the rest of rapalache (`prepared::Ex`).
 
-use crate::ir::*;
+use crate::ir::{self, Module, K as Raw};
+use crate::prepared::*;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -11,7 +13,7 @@ enum Sub {
     /// An expression that is already preprocessed.
     Ex(E),
     /// An operator together with the names that its body can see.
-    Op(Rc<Def>, Env),
+    Op(Rc<ir::Def>, Env),
 }
 type Env = Option<Rc<Node>>;
 struct Node {
@@ -35,9 +37,8 @@ fn find(env: &Env, name: &str) -> Option<Sub> {
 }
 
 /// `d` for a place where it has the type `ty`.
-fn instance(d: &Rc<Def>, ty: &Ty) -> Res<Rc<Def>> {
-    let unreadable = matches!(d.body.as_op(), Some((Op::Unreadable, _)));
-    if !unreadable && !d.ty.result().fits(ty.result()) {
+fn instance(d: &Rc<ir::Def>, ty: &Ty) -> Res<Rc<ir::Def>> {
+    if d.unreadable().is_none() && !d.ty.result().fits(ty.result()) {
         return input(format!("{} is used with another type than it has", d.name));
     }
     Ok(d.instance(ty).unwrap_or_else(|| d.clone()))
@@ -45,7 +46,7 @@ fn instance(d: &Rc<Def>, ty: &Ty) -> Res<Rc<Def>> {
 
 pub struct Prep<'a> {
     module: &'a Module,
-    defs: HashMap<Rc<str>, Rc<Def>>,
+    defs: HashMap<Rc<str>, Rc<ir::Def>>,
     /// Names whose value can differ between two states: variables, and LET definitions that mention one.
     stateful: HashSet<Rc<str>>,
     /// The names of definitions with an `assert`. It fails where the name is used.
@@ -58,75 +59,34 @@ pub struct Prep<'a> {
     depth: usize,
     /// The definitions without parameters, for each type, whose value is the same in all states.
     constant: HashMap<(Rc<str>, Ty), E>,
-    /// Mark `[A]_v` and `<A>_v`, see `Op::KeepOr`.
+    /// Mark `[A]_v` and `<A>_v`, see `K::Bracket`.
     brackets: bool,
-}
-
-/// Can two evaluations of an expression give different results in the same state?
-fn has_choice(e: &Ex) -> bool {
-    match &e.k {
-        K::Op(o, a) => matches!(o, Op::Choose | Op::Guess | Op::Gen) || a.iter().any(|x| has_choice(x)),
-        K::Let(ds, b) => has_choice(b) || ds.iter().any(|d| has_choice(&d.body)),
-        _ => false,
-    }
 }
 
 const UNNAMED_GEN: &str = "Gen inside of another expression, since Apalache can make several values of it. \
                            Give it a name first, as in `\\E x \\in { Gen(3) }: P(x)`";
-
-pub fn has_gen(e: &Ex) -> bool {
-    match &e.k {
-        K::Op(o, a) => *o == Op::Gen || a.iter().any(|x| has_gen(x)),
-        K::Let(ds, b) => has_gen(b) || ds.iter().any(|d| has_gen(&d.body)),
-        _ => false,
-    }
-}
 
 const MAX_DEPTH: usize = 2_000;
 
 /// The name of the value of a `match` starts with this.
 pub const MATCHED: &str = "match!";
 
-pub fn mentions(e: &Ex, names: &HashSet<Rc<str>>) -> bool {
-    match &e.k {
-        K::Name(n) => names.contains(n),
-        K::Op(_, a) => a.iter().any(|x| mentions(x, names)),
-        K::Let(ds, b) => mentions(b, names) || ds.iter().any(|d| mentions(&d.body, names)),
-        _ => false,
-    }
-}
-
-pub fn has_assert(e: &Ex) -> bool {
-    match &e.k {
-        K::Op(o, a) => *o == Op::Assert || a.iter().any(|x| has_assert(x)),
-        K::Let(ds, b) => has_assert(b) || ds.iter().any(|d| has_assert(&d.body)),
-        _ => false,
-    }
-}
-
-/// Does an expression mention the next state?
-pub fn has_prime(e: &Ex) -> bool {
-    match &e.k {
-        K::Op(o, a) => matches!(o, Op::Prime | Op::Unchanged | Op::KeepOr | Op::MustChange) || a.iter().any(|x| has_prime(x)),
-        K::Let(ds, b) => has_prime(b) || ds.iter().any(|d| has_prime(&d.body)),
-        _ => false,
-    }
-}
-
-/// `e` without the marks of `Op::KeepOr` and `Op::MustChange`.
+/// `e` without the marks of `K::Bracket`.
 fn without_brackets(e: &E) -> E {
-    if !has_prime(e) {
-        return e.clone();
-    }
     match &e.k {
-        K::Op(o, a) if matches!(o, Op::KeepOr | Op::MustChange) => without_brackets(&a[0]),
-        K::Op(o, a) => mk(e.ty.clone(), K::Op(*o, a.iter().map(without_brackets).collect())),
-        K::Let(ds, b) => {
-            let ds = ds.iter().map(|d| Rc::new(Def { body: without_brackets(&d.body), ..(**d).clone() })).collect();
-            mk(e.ty.clone(), K::Let(ds, without_brackets(b)))
-        }
-        _ => e.clone(),
+        K::Bracket(_, x) => without_brackets(x),
+        _ if !has_prime(e) => e.clone(),
+        _ => e.map(&mut without_brackets),
     }
+}
+
+/// Is it cheaper to repeat this than to give it a name?
+fn is_atom(e: &Ex) -> bool {
+    !matches!(e.k, K::Op(..)) && e.parts().is_empty()
+}
+
+fn wrong<T>(what: &str) -> Res<T> {
+    input(format!("{what} with other arguments than it has"))
 }
 
 impl<'a> Prep<'a> {
@@ -168,20 +128,20 @@ impl<'a> Prep<'a> {
             return Ok(());
         }
         let is_gen = |e: &E| matches!(e.as_op(), Some((Op::Gen, [n])) if !has_gen(n));
-        let is_variable = |e: &E| match e.as_op() {
-            Some((Op::Prime, [x])) => x.as_name().is_some(),
-            _ => e.as_name().is_some_and(|n| self.module.vars.contains(n) || self.module.consts.contains(n)),
+        let is_variable = |e: &E| match &e.k {
+            K::Next(_) => true,
+            K::Name(n) => self.module.vars.contains(n) || self.module.consts.contains(n),
+            _ => false,
         };
         match &e.k {
             K::Let(ds, b) if ds.iter().all(|d| !has_gen(&d.body) || is_gen(&d.body)) => self.named_gen(b),
             K::Op(o, a) => match (*o, &a[..]) {
                 (Op::And | Op::Or | Op::Not | Op::Implies, _) => a.iter().try_for_each(|x| self.named_gen(x)),
                 (Op::If, [c, x, y]) if !has_gen(c) => self.named_gen(x).and(self.named_gen(y)),
-                (Op::Exists | Op::Forall, [_, s, b]) if matches!(s.as_op(), Some((Op::Set, [g])) if is_gen(g)) => self.named_gen(b),
-                (Op::Exists | Op::Forall, [_, s, b]) if !has_gen(s) => self.named_gen(b),
                 (Op::Eq, [x, g]) if is_variable(x) && is_gen(g) => Ok(()),
                 _ => unsupported(UNNAMED_GEN),
             },
+            K::Each(Each::Exists | Each::Forall, _, s, b) if !has_gen(s) || matches!(s.as_op(), Some((Op::Set, [g])) if is_gen(g)) => self.named_gen(b),
             _ => unsupported(UNNAMED_GEN),
         }
     }
@@ -209,28 +169,19 @@ impl<'a> Prep<'a> {
         r
     }
 
-    pub fn expr(&mut self, e: &E) -> Res<E> {
+    pub fn expr(&mut self, e: &ir::E) -> Res<E> {
         self.go(e, &None)
     }
 
     /// Reads `names` in the next state. An initial predicate `x = 1` becomes the action `x' = 1`.
     pub fn prime_names(&self, e: &E, names: &HashSet<Rc<str>>) -> E {
         match &e.k {
-            K::Name(n) if names.contains(n) => op(e.ty.clone(), Op::Prime, vec![e.clone()]),
-            K::Op(o, _) if *o == Op::Prime => e.clone(),
+            K::Name(n) if names.contains(n) => mk(e.ty.clone(), K::Next(n.clone())),
             // Shared, so it has to stay the same expression. With --cinit, it can mention a CONSTANT.
-            K::Op(o, a) if *o == Op::Constant && !mentions(&a[0], names) => e.clone(),
+            K::Constant(x) if !mentions(x, names) => e.clone(),
             // Each case of --cinit gives its own values to the constants, so this is not the same in all of them.
-            K::Op(o, a) if *o == Op::Constant => self.prime_names(&a[0], names),
-            K::Op(o, a) => mk(e.ty.clone(), K::Op(*o, a.iter().map(|x| self.prime_names(x, names)).collect())),
-            K::Let(ds, b) => {
-                let ds = ds
-                    .iter()
-                    .map(|d| Rc::new(Def { body: self.prime_names(&d.body, names), ..(**d).clone() }))
-                    .collect();
-                mk(e.ty.clone(), K::Let(ds, self.prime_names(b, names)))
-            }
-            _ => e.clone(),
+            K::Constant(x) => self.prime_names(x, names),
+            _ => e.map(&mut |x| self.prime_names(x, names)),
         }
     }
 
@@ -245,22 +196,15 @@ impl<'a> Prep<'a> {
     }
 
     fn mentions_state(&self, e: &Ex) -> bool {
-        match &e.k {
-            K::Name(n) => self.stateful.contains(n),
-            K::Op(_, a) => a.iter().any(|x| self.mentions_state(x)),
-            K::Let(ds, b) => self.mentions_state(b) || ds.iter().any(|d| self.mentions_state(&d.body)),
-            _ => false,
-        }
+        mentions(e, &self.stateful)
     }
 
-    fn apply_def(&mut self, d: &Rc<Def>, env: &Env) -> Res<E> {
+    fn apply_def(&mut self, d: &Rc<ir::Def>, env: &Env) -> Res<E> {
         if d.recursive {
             return unsupported(format!("the recursive operator {}", d.name));
         }
-        if let Some((Op::Unreadable, a)) = d.body.as_op() {
-            if let K::Str(m) = &a[0].k {
-                return unsupported(format!("{} ({m})", d.name));
-            }
+        if let Some(why) = d.unreadable() {
+            return unsupported(format!("{} ({why})", d.name));
         }
         self.depth += 1;
         if self.depth > MAX_DEPTH {
@@ -272,49 +216,46 @@ impl<'a> Prep<'a> {
     }
 
     /// A top-level definition without parameters. If it is a constant, the engine computes it only once.
-    fn global(&mut self, d: &Rc<Def>) -> Res<E> {
+    fn global(&mut self, d: &Rc<ir::Def>) -> Res<E> {
         if let Some(e) = self.constant.get(&(d.name.clone(), d.ty.clone())) {
             return Ok(e.clone());
         }
         let e = self.apply_def(d, &None)?;
-        let compound = matches!(e.k, K::Op(..) | K::Let(..));
-        if !compound || e.ty == Ty::Bool || has_prime(&e) || has_choice(&e) || self.mentions_state(&e) {
+        if is_atom(&e) || e.ty == Ty::Bool || has_prime(&e) || has_choice(&e) || self.mentions_state(&e) {
             return Ok(e);
         }
-        let e = op(e.ty.clone(), Op::Constant, vec![e]);
+        let e = mk(e.ty.clone(), K::Constant(e));
         self.constant.insert((d.name.clone(), d.ty.clone()), e.clone());
         Ok(e)
     }
 
     /// Applies an operator argument to fresh names, for the operators that call it for each element.
     /// Returns the names and the body.
-    fn abstraction(&mut self, f: &E, params: &[(&str, Ty)], env: &Env) -> Res<(Vec<E>, E)> {
+    fn abstraction<const N: usize>(&mut self, f: &ir::E, params: [(&str, Ty); N], env: &Env) -> Res<([Rc<str>; N], E)> {
         let Sub::Op(d, denv) = self.as_operator(f, env)? else { unreachable!() };
         if d.params.len() != params.len() || d.params.iter().any(|p| p.1 > 0) {
             return input(format!("{} should have {} parameters", d.name, params.len()));
         }
         let mut inner = denv;
-        let mut names = vec![];
-        for ((p, _), (n, ty)) in d.params.iter().zip(params) {
-            let v = name(ty.clone(), &self.fresh(n));
-            inner = bind(&inner, p.clone(), Sub::Ex(v.clone()));
-            names.push(v);
+        let names = params.each_ref().map(|(n, _)| self.fresh(n));
+        for ((p, _), (n, (_, ty))) in d.params.iter().zip(names.iter().zip(params)) {
+            inner = bind(&inner, p.clone(), Sub::Ex(name(ty, n)));
         }
         let body = self.apply_def(&d, &inner)?;
         Ok((names, body))
     }
 
     /// An argument for a higher-order parameter: the name of an operator, or a LAMBDA.
-    fn as_operator(&mut self, e: &E, env: &Env) -> Res<Sub> {
+    fn as_operator(&mut self, e: &ir::E, env: &Env) -> Res<Sub> {
         match &e.k {
-            K::Name(n) => match find(env, n) {
+            Raw::Name(n) => match find(env, n) {
                 Some(Sub::Op(d, denv)) => Ok(Sub::Op(instance(&d, &e.ty)?, denv)),
                 _ => match self.defs.get(n) {
                     Some(d) => Ok(Sub::Op(instance(d, &e.ty)?, None)),
                     None => unsupported(format!("{n} as an operator")),
                 },
             },
-            K::Let(ds, b) => {
+            Raw::Let(ds, b) => {
                 let mut env = env.clone();
                 for d in ds {
                     env = bind(&env, d.name.clone(), Sub::Op(d.clone(), env.clone()));
@@ -325,17 +266,17 @@ impl<'a> Prep<'a> {
         }
     }
 
-    fn call(&mut self, ty: &Ty, args: &[E], env: &Env) -> Res<E> {
-        let Sub::Op(d, denv) = self.as_operator(&args[0], env)? else { unreachable!() };
-        if matches!(d.body.as_op(), Some((Op::Unreadable, _))) {
+    fn call(&mut self, ty: &Ty, f: &ir::E, args: &[ir::E], env: &Env) -> Res<E> {
+        let Sub::Op(d, denv) = self.as_operator(f, env)? else { unreachable!() };
+        if d.unreadable().is_some() {
             return self.apply_def(&d, &None); // says why it is not supported
         }
-        if d.params.len() != args.len() - 1 {
-            return input(format!("{} is called with {} arguments", d.name, args.len() - 1));
+        if d.params.len() != args.len() {
+            return input(format!("{} is called with {} arguments", d.name, args.len()));
         }
         let mut inner = denv;
         let mut shared = vec![];
-        for ((p, arity), a) in d.params.iter().zip(&args[1..]) {
+        for ((p, arity), a) in d.params.iter().zip(args) {
             let sub = if *arity > 0 {
                 self.as_operator(a, env)?
             } else {
@@ -349,7 +290,7 @@ impl<'a> Prep<'a> {
                     return unsupported(format!("an action with an assert as an argument of {}", d.name));
                 }
                 // A large argument is computed once. A Boolean one stays in place, since it can be an action.
-                let atom = !matches!(a.k, K::Op(..) | K::Let(..));
+                let atom = is_atom(&a);
                 if !first && (atom || a.ty == Ty::Bool || has_prime(&a)) {
                     Sub::Ex(a)
                 } else {
@@ -378,10 +319,10 @@ impl<'a> Prep<'a> {
     }
 
     /// Binds a name, or each name in a tuple such as `<<x, y>>`, to parts of `value`.
-    fn bind_pattern(&mut self, pat: &E, value: E, env: &Env) -> Res<Env> {
+    fn bind_pattern(&mut self, pat: &ir::E, value: E, env: &Env) -> Res<Env> {
         match &pat.k {
-            K::Name(n) => Ok(bind(env, n.clone(), Sub::Ex(value))),
-            K::Op(o, ps) if *o == Op::Tuple => {
+            Raw::Name(n) => Ok(bind(env, n.clone(), Sub::Ex(value))),
+            Raw::Op(Syntax::Op(Op::Tuple), ps) => {
                 let mut env = env.clone();
                 for (i, p) in ps.iter().enumerate() {
                     let idx = mk(Ty::Int, K::Int((i + 1).to_string()));
@@ -394,28 +335,27 @@ impl<'a> Prep<'a> {
         }
     }
 
-    fn bound(&mut self, pat: &E, env: &Env) -> Res<(E, Env)> {
+    fn bound(&mut self, pat: &ir::E, env: &Env) -> Res<(Rc<str>, Env)> {
         let n = self.fresh(pat.as_name().map_or("t", |n| n));
-        let v = name(pat.ty.clone(), &n);
-        let env = self.bind_pattern(pat, v.clone(), env)?;
-        Ok((v, env))
+        let env = self.bind_pattern(pat, name(pat.ty.clone(), &n), env)?;
+        Ok((n, env))
     }
 
-    fn go(&mut self, e: &E, env: &Env) -> Res<E> {
+    fn go(&mut self, e: &ir::E, env: &Env) -> Res<E> {
         let ty = &e.ty;
         match &e.k {
-            K::Name(n) => match find(env, n) {
+            Raw::Name(n) => match find(env, n) {
                 Some(Sub::Ex(x)) => Ok(x),
                 Some(Sub::Op(d, denv)) if d.params.is_empty() => self.apply_def(&instance(&d, ty)?, &denv),
                 Some(Sub::Op(..)) => unsupported(format!("the operator {n} as a value")),
                 None => match self.defs.get(n).cloned() {
                     Some(d) if d.params.is_empty() => self.global(&instance(&d, ty)?),
                     Some(_) => unsupported(format!("the operator {n} as a value")),
-                    None if self.module.vars.contains(n) || self.module.consts.contains(n) => Ok(e.clone()),
+                    None if self.module.vars.contains(n) || self.module.consts.contains(n) => Ok(name(ty.clone(), n)),
                     None => input(format!("unknown name {n}")),
                 },
             },
-            K::Let(ds, body) => {
+            Raw::Let(ds, body) => {
                 let mut env = env.clone();
                 let mut kept = vec![];
                 for d in ds {
@@ -426,7 +366,7 @@ impl<'a> Prep<'a> {
                             return unsupported(UNNAMED_GEN);
                         }
                         // Boolean definitions stay in place: they can be actions, or have quantifiers that need a witness.
-                        let atom = !matches!(v.k, K::Op(..) | K::Let(..));
+                        let atom = is_atom(&v);
                         let first = d.name.starts_with(MATCHED) && self.may_assert(&v);
                         if !first && (atom || has_prime(&v) || v.ty == Ty::Bool) {
                             Sub::Ex(v)
@@ -442,103 +382,115 @@ impl<'a> Prep<'a> {
                 let b = self.go(body, &env)?;
                 Ok(if kept.is_empty() { b } else { mk(ty.clone(), K::Let(kept, b)) })
             }
-            K::Op(o, a) => match o {
-                // A nullary LET definition is applied to nothing, but may be computed already.
-                Op::OperApp if a.len() == 1 && matches!(a[0].k, K::Name(_)) => self.go(&a[0], env),
-                Op::OperApp => self.call(ty, a, env),
-                Op::Label | Op::Skolem | Op::Expand | Op::ConstCardinality | Op::TypeHint => {
-                    self.go(&a[0], env)
-                }
-                Op::Exists | Op::Forall | Op::Choose | Op::Filter => {
-                    let set = self.go(&a[1], env)?;
-                    let (v, inner) = self.bound(&a[0], env)?;
-                    let body = self.go(&a[2], &inner)?;
-                    Ok(mk(ty.clone(), K::Op(*o, vec![v, set, body])))
-                }
-                Op::Map | Op::FunCtor => {
-                    let mut args = vec![e.clone()];
-                    let mut inner = env.clone();
-                    for p in a[1..].chunks(2) {
-                        let set = self.go(&p[1], env)?;
-                        let (v, i2) = self.bound(&p[0], &inner)?;
-                        inner = i2;
-                        args.extend([v, set]);
-                    }
-                    args[0] = self.go(&a[0], &inner)?;
-                    Ok(mk(ty.clone(), K::Op(*o, args)))
-                }
-                // op, start, set or sequence => acc, x, body, start, set or sequence
-                Op::Fold(_) => {
-                    let (start, over) = if *o == Op::Fold(Fold::Repeat) { (&a[2], &a[1]) } else { (&a[1], &a[2]) };
-                    let elem = match &over.ty {
-                        Ty::Set(t) | Ty::Seq(t) => (**t).clone(),
-                        Ty::Int => Ty::Int,
-                        t => t.clone(),
-                    };
-                    let mut params = [("acc", start.ty.clone()), ("x", elem)];
-                    if *o == Op::Fold(Fold::Right) {
-                        params.reverse();
-                    }
-                    let (mut ns, body) = self.abstraction(&a[0], &params, env)?;
-                    if *o == Op::Fold(Fold::Right) {
-                        ns.reverse();
-                    }
-                    let (start, over) = (self.go(start, env)?, self.go(over, env)?);
-                    ns.extend([body, start, over]);
-                    Ok(mk(ty.clone(), K::Op(*o, ns)))
-                }
-                Op::MkSeq => {
-                    let n = self.go(&a[0], env)?;
-                    let (mut ns, body) = self.abstraction(&a[1], &[("i", Ty::Int)], env)?;
-                    ns.extend([body, n]);
-                    Ok(mk(ty.clone(), K::Op(*o, ns)))
-                }
-                Op::Select => {
-                    let s = self.go(&a[0], env)?;
-                    let elem = if let Ty::Seq(t) = &s.ty { (**t).clone() } else { s.ty.clone() };
-                    let (mut ns, body) = self.abstraction(&a[1], &[("x", elem)], env)?;
-                    ns.extend([body, s]);
-                    Ok(mk(ty.clone(), K::Op(*o, ns)))
-                }
-                Op::ExistsAny | Op::ForallAny | Op::ChooseAny => unsupported("quantifiers without a set (`\\E x: P`)"),
-                Op::Prime => {
-                    let x = self.go(&a[0], env)?;
-                    self.next_state(&x)
-                }
-                // Refused here, and not where its value is needed, since that place is maybe never reached.
-                Op::Enabled => unsupported("ENABLED (in Quint: enabled)"),
-                Op::Unchanged => {
-                    let x = self.go(&a[0], env)?;
-                    self.unchanged(&x)
-                }
-                Op::KeepOr | Op::MustChange => {
-                    // It can have others inside, also from a LET definition or an argument.
-                    let act = without_brackets(&self.go(&a[0], env)?);
-                    let mut v = self.go(&a[1], env)?;
-                    if let Some(e) = self.only_variables(&v) {
-                        v = e;
-                    } else if self.module.quint {
-                        let o = if *o == Op::KeepOr { "orKeep" } else { "mustChange" };
-                        return unsupported(format!(
-                            "{o} with something else than variables. Other values can stay the same although a variable changes, \
-                             so write a variable or a tuple of them, as in `{o}((x, y))`"
-                        ));
-                    }
-                    let same = self.unchanged(&v)?;
-                    let e = if *o == Op::KeepOr {
-                        op(Ty::Bool, Op::Or, vec![act, same])
-                    } else {
-                        op(Ty::Bool, Op::And, vec![act, op(Ty::Bool, Op::Not, vec![same])])
-                    };
-                    Ok(if self.brackets { op(Ty::Bool, *o, vec![e]) } else { e })
-                }
-                _ => {
-                    let args = a.iter().map(|x| self.go(x, env)).collect::<Res<_>>()?;
-                    Ok(mk(ty.clone(), K::Op(*o, args)))
-                }
-            },
-            _ => Ok(e.clone()),
+            Raw::Op(Syntax::Op(o), a) => {
+                let args = a.iter().map(|x| self.go(x, env)).collect::<Res<_>>()?;
+                Ok(op(ty.clone(), *o, args))
+            }
+            Raw::Op(Syntax::Form(f), a) => self.form(*f, a, ty, env),
+            Raw::Int(i) => Ok(mk(ty.clone(), K::Int(i.clone()))),
+            Raw::Bool(b) => Ok(mk(ty.clone(), K::Bool(*b))),
+            Raw::Str(s) => Ok(mk(ty.clone(), K::Str(s.clone()))),
+            Raw::IntSet => Ok(mk(ty.clone(), K::IntSet)),
+            Raw::NatSet => Ok(mk(ty.clone(), K::NatSet)),
+            Raw::BoolSet => Ok(mk(ty.clone(), K::BoolSet)),
+            Raw::StrSet => Ok(mk(ty.clone(), K::StrSet)),
         }
+    }
+
+    fn form(&mut self, f: Form, a: &[ir::E], ty: &Ty, env: &Env) -> Res<E> {
+        let k = match (f, a) {
+            // A nullary LET definition is applied to nothing, but may be computed already.
+            (Form::OperApp, [x]) if x.as_name().is_some() => return self.go(x, env),
+            (Form::OperApp, [f, args @ ..]) => return self.call(ty, f, args, env),
+            (Form::OperApp, _) => return wrong("the use of an operator"),
+            (Form::Label | Form::Skolem | Form::Expand | Form::ConstCardinality | Form::TypeHint, [x, ..]) => return self.go(x, env),
+            (Form::Label | Form::Skolem | Form::Expand | Form::ConstCardinality | Form::TypeHint, _) => return wrong("a hint"),
+            (Form::Each(o), [x, s, body]) => {
+                let set = self.go(s, env)?;
+                let (x, inner) = self.bound(x, env)?;
+                K::Each(o, x, set, self.go(body, &inner)?)
+            }
+            (Form::Each(_), _) => return wrong("a quantifier, CHOOSE or a filter"),
+            (Form::Build(o), [body, sets @ ..]) if sets.len() % 2 == 0 => {
+                let (mut names, mut inner) = (vec![], env.clone());
+                for p in sets.chunks(2) {
+                    let set = self.go(&p[1], env)?;
+                    let (x, more) = self.bound(&p[0], &inner)?;
+                    inner = more;
+                    names.push((x, set));
+                }
+                K::Build(o, self.go(body, &inner)?, names)
+            }
+            (Form::Build(_), _) => return wrong("a set or a function with a value for each element"),
+            (Form::Fold(kind), [f, y, z]) => {
+                let (start, over) = if kind == Fold::Repeat { (z, y) } else { (y, z) };
+                let elem = match &over.ty {
+                    Ty::Set(t) | Ty::Seq(t) => (**t).clone(),
+                    t => t.clone(),
+                };
+                let (acc, x) = (("acc", start.ty.clone()), ("x", elem));
+                let ([acc, x], body) = if kind == Fold::Right {
+                    let ([x, acc], body) = self.abstraction(f, [x, acc], env)?;
+                    ([acc, x], body)
+                } else {
+                    self.abstraction(f, [acc, x], env)?
+                };
+                K::Fold(Box::new(Folded { kind, acc, x, body, start: self.go(start, env)?, over: self.go(over, env)? }))
+            }
+            (Form::Fold(_), _) => return wrong("a fold"),
+            (Form::MkSeq, [n, f]) => {
+                let n = self.go(n, env)?;
+                let ([x], body) = self.abstraction(f, [("i", Ty::Int)], env)?;
+                K::MkSeq { x, body, n }
+            }
+            (Form::MkSeq, _) => return wrong("MkSeq"),
+            (Form::Select, [s, f]) => {
+                let seq = self.go(s, env)?;
+                let elem = if let Ty::Seq(t) = &seq.ty { (**t).clone() } else { seq.ty.clone() };
+                let ([x], body) = self.abstraction(f, [("x", elem)], env)?;
+                K::Select { x, body, seq }
+            }
+            (Form::Select, _) => return wrong("SelectSeq"),
+            (Form::ExistsAny | Form::ForallAny | Form::ChooseAny, _) => return unsupported("quantifiers without a set (`\\E x: P`)"),
+            (Form::Prime, [x]) => {
+                let x = self.go(x, env)?;
+                return self.next_state(&x);
+            }
+            (Form::Prime, _) => return wrong("a prime"),
+            // Refused here, and not where its value is needed, since that place is maybe never reached.
+            (Form::Enabled, _) => return unsupported("ENABLED (in Quint: enabled)"),
+            (Form::Unchanged, [x]) => {
+                let x = self.go(x, env)?;
+                return self.unchanged(&x);
+            }
+            (Form::Unchanged, _) => return wrong("UNCHANGED"),
+            (Form::Bracket(o), [act, v]) => {
+                // It can have others inside, also from a LET definition or an argument.
+                let act = without_brackets(&self.go(act, env)?);
+                let mut v = self.go(v, env)?;
+                if let Some(e) = self.only_variables(&v) {
+                    v = e;
+                } else if self.module.quint {
+                    let o = if o == Bracket::KeepOr { "orKeep" } else { "mustChange" };
+                    return unsupported(format!(
+                        "{o} with something else than variables. Other values can stay the same although a variable changes, \
+                         so write a variable or a tuple of them, as in `{o}((x, y))`"
+                    ));
+                }
+                let same = self.unchanged(&v)?;
+                let e = match o {
+                    Bracket::KeepOr => op(Ty::Bool, Op::Or, vec![act, same]),
+                    Bracket::MustChange => op(Ty::Bool, Op::And, vec![act, op(Ty::Bool, Op::Not, vec![same])]),
+                };
+                if !self.brackets {
+                    return Ok(e);
+                }
+                K::Bracket(o, e)
+            }
+            (Form::Bracket(_), _) => return wrong("[A]_v or <A>_v"),
+            (Form::Unreadable, _) => return unsupported("a definition that could not be read"),
+        };
+        Ok(mk(ty.clone(), k))
     }
 
     /// `e` without other names, if it is a variable or a tuple or a record of them. For one variable, `Set(x)` and `[x]` say the same.
@@ -546,7 +498,7 @@ impl<'a> Prep<'a> {
         match &e.k {
             K::Name(n) if self.module.vars.contains(n) => Some(e.clone()),
             K::Name(n) => self.only_variables(self.shared.get(n)?),
-            K::Op(o, a) if *o == Op::Set && a.len() == 1 => self.only_variables(&a[0]),
+            K::Op(Op::Set, a) if a.len() == 1 => self.only_variables(&a[0]),
             K::Op(o, a) if matches!(o, Op::Tuple | Op::Record) => {
                 let is_name = |i: usize| *o == Op::Record && i % 2 == 0;
                 let part = |(i, x): (usize, &E)| if is_name(i) { Some(x.clone()) } else { self.only_variables(x) };
@@ -568,26 +520,21 @@ impl<'a> Prep<'a> {
     /// The value of a preprocessed expression in the next state.
     fn next_state(&self, e: &E) -> Res<E> {
         match &e.k {
-            K::Name(n) if self.module.vars.contains(n) => Ok(op(e.ty.clone(), Op::Prime, vec![e.clone()])),
+            K::Name(n) if self.module.vars.contains(n) => Ok(mk(e.ty.clone(), K::Next(n.clone()))),
             K::Name(n) if self.stateful.contains(n) => {
                 unsupported(format!("the prime of the LET definition or argument {n}, which depends on the state"))
             }
-            K::Op(o, _) if *o == Op::Constant => Ok(e.clone()),
-            K::Op(o, _) if *o == Op::Prime => input("two primes on one expression"),
+            K::Constant(_) => Ok(e.clone()),
+            K::Next(_) => input("two primes on one expression"),
             K::Op(Op::Temporal(_), _) => input("a prime on a temporal formula"),
-            K::Op(o, a) => {
-                let a = a.iter().map(|x| self.next_state(x)).collect::<Res<_>>()?;
-                Ok(mk(e.ty.clone(), K::Op(*o, a)))
-            }
             K::Let(ds, b) => {
                 // These definitions are inside of the primed expression, so they move to the next state with it.
-                let own: HashSet<_> = ds.iter().map(|d| d.name.clone()).collect();
-                if own.iter().any(|n| self.stateful.contains(n)) {
+                if ds.iter().any(|d| self.stateful.contains(&d.name)) {
                     return unsupported("the prime of an expression with a LET definition that depends on the state");
                 }
                 Ok(mk(e.ty.clone(), K::Let(ds.clone(), self.next_state(b)?)))
             }
-            _ => Ok(e.clone()),
+            _ => e.try_map(&mut |x| self.next_state(x)),
         }
     }
 }

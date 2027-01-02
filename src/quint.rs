@@ -77,8 +77,8 @@ fn def(n: &str, ty: Ty, params: Vec<(Rc<str>, usize)>, body: E) -> Rc<Def> {
 }
 
 /// Quint's operators that have the same arguments as one of TLA+.
-fn same(o: &str) -> Option<Op> {
-    Some(match o {
+fn same(o: &str) -> Option<Syntax> {
+    let o = match o {
         "eq" => Op::Eq,
         "neq" => Op::Ne,
         "iff" => Op::Equiv,
@@ -124,38 +124,42 @@ fn same(o: &str) -> Option<Op> {
         "variant" => Op::Variant,
         "setToMap" => Op::SetAsFun,
         "setOfMaps" => Op::FunSet,
-        "next" => Op::Prime,
-        "orKeep" => Op::KeepOr,
-        "mustChange" => Op::MustChange,
+        "next" => return Some(Form::Prime.into()),
+        "orKeep" => return Some(Form::Bracket(Bracket::KeepOr).into()),
+        "mustChange" => return Some(Form::Bracket(Bracket::MustChange).into()),
         "ite" => Op::If,
         "always" => Op::Temporal(Temporal::Always),
         "eventually" => Op::Temporal(Temporal::Eventually),
         "leadsTo" => Op::Temporal(Temporal::LeadsTo),
         "weakFair" => Op::Temporal(Temporal::WeakFairness),
         "strongFair" => Op::Temporal(Temporal::StrongFairness),
-        "enabled" => Op::Enabled,
+        "enabled" => return Some(Form::Enabled.into()),
         _ => return None,
-    })
+    };
+    Some(o.into())
 }
 
 /// Operators that take another operator for each element: (name in TLA+, does the body come first?)
-fn binder(o: &str) -> Option<(Op, bool)> {
+fn binder(o: &str) -> Option<(Form, bool)> {
     Some(match o {
-        "exists" => (Op::Exists, false),
-        "forall" => (Op::Forall, false),
-        "filter" => (Op::Filter, false),
-        "map" => (Op::Map, true),
-        "mapBy" => (Op::FunCtor, true),
+        "exists" => (Form::Each(Each::Exists), false),
+        "forall" => (Form::Each(Each::Forall), false),
+        "filter" => (Form::Each(Each::Filter), false),
+        "map" => (Form::Build(Build::Map), true),
+        "mapBy" => (Form::Build(Build::Fun), true),
         _ => return None,
     })
 }
 
-fn is_boolean(o: Op) -> bool {
-    matches!(
-        o,
-        Op::Eq | Op::Ne | Op::Equiv | Op::Implies | Op::Not | Op::And | Op::Or | Op::Any | Op::Compare(_) | Op::In | Op::NotIn
-            | Op::SubsetEq | Op::IsFinite | Op::Exists | Op::Forall | Op::KeepOr | Op::MustChange | Op::Temporal(_) | Op::Enabled
-    )
+fn is_boolean(o: Syntax) -> bool {
+    match o {
+        Syntax::Op(o) => matches!(
+            o,
+            Op::Eq | Op::Ne | Op::Equiv | Op::Implies | Op::Not | Op::And | Op::Or | Op::Any | Op::Compare(_) | Op::In | Op::NotIn
+                | Op::SubsetEq | Op::IsFinite | Op::Temporal(_)
+        ),
+        Syntax::Form(f) => matches!(f, Form::Each(Each::Exists | Each::Forall) | Form::Bracket(_) | Form::Enabled),
+    }
 }
 
 impl Reader<'_> {
@@ -209,7 +213,7 @@ impl Reader<'_> {
     fn call(&self, f: &J, ty: Ty, args: Vec<E>) -> Res<E> {
         let mut a = vec![self.operator(f)?];
         a.extend(args);
-        Ok(op(ty, Op::OperApp, a))
+        Ok(op(ty, Form::OperApp, a))
     }
 
     fn ex(&self, j: &J) -> Res<E> {
@@ -240,7 +244,7 @@ impl Reader<'_> {
                         }
                         _ => return unsupported(format!("nondet {n} without oneOf or apalache::generate")),
                     };
-                    return Ok(op(Ty::Bool, Op::Exists, vec![name(t, n), set, self.ex(&j["expr"])?]));
+                    return Ok(op(Ty::Bool, Form::Each(Each::Exists), vec![name(t, n), set, self.ex(&j["expr"])?]));
                 }
                 Ok(mk(self.type_of(j), K::Let(vec![self.def(d)?], self.ex(&j["expr"])?)))
             }
@@ -269,10 +273,10 @@ impl Reader<'_> {
                 let is_op = x["kind"] == "lambda" || self.types[Self::id(x)]["type"]["kind"] == "oper";
                 a.push(if is_op { self.operator(x)? } else { self.ex(x)? });
             }
-            return Ok(op(t, Op::OperApp, a));
+            return Ok(op(t, Form::OperApp, a));
         }
         if let (Some((tla, body_first)), [set, f]) = (binder(o), &args[..]) {
-            let t = if is_boolean(tla) { Ty::Bool } else { t };
+            let t = if is_boolean(tla.into()) { Ty::Bool } else { t };
             let (pat, body) = if f["kind"] == "lambda" {
                 let mut ps = list(f, "params")?.iter().map(|p| self.param(p)).collect::<Res<Vec<_>>>()?;
                 let pat = if ps.len() == 1 {
@@ -299,13 +303,13 @@ impl Reader<'_> {
         }
         match (o, &args[..]) {
             ("fold", [s, z, f]) => {
-                Ok(op(t, Op::Fold(Fold::Set), vec![self.operator(f)?, self.ex(z)?, self.ex(s)?]))
+                Ok(op(t, Form::Fold(Fold::Set), vec![self.operator(f)?, self.ex(z)?, self.ex(s)?]))
             }
             ("foldl", [s, z, f]) => {
-                Ok(op(t, Op::Fold(Fold::Left), vec![self.operator(f)?, self.ex(z)?, self.ex(s)?]))
+                Ok(op(t, Form::Fold(Fold::Left), vec![self.operator(f)?, self.ex(z)?, self.ex(s)?]))
             }
-            ("foldr", [s, z, f]) => Ok(op(t, Op::Fold(Fold::Right), vec![self.operator(f)?, self.ex(z)?, self.ex(s)?])),
-            ("select", [s, f]) => Ok(op(t, Op::Select, vec![self.ex(s)?, self.operator(f)?])),
+            ("foldr", [s, z, f]) => Ok(op(t, Form::Fold(Fold::Right), vec![self.operator(f)?, self.ex(z)?, self.ex(s)?])),
+            ("select", [s, f]) => Ok(op(t, Form::Select, vec![self.ex(s)?, self.operator(f)?])),
             ("setBy", [m, k, f]) => {
                 // LET m == ... IN Replace(m, k, f(m[k]))
                 let (m, k) = (self.ex(m)?, self.ex(k)?);
@@ -365,7 +369,7 @@ impl Reader<'_> {
             return Ok(op(t, Op::Record, vec![string("tag"), string(UNIT)]));
         }
         if let Some(tla) = same(o) {
-            return Ok(op(if is_boolean(tla) { Ty::Bool } else { t }, tla, a));
+            return Ok(op(if is_boolean(tla.into()) { Ty::Bool } else { t }, tla, a));
         }
         let plus1 = |x: &E| match &x.k {
             K::Int(s) if s.parse::<i32>().is_ok() => int(s.parse::<i64>().unwrap() + 1),
@@ -378,12 +382,12 @@ impl Reader<'_> {
             ("Tup", _) => op(t, Op::Tuple, a),
             ("contains", [s, x]) => op(Ty::Bool, Op::In, vec![x.clone(), s.clone()]),
             ("assign", [x, v]) => {
-                op(Ty::Bool, Op::Assign, vec![op(x.ty.clone(), Op::Prime, vec![x.clone()]), v.clone()])
+                op(Ty::Bool, Op::Assign, vec![op(x.ty.clone(), Form::Prime, vec![x.clone()]), v.clone()])
             }
             ("assert", _) => op(Ty::Bool, Op::Assert, a),
             ("q::debug", [_, x]) => x.clone(),
             ("chooseSome" | "getOnlyElement", [s]) => {
-                op(t.clone(), Op::Choose, vec![name(t, "some"), s.clone(), boolean(true)])
+                op(t.clone(), Form::Each(Each::Choose), vec![name(t, "some"), s.clone(), boolean(true)])
             }
             ("nth", [s, i]) => op(t, Op::Apply, vec![s.clone(), plus1(i)]),
             ("replaceAt", [s, i, x]) => except(Op::Replace, s, plus1(i), x),
@@ -393,7 +397,7 @@ impl Reader<'_> {
             ("indices", [s]) => {
                 let i = name(Ty::Int, "index");
                 let dom = op(t.clone(), Op::Domain, vec![s.clone()]);
-                op(t, Op::Map, vec![op(Ty::Int, Op::Arith(Arith::Minus), vec![i.clone(), int(1)]), i, dom])
+                op(t, Form::Build(Build::Map), vec![op(Ty::Int, Op::Arith(Arith::Minus), vec![i.clone(), int(1)]), i, dom])
             }
             ("range", [lo, hi]) => {
                 // MkSeq(hi - lo, LAMBDA i: lo + i - 1)
@@ -403,7 +407,7 @@ impl Reader<'_> {
                 let f = mk(oper.clone(), K::Let(vec![def("at", oper.clone(), vec![("index".into(), 0)], x)], name(oper, "at")));
                 let n = op(Ty::Int, Op::Arith(Arith::Minus), vec![hi.clone(), lo.clone()]);
                 // Quint does not say what it is if hi < lo.
-                op(t.clone(), Op::Range, vec![op(Ty::Bool, Op::Compare(Compare::Le), vec![lo.clone(), hi.clone()]), op(t, Op::MkSeq, vec![n, f])])
+                op(t.clone(), Op::Range, vec![op(Ty::Bool, Op::Compare(Compare::Le), vec![lo.clone(), hi.clone()]), op(t, Form::MkSeq, vec![n, f])])
             }
             ("Map", _) => {
                 let pairs = match &t {
@@ -623,7 +627,7 @@ pub fn module(j: &J) -> Res<Module> {
             "def" => out.defs.push(match read(d) {
                 Ok(x) => x,
                 // Only a definition that is used has to be readable.
-                Err(e) => Def::value(text(d, "name")?.into(), op(Ty::Bool, Op::Unreadable, vec![string(&e.to_string())])),
+                Err(e) => Def::not_read(text(d, "name")?, &e),
             }),
             "assume" => {
                 choices.value(&d["assumption"], &choices.top)?;

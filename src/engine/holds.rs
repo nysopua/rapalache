@@ -45,6 +45,12 @@ impl Engine {
                 }
                 _ => return Ok(never()),
             },
+            K::Each(_, x, s, p) => return self.fails_for(&[(x, s)], p, env),
+            K::Build(_, p, over) => return self.fails_for(&over.iter().map(|(x, s)| (x, s)).collect::<Vec<_>>(), p, env),
+            K::Fold(f) => return self.fails_around(&f.body, &[&f.start, &f.over], env),
+            K::MkSeq { body, n: x, .. } | K::Select { body, seq: x, .. } => return self.fails_around(body, &[x], env),
+            K::Constant(x) => return self.fails(x, &None),
+            K::Bracket(_, x) => return self.fails(x, env),
             _ => return Ok(never()),
         };
         match (o, a) {
@@ -92,22 +98,21 @@ impl Engine {
                 }
                 Ok(Vague::or(all))
             }
-            (Op::Constant, [x]) => self.fails(x, &None),
-            (Op::Exists | Op::Forall | Op::Filter | Op::Choose, [x, s, p]) => self.fails_for(&[x, s], p, env),
-            (Op::Map | Op::FunCtor, [p, sets @ ..]) => self.fails_for(&sets.iter().collect::<Vec<_>>(), p, env),
-            (Op::Fold(_), [_, _, body, rest @ ..]) | (Op::MkSeq | Op::Select, [_, body, rest @ ..]) => {
-                if self.may_assert(body) {
-                    return unsupported("an assert inside of a fold, or of select for a list");
-                }
-                self.fails_any(rest, env)
-            }
             // All arguments are evaluated. For `any`, each of them can be the first one.
             _ => self.fails_any(a, env),
         }
     }
 
-    fn fails_any(&mut self, parts: &[E], env: &Env) -> Res<Vague<Bool>> {
-        Ok(Vague::or(parts.iter().map(|x| self.fails(x, env)).collect::<Res<_>>()?))
+    fn fails_any<'a>(&mut self, parts: impl IntoIterator<Item = &'a E>, env: &Env) -> Res<Vague<Bool>> {
+        Ok(Vague::or(parts.into_iter().map(|x| self.fails(x, env)).collect::<Res<_>>()?))
+    }
+
+    /// `fails` for a body that is evaluated several times, one after another, and the parts that are evaluated before.
+    fn fails_around(&mut self, body: &E, before: &[&E], env: &Env) -> Res<Vague<Bool>> {
+        if self.may_assert(body) {
+            return unsupported("an assert inside of a fold, or of select for a list");
+        }
+        self.fails_any(before.iter().copied(), env)
     }
 
     /// `fails` for the definitions that `quint run` evaluates before the body of the LET. They are in `env` already.
@@ -121,10 +126,10 @@ impl Engine {
     }
 
     /// `fails` for a body that is evaluated for each element. `sets` has the name and the set for each of them.
-    pub(super) fn fails_for(&mut self, sets: &[&E], body: &E, env: &Env) -> Res<Vague<Bool>> {
-        let [x, s, rest @ ..] = sets else { return self.fails(body, env) };
+    pub(super) fn fails_for(&mut self, sets: &[(&Rc<str>, &E)], body: &E, env: &Env) -> Res<Vague<Bool>> {
+        let [(x, s), rest @ ..] = sets else { return self.fails(body, env) };
         let mut all = vec![self.fails(s, env)?];
-        if self.may_assert(body) || rest.iter().any(|x| self.may_assert(x)) {
+        if self.may_assert(body) || rest.iter().any(|(_, s)| self.may_assert(s)) {
             let (elems, doubt) = self
                 .watch(|e| {
                     let s = e.lazy(s, env)?;
@@ -134,7 +139,7 @@ impl Engine {
             // An element that is missing can make one fail.
             all.push(Vague::new(t(false), doubt));
             for (c, g) in elems {
-                let f = self.fails_for(rest, body, &bind(env, x.as_name().unwrap(), c))?;
+                let f = self.fails_for(rest, body, &bind(env, x, c))?;
                 all.push(Vague::and(vec![Vague::sure(g), f]));
             }
         }
@@ -154,6 +159,7 @@ impl Engine {
             K::Bool(b) => return Ok(t(*b != neg)),
             K::Let(ds, b) => return self.holds(b, &bind_defs(env, ds), neg, witness),
             K::Op(o, a) => (*o, &a[..]),
+            K::Each(o @ (Each::Exists | Each::Forall), x, s, p) => return self.quantifier(*o, (x, s, p), env, neg, witness),
             _ => {
                 let c = self.eval(e, env)?;
                 return self.truth(c, neg);
@@ -209,36 +215,6 @@ impl Engine {
                 self.arms(&guards, o != Op::Case, env)?;
                 return self.holds(&case_as_or(o, a), env, neg, witness);
             }
-            (Op::Exists | Op::Forall, [x, s, p]) => {
-                let x = x.as_name().unwrap();
-                let neg_body = neg;
-                if (o == Op::Exists) != neg && witness {
-                    let Some((c, g)) = self.pick(s, env)? else { return Ok(t(false)) };
-                    if g.as_bool() == Some(false) {
-                        return Ok(g);
-                    }
-                    let b = self.under(&g, |e| e.holds(p, &bind(env, x, c), neg_body, true))?;
-                    return Ok(and([g, b]));
-                }
-                let exists = (o == Op::Exists) != neg;
-                let s = self.lazy(s, env)?;
-                let (mut r, mut vague) = (vec![], vec![]);
-                for (c, g) in self.elems(s)? {
-                    self.spend(CHOICE)?;
-                    let (b, v) = self.watch(|e| e.holds(p, &bind(env, x, c), neg_body, witness))?.apart();
-                    let v = v.only_if(&g);
-                    let b = if exists { and([g, b]) } else { or([not(&g), b]) };
-                    let decided = b.as_bool() == Some(exists) && v.is_none();
-                    vague.push((b.clone(), v));
-                    if decided {
-                        self.note(Doubt::of_parts(!exists, &vague));
-                        return Ok(b);
-                    }
-                    r.push(b);
-                }
-                self.note(Doubt::of_parts(!exists, &vague));
-                return Ok(if exists { or(r) } else { and(r) });
-            }
             (Op::Equiv, [x, y]) => {
                 let (x, y) = (self.holds(x, env, false, false)?, self.holds(y, env, false, false)?);
                 iff(&x, &y)
@@ -279,11 +255,7 @@ impl Engine {
                 }
                 and(c)
             }
-            (
-                Op::Apply | Op::Prime | Op::Choose | Op::Guess | Op::Gen | Op::Constant | Op::Head | Op::Fold(_) | Op::VariantGetUnsafe | Op::Payload
-                | Op::VariantGetOrElse,
-                _,
-            ) => {
+            (Op::Apply | Op::Guess | Op::Gen | Op::Head | Op::VariantGetUnsafe | Op::Payload | Op::VariantGetOrElse, _) => {
                 let c = self.eval(e, env)?;
                 return self.truth(c, neg);
             }
@@ -291,6 +263,36 @@ impl Engine {
             _ => return unsupported(format!("the operator {o} with {} arguments", a.len())),
         };
         Ok(if neg { not(&atom) } else { atom })
+    }
+
+    /// `holds` for a quantifier
+    fn quantifier(&mut self, o: Each, (x, s, p): (&Rc<str>, &E, &E), env: &Env, neg: bool, witness: bool) -> Res<Bool> {
+        let exists = (o == Each::Exists) != neg;
+        if exists && witness {
+            let Some((c, g)) = self.pick(s, env)? else { return Ok(t(false)) };
+            if g.as_bool() == Some(false) {
+                return Ok(g);
+            }
+            let b = self.under(&g, |e| e.holds(p, &bind(env, x, c), neg, true))?;
+            return Ok(and([g, b]));
+        }
+        let s = self.lazy(s, env)?;
+        let (mut r, mut vague) = (vec![], vec![]);
+        for (c, g) in self.elems(s)? {
+            self.spend(CHOICE)?;
+            let (b, v) = self.watch(|e| e.holds(p, &bind(env, x, c), neg, witness))?.apart();
+            let v = v.only_if(&g);
+            let b = if exists { and([g, b]) } else { or([not(&g), b]) };
+            let decided = b.as_bool() == Some(exists) && v.is_none();
+            vague.push((b.clone(), v));
+            if decided {
+                self.note(Doubt::of_parts(!exists, &vague));
+                return Ok(b);
+            }
+            r.push(b);
+        }
+        self.note(Doubt::of_parts(!exists, &vague));
+        Ok(if exists { or(r) } else { and(r) })
     }
 
     pub(super) fn truth(&self, c: Id, neg: bool) -> Res<Bool> {

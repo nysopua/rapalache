@@ -2,7 +2,6 @@
 //! This follows `TlcConfigParserApalache` and `ConfigurationPassImpl` of Apalache, but what Apalache ignores although it matters is refused.
 
 use crate::ir::*;
-use crate::prep::mentions;
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -218,7 +217,7 @@ impl Value {
             (Value::Model(m), Ty::Str) => K::Str(format!("ModelValue_{m}")),
             (Value::Str(s), Ty::Str) if uninterpreted(s).is_none() => K::Str(s.clone()),
             (Value::Str(s), Ty::Const(t)) if uninterpreted(s) == Some(t) => K::Str(s.clone()),
-            (Value::Set(xs), Ty::Set(t)) => K::Op(Op::Set, xs.iter().map(|x| x.read(n, t)).collect::<Res<_>>()?),
+            (Value::Set(xs), Ty::Set(t)) => K::Op(Op::Set.into(), xs.iter().map(|x| x.read(n, t)).collect::<Res<_>>()?),
             _ => {
                 return input(format!(
                     "the value of {n} in the configuration file does not have the type of {n}. A name without quotes is a string for Apalache. \
@@ -276,7 +275,7 @@ pub fn overrides(m: &mut Module) -> Res<()> {
         if constant.is_some_and(|ty| ty != d.ty.result()) {
             return input(format!("{} has another type than {n}", d.name));
         }
-        if mentions(&d.body, &HashSet::from([n.clone()])) {
+        if d.body.mentions(&n) {
             return input(format!("{} uses {n}, which it replaces", d.name));
         }
         let new = Rc::new(Def { name: n.clone(), ..(*d).clone() });
@@ -313,7 +312,7 @@ pub fn configure(c: &Config, m: &mut Module, cinit: Option<&str>) -> Res<Names> 
                 None => return input(format!("the configuration file replaces {n} by {d}, which is not a definition")),
                 Some(x) if !x.params.is_empty() => return input(format!("the configuration file replaces {n} by {d}, which has parameters")),
                 Some(x) if *x.ty.result() != ty => return input(format!("the configuration file replaces {n} by {d}, which has another type")),
-                Some(x) => op(ty.clone(), Op::OperApp, vec![mk(Ty::Oper(vec![], Rc::new(ty.clone())), K::Name(x.name.clone()))]),
+                Some(x) => op(ty.clone(), Form::OperApp, vec![mk(Ty::Oper(vec![], Rc::new(ty.clone())), K::Name(x.name.clone()))]),
             },
         };
         if constant.is_some() {
@@ -353,8 +352,8 @@ fn variables(m: &Module, e: &E) -> HashSet<Rc<str>> {
     while let Some(e) = todo.pop() {
         match (e.as_name(), e.as_op()) {
             (Some(n), _) if m.vars.contains(n) => _ = variables.insert(n.clone()),
-            (_, Some((Op::Tuple, a))) => todo.extend(a),
-            (_, Some((Op::OperApp, [f]))) => {
+            (_, Some((Syntax::Op(Op::Tuple), a))) => todo.extend(a),
+            (_, Some((Syntax::Form(Form::OperApp), [f]))) => {
                 if let Some(d) = m.defs.iter().find(|d| Some(&d.name) == f.as_name()) {
                     // The file can replace a definition by itself.
                     if names.insert(d.name.clone()) {
@@ -372,13 +371,13 @@ fn variables(m: &Module, e: &E) -> HashSet<Rc<str>> {
 fn parts(m: &Module, spec: &str) -> Res<(String, String, bool)> {
     fn flat<'a>(e: &'a E, out: &mut Vec<&'a E>) {
         match e.as_op() {
-            Some((Op::And, a)) => a.iter().for_each(|x| flat(x, out)),
+            Some((Syntax::Op(Op::And), a)) => a.iter().for_each(|x| flat(x, out)),
             _ => out.push(e),
         }
     }
     fn applied(e: &E) -> Option<String> {
         match e.as_op() {
-            Some((Op::OperApp, [f])) => f.as_name().map(|n| n.to_string()),
+            Some((Syntax::Form(Form::OperApp), [f])) => f.as_name().map(|n| n.to_string()),
             _ => None,
         }
     }
@@ -392,12 +391,12 @@ fn parts(m: &Module, spec: &str) -> Res<(String, String, bool)> {
     flat(&d.body, &mut all);
     for e in all {
         let step = match e.as_op() {
-            Some((Op::Temporal(Temporal::WeakFairness | Temporal::StrongFairness), _)) => {
+            Some((Syntax::Op(Op::Temporal(Temporal::WeakFairness | Temporal::StrongFairness)), _)) => {
                 fair = true;
                 continue;
             }
-            Some((Op::Temporal(Temporal::Always), [b])) => match b.as_op() {
-                Some((Op::KeepOr, [a, v])) => applied(a).map(|a| (a, v)),
+            Some((Syntax::Op(Op::Temporal(Temporal::Always)), [b])) => match b.as_op() {
+                Some((Syntax::Form(Form::Bracket(Bracket::KeepOr)), [a, v])) => applied(a).map(|a| (a, v)),
                 _ => None,
             },
             _ => None,
