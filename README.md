@@ -75,14 +75,14 @@ Z3 of your system, or the one in the directory `Z3_LIBRARY_PATH_OVERRIDE`.
 | Logic | quantifiers over sets, `CHOOSE`, `IF`, `CASE`, `LET`, operators with parameters, also with type variables, higher-order operators |
 | Actions | `x' = e`, `x' \in S`, `UNCHANGED`, disjunctions, quantifiers, `IF` and `CASE` over actions |
 | Any value | `Gen(n)` (`apalache::generate(n)`) with a name: `\E x \in {Gen(n)}: ...`, `x' = Gen(n)`, or a whole `LET` definition that is not Boolean |
-| Checks | state invariants, action invariants, trace invariants (`Inv(hist)`, about all states so far), inductive invariants, temporal properties, deadlocks, observations, `--cinit`, `ASSUME`, configuration files of TLC (`--config=FILE`) and of Apalache (`--config-file=FILE`, `.apalache.json`), several violations (`--max-error=N --view=V`), random sequences of transitions (`rapalache simulate`) |
+| Checks | state invariants, action invariants, trace invariants (`Inv(hist)`, about all states so far), inductive invariants, temporal properties, deadlocks, observations, `--cinit`, `ASSUME`, `OVERRIDE_N == ...` for a constant or a definition `N`, configuration files of TLC (`--config=FILE`) and of Apalache (`--config-file=FILE`, `.apalache.json`), several violations (`--max-error=N --view=V`), random sequences of transitions (`rapalache simulate`) |
 
 **Not yet:** the elements of `a..b` if nothing limits a or b (as for `n \in Int`), recursive operators, fairness (`weakFair`, `WF_x`)
 and `ENABLED`, reading TLA+ without Apalache.
 rapalache refuses a spec that needs one of these. It also refuses what Apalache ignores in a configuration file although it matters:
 `CONSTRAINT`, `ACTION_CONSTRAINT`, `POSTCONDITION`, fairness with a temporal property, and `[][Next]_v` if `v` does not have all variables.
 It refuses the tuning options `search.transitionFilter` and `search.invariantFilter`, and `Gen` inside of another expression, such as `Gen(1) + 1`: Apalache copies some
-expressions, so that one `Gen` can have several values there. Write `\E x \in {Gen(1)}: ... x + 1 ...`.
+expressions, so that one `Gen` can have several values there. Write `\A x \in {Gen(1)}: ... x + 1 ...`, or the same with `\E`.
 
 `f[x]` for an x outside of the domain can be any value, and so can `Head(<<>>)`, a `CHOOSE` without a witness, and
 `VariantGetUnsafe` for another tag. It is not reported as an error by itself, while `quint run` stops there.
@@ -90,6 +90,7 @@ If such a value is a set, a function or a sequence, rapalache tries only a few e
 and the result can depend on the other elements, it refuses the spec instead of saying that there is no error. The same holds for `a..b` if a or b is
 such a value. A condition such as `x \in DOMAIN f` before `f[x]` avoids this.
 With `--max-error`, a state with such a value counts once for each value that it can have, and a view with one is refused.
+An execution with the same view as a known violation is not looked at again, also not for an `assert` that fails in it.
 
 ### Mistakes that Quint sees when it runs a spec
 
@@ -201,6 +202,9 @@ The original is the referee: expected results come from Apalache, never from rap
 - Disjuncts are split in more cases, so that some specs work for which Apalache reports a missing assignment.
 - The ends of `a..b`, and the lengths for `MkSeq` and `Repeat`, can depend on the state. rapalache works out limits for them from the values
   that the variables can have, and refuses the spec if there are none, or if there are too many numbers between them.
+- The exponent of a power can depend on the state, as in `2^h`, if rapalache knows limits for it, with at most 300 possible values.
+- `0 ^ 0` and a power with a negative exponent can be any number, since TLA+ does not specify them, but the same one each time. Apalache sometimes
+  takes 1 for `0 ^ 0`, and sometimes stops.
 - Sets of functions can be expanded, up to 5000 functions.
 - Powersets can be compared, and stored in variables.
 - It does not matter for the answer whether a set is written where it is used, has a name, or is an argument or the value of a variable. So

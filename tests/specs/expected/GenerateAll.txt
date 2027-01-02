@@ -1,0 +1,13 @@
+12 GenerateAll --length=1 --inv=AbsBad
+0 GenerateAll --length=1 --inv=AbsOk
+12 GenerateAll --length=1 --inv=InnerBad
+0 GenerateAll --length=1 --inv=InnerOk
+12 GenerateAll --length=1 --inv=MixedBad
+12 GenerateAll --length=1 --inv=NotBad
+0 GenerateAll --length=1 --inv=NotOk
+0 GenerateAll --length=1 --inv=OneOk
+12 GenerateAll --length=1 --inv=SetBad
+0 GenerateAll --length=1 --inv=SetOk
+12 GenerateAll --length=1 --inv=TwoBad
+0 GenerateAll --length=1 --inv=TwoOk
+255 GenerateAll --length=1 --next=StepAll --inv=OneOk

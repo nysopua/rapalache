@@ -53,8 +53,8 @@ fn ty(j: &J) -> Ty {
             _ => other(),
         },
         "rec" | "sum" => match row(&j["fields"]) {
-            Some((mut fs, more)) => {
-                fs.sort_by(|a, b| a.0.cmp(&b.0));
+            Some((fs, more)) => {
+                let fs = fields(fs);
                 let t = if j["kind"] == "rec" { Ty::Rec(fs) } else { Ty::Variant(fs) };
                 if let Some(v) = more { Ty::Open(Rc::new(t), v) } else { t }
             }

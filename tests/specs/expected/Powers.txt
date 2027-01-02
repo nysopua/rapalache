@@ -1,0 +1,39 @@
+0 Powers --next=Around --length=1 --inv=FromTwoOk
+12 Powers --next=Around --length=1 --inv=NegativeBad
+12 Powers --next=Around --length=1 --inv=GenBad
+12 Powers --length=3 --inv=BaseBad
+0 Powers --length=3 --inv=BaseOk
+0 Powers --length=3 --inv=GuardBad
+0 Powers --length=3 --inv=GuardOk
+0 Powers --length=3 --inv=LargeOk
+12 Powers --length=3 --inv=NegativeBase
+12 Powers --length=3 --inv=NodesBad
+0 Powers --length=3 --inv=NodesOk
+12 Powers --length=3 --inv=OutsideBad
+0 Powers --length=3 --inv=RangeOk
+12 Powers --length=3 --inv=SumBad
+0 Powers --length=3 --inv=SumOk
+12 Powers --length=3 --inv=ValuesBad
+0 Powers --length=3 --inv=ValuesOk
+12 Powers --next=Down --length=2 --inv=GuardBad
+0 Powers --next=Down --length=2 --inv=GuardOk
+12 Powers --next=Down --length=2 --inv=ValuesOk
+12 Powers --next=Zeros --length=1 --inv=ZeroBad
+0 Powers --next=Zeros --length=1 --inv=ZeroSameOk
+0 Powers --next=Down --length=2 --inv=AgainOk
+0 Powers --next=Down --length=2 --inv=MovedOk
+0 Powers --next=Keep --length=1 --inv=KeepOk
+12 Powers --next=Keep --length=1 --inv=KeepBad
+# TLA+ does not specify 0^0. Apalache takes 1 here, but not for ZeroBad.
+12 Powers --next=Zeros --length=1 --inv=ZeroBaseBad
+# By hand: 7 \div 2, 7 \div 4 and 7 \div 8 are 3, 1 and 0. Apalache stops at a power inside of \div.
+12 Powers --length=3 --inv=ParentsBad
+0 Powers --length=3 --inv=ParentsOk
+# rapalache needs each possible value of the exponent, and at most 300 of them. Apalache gives an answer.
+75 Powers --next=Any --length=1 --inv=GuardBad
+75 Powers --next=Any --length=1 --inv=GuardOk
+75 Powers --next=Any --length=1 --inv=ValuesOk
+75 Powers --next=Far --length=1 --inv=GuardBad
+75 Powers --next=Far --length=1 --inv=GuardOk
+75 Powers --next=Far --length=1 --inv=ValuesOk
+75 Powers --next=Around --length=1 --inv=GenWholeBad

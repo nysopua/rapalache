@@ -13,7 +13,6 @@ use std::path::{Path, PathBuf};
 use std::process::{exit, Command};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-
 const FAST: [&str; 5] = ["--release", "--config", "profile.release.debug=0", "--config", "profile.release.opt-level=1"];
 
 fn copy(from: &Path, to: &Path) {
@@ -28,15 +27,27 @@ fn copy(from: &Path, to: &Path) {
     }
 }
 
-fn succeeds(c: &mut Command) -> bool {
-    c.output().unwrap_or_else(|e| panic!("{c:?}: {e}")).status.success()
+/// With `show`, the end of the output goes to this output if it fails.
+fn succeeds(c: &mut Command, show: bool) -> bool {
+    let r = c.output().unwrap_or_else(|e| panic!("{c:?}: {e}"));
+    if show && !r.status.success() {
+        for text in [&r.stdout, &r.stderr] {
+            let text = String::from_utf8_lossy(text);
+            let lines: Vec<&str> = text.lines().collect();
+            println!("{}", lines[lines.len().saturating_sub(60)..].join("\n"));
+        }
+    }
+    r.status.success()
 }
 
+#[derive(Clone)]
 struct Checks {
     fuzz: PathBuf,
     /// Options of cargo
     options: Vec<String>,
     random: bool,
+    /// Shows why a check fails. Without a mistake in the code, none should.
+    show: bool,
     quint: Option<String>,
     /// For the output of Quint, which is the same for each mutant
     files: PathBuf,
@@ -45,10 +56,10 @@ struct Checks {
 /// What the tests and the random specs say about the code in `dir`.
 fn checks_say(dir: &Path, c: &Checks) -> &'static str {
     let cargo = |what: &str| {
-        succeeds(Command::new("cargo").arg(what).args(FAST).args(&c.options).current_dir(dir).env_remove("CARGO_TARGET_DIR"))
+        succeeds(Command::new("cargo").arg(what).args(FAST).args(&c.options).current_dir(dir).env_remove("CARGO_TARGET_DIR"), c.show)
     };
     let fuzz = |count: u32, more: &[String]| {
-        succeeds(Command::new(&c.fuzz).args(["--seed=50000", "--jobs=2", &format!("--count={count}")]).args(more).current_dir(dir))
+        succeeds(Command::new(&c.fuzz).args(["--seed=50000", "--jobs=2", &format!("--count={count}")]).args(more).current_dir(dir), c.show)
     };
     let in_quint = || {
         let Some(quint) = &c.quint else { return true };
@@ -115,7 +126,7 @@ fn main() {
     let fuzz = std::env::current_exe().unwrap().with_file_name("fuzz");
     assert!(fuzz.is_file(), "build all of the package first: cargo build --release -p checks");
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-    let checks = Checks { fuzz, options, random, quint, files: root.join("target/quint-random") };
+    let checks = Checks { fuzz, options, random, show: false, quint, files: root.join("target/quint-random") };
     let tmp = std::env::temp_dir().join(format!("rapalache-mutants-{}", std::process::id()));
     let jobs = (std::thread::available_parallelism().map_or(2, |n| n.get()) / 2).clamp(1, chosen.len());
     let (next, missed) = (AtomicUsize::new(0), AtomicUsize::new(0));
@@ -129,7 +140,7 @@ fn main() {
                     copy(&root.join(x), &dir.join(x));
                 }
                 // Otherwise a check that fails for another reason would look like a mistake that it notices.
-                let clean = checks_say(&dir, checks);
+                let clean = checks_say(&dir, &Checks { show: true, ..checks.clone() });
                 assert!(clean == "MISSED", "the code without a mistake: {clean}");
                 while let Some(&(file, m)) = chosen.get(next.fetch_add(1, Ordering::Relaxed)) {
                     let r = try_one((file, m), &dir, checks);

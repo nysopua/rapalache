@@ -39,4 +39,9 @@ pub const ALL: &[Mutant] = &[
         old: r#""INVARIANT" | "INVARIANTS" => r.inv.extend(p.names(&key)?),"#,
         new: r#""INVARIANT" | "INVARIANTS" => r.inv.extend(p.names(&key)?.into_iter().take(1)),"#,
     },
+    Mutant {
+        name: "OVERRIDE_N is a definition like any other",
+        old: "Some(i) => m.defs[i] = new,",
+        new: "Some(_) => (),",
+    },
 ];

@@ -36,8 +36,12 @@ fn find(env: &Env, name: &str) -> Option<Sub> {
 }
 
 /// `d` for a place where it has the type `ty`.
-fn instance(d: &Rc<Def>, ty: &Ty) -> Rc<Def> {
-    d.instance(ty).unwrap_or_else(|| d.clone())
+fn instance(d: &Rc<Def>, ty: &Ty) -> Res<Rc<Def>> {
+    let unreadable = matches!(d.body.as_op(), Some((UNREADABLE, _)));
+    if !unreadable && !d.ty.result().fits(ty.result()) {
+        return input(format!("{} is used with another type than it has", d.name));
+    }
+    Ok(d.instance(ty).unwrap_or_else(|| d.clone()))
 }
 
 pub struct Prep<'a> {
@@ -201,7 +205,7 @@ impl<'a> Prep<'a> {
             K::Op(o, a) => match (&**o, &a[..]) {
                 ("AND" | "OR" | "NOT" | "IMPLIES", _) => a.iter().try_for_each(|x| self.named_gen(x)),
                 ("IF_THEN_ELSE", [c, x, y]) if !has_gen(c) => self.named_gen(x).and(self.named_gen(y)),
-                ("EXISTS3", [_, s, b]) if matches!(s.as_op(), Some(("SET_ENUM", [g])) if is_gen(g)) => self.named_gen(b),
+                ("EXISTS3" | "FORALL3", [_, s, b]) if matches!(s.as_op(), Some(("SET_ENUM", [g])) if is_gen(g)) => self.named_gen(b),
                 ("EXISTS3" | "FORALL3", [_, s, b]) if !has_gen(s) => self.named_gen(b),
                 ("EQ", [x, g]) if is_variable(x) && is_gen(g) => Ok(()),
                 _ => unsupported(UNNAMED_GEN),
@@ -332,9 +336,9 @@ impl<'a> Prep<'a> {
     fn as_operator(&mut self, e: &E, env: &Env) -> Res<Sub> {
         match &e.k {
             K::Name(n) => match find(env, n) {
-                Some(Sub::Op(d, denv)) => Ok(Sub::Op(instance(&d, &e.ty), denv)),
+                Some(Sub::Op(d, denv)) => Ok(Sub::Op(instance(&d, &e.ty)?, denv)),
                 _ => match self.defs.get(n) {
-                    Some(d) => Ok(Sub::Op(instance(d, &e.ty), None)),
+                    Some(d) => Ok(Sub::Op(instance(d, &e.ty)?, None)),
                     None => unsupported(format!("{n} as an operator")),
                 },
             },
@@ -430,10 +434,10 @@ impl<'a> Prep<'a> {
         match &e.k {
             K::Name(n) => match find(env, n) {
                 Some(Sub::Ex(x)) => Ok(x),
-                Some(Sub::Op(d, denv)) if d.params.is_empty() => self.apply_def(&instance(&d, ty), &denv),
+                Some(Sub::Op(d, denv)) if d.params.is_empty() => self.apply_def(&instance(&d, ty)?, &denv),
                 Some(Sub::Op(..)) => unsupported(format!("the operator {n} as a value")),
                 None => match self.defs.get(n).cloned() {
-                    Some(d) if d.params.is_empty() => self.global(&instance(&d, ty)),
+                    Some(d) if d.params.is_empty() => self.global(&instance(&d, ty)?),
                     Some(_) => unsupported(format!("the operator {n} as a value")),
                     None if self.module.vars.contains(n) || self.module.consts.contains(n) => Ok(e.clone()),
                     None => input(format!("unknown name {n}")),

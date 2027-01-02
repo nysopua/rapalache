@@ -20,6 +20,10 @@ pub(super) type Bounds = (Option<i128>, Option<i128>);
 /// `None` if the integer can only be a value that TLA+ does not specify.
 pub(super) type Limits = Option<Bounds>;
 
+const MAX_EXPONENT: i128 = 4096;
+/// How many values the exponent can have
+const MAX_EXPONENTS: i128 = 300;
+
 impl Engine {
     pub(super) fn compare(&self, o: &str, a: &Int, b: &Int) -> Bool {
         if let (Some(x), Some(y)) = (literal(a), literal(b)) {
@@ -39,6 +43,50 @@ impl Engine {
         if a.kind() == AstKind::Numeral && b.kind() == AstKind::Numeral { r.simplify() } else { r }
     }
 
+    /// `a^b`, with one case for each value that b can have
+    fn power(&mut self, a: &Int, b: &Int) -> Res<Int> {
+        let unlimited = self.is_unlimited(b);
+        let (from, to) = match self.limits(b) {
+            Some((Some(from), Some(to))) => (from, to),
+            None => (0, -1),
+            _ => return unsupported("a power if nothing limits the values of its exponent"),
+        };
+        let first = from.max(0);
+        if to > MAX_EXPONENT || to - first >= MAX_EXPONENTS {
+            return unsupported(format!("a power with an exponent above {MAX_EXPONENT}, or with more than {MAX_EXPONENTS} possible values of it"));
+        }
+        // TLA+ does not specify it for a negative exponent, and 0^0. But it is the same value each time.
+        let zero = Int::from_i64(0);
+        let not_zero = literal(a).is_some_and(|a| a != 0) || (!self.is_unlimited(a) && matches!(self.limits(a), Some((Some(low), _)) if low > 0));
+        let none = if not_zero { t(false) } else { and([eq_int(a, &zero), eq_int(b, &zero)]) };
+        let unspecified = or([self.compare("LT", b, &zero), none]);
+        self.guess(unspecified.clone());
+        let any = FuncDecl::new("power", &[&Sort::int(), &Sort::int()], &Sort::int()).apply(&[a, b]).as_int().expect("an integer");
+        let mut cases = vec![];
+        let mut power = Int::from_i64(1);
+        for k in 0..=to {
+            if k > 0 {
+                power = self.arith("MULT", &power, a)?;
+            }
+            if k >= first {
+                cases.push((eq_int(b, &Int::from_i128(k)), power.clone()));
+            }
+        }
+        if unlimited || cases.is_empty() {
+            // The limits leave out some exponents, such as f[x] for an x outside of the domain.
+            let other = not(&or(cases.iter().map(|c| c.0.clone()).chain([unspecified.clone()])));
+            self.cut.push(other.clone());
+            self.note(other);
+        }
+        let last = cases.pop().map_or(zero, |c| c.1);
+        let r = cases.iter().rev().fold(last, |r, (is, power)| ite_int(is, power, &r));
+        if unspecified.as_bool() == Some(false) {
+            return Ok(r);
+        }
+        self.known.insert(any.clone(), Known::Any);
+        Ok(ite_int(&unspecified, &any, &r))
+    }
+
     pub(super) fn arith(&mut self, o: &str, a: &Int, b: &Int) -> Res<Int> {
         if let (Some(x), Some(y)) = (literal(a), literal(b)) {
             // `div_euclid` is the division of SMT-LIB, which Apalache uses as well.
@@ -50,6 +98,7 @@ impl Engine {
                 "DIV" | "MOD" if y == 0 => None,
                 "DIV" => x.checked_div_euclid(y),
                 "MOD" => x.checked_rem_euclid(y),
+                _ if x == 0 && y == 0 => None,
                 _ => u32::try_from(y).ok().and_then(|y| x.checked_pow(y)),
             };
             if let Some(r) = r {
@@ -57,14 +106,7 @@ impl Engine {
             }
         }
         if o == "POW" {
-            let Some(n) = literal(b).filter(|n| (0..=4096).contains(n)) else {
-                return unsupported("powers with an exponent that is not a constant from 0 to 4096");
-            };
-            let mut r = Int::from_i64(1);
-            for _ in 0..n {
-                r = self.arith("MULT", &r, a)?;
-            }
-            return Ok(r);
+            return self.power(a, b);
         }
         if matches!(o, "DIV" | "MOD") {
             self.guess(eq_int(b, &Int::from_i64(0)));

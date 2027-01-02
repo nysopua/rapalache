@@ -74,7 +74,7 @@ const INT: &Ty = &Ty::Int;
 impl Gen {
     pub fn new(seed: u64, own: bool) -> Self {
         // What Apalache does with such values is not a reference.
-        Gen { r: Random(seed), names: 0, own, outside: (own && seed % 4 == 0).then_some(seed), temporal: seed % 3 == 0, asserts: own && seed % 6 != 0 }
+        Gen { r: Random(seed), names: 0, own, outside: (own && seed % 5 == 0).then_some(seed), temporal: seed % 3 == 0, asserts: own && seed % 6 != 0 }
     }
 
     fn fresh(&mut self) -> String {
@@ -200,7 +200,7 @@ impl Gen {
             return op(INT, "Apalache!ApaFoldSet", vec![f, self.leaf(INT, env), self.ex(&set(&u), env, e)]);
         }
         let card = "FiniteSets!Cardinality";
-        let mut os = vec!["PLUS", "MINUS", "MULT", "DIV", "MOD", "UNARY_MINUS", card, card];
+        let mut os = vec!["PLUS", "MINUS", "MULT", "DIV", "MOD", "POW", "UNARY_MINUS", card, card];
         if self.outside.is_some() {
             os.extend(["rapalache!Quotient", "rapalache!Remainder"]);
         }
@@ -209,6 +209,8 @@ impl Gen {
             "UNARY_MINUS" => self.all(&[INT], env, e),
             "DIV" | "MOD" | "rapalache!Quotient" | "rapalache!Remainder" => vec![self.ex(INT, env, e), int(self.r.pick(&[-3, -2, 1, 2, 3]))],
             "MULT" => vec![self.ex(INT, env, e), int(self.r.range(-2, 3))],
+            // An exponent of at most 3, which can depend on the state
+            "POW" => vec![self.leaf(INT, env), op(INT, "MOD", vec![self.ex(INT, env, e), int(self.r.range(2, 4))])],
             "PLUS" | "MINUS" => self.all(&[INT, INT], env, e),
             _ => {
                 let u = set(&self.ty(1));

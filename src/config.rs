@@ -2,6 +2,7 @@
 //! This follows `TlcConfigParserApalache` and `ConfigurationPassImpl` of Apalache, but what Apalache ignores although it matters is refused.
 
 use crate::ir::*;
+use crate::prep::mentions;
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -209,14 +210,6 @@ pub fn parse(text: &str) -> Res<Config> {
     }
 }
 
-/// The type of a definition without parameters
-fn type_of(d: &Def) -> &Ty {
-    match &d.ty {
-        Ty::Oper(ps, t) if ps.is_empty() => t,
-        t => t,
-    }
-}
-
 impl Value {
     fn read(&self, n: &str, ty: &Ty) -> Res<E> {
         let k = match (self, ty) {
@@ -261,6 +254,43 @@ pub struct Names {
     pub fair: bool,
 }
 
+const OVERRIDE: &str = "OVERRIDE_";
+
+/// As in Apalache, a definition `OVERRIDE_N` takes the place of `N`, without a configuration file. Then a constant `N` is a definition.
+pub fn overrides(m: &mut Module) -> Res<()> {
+    let all: Vec<Rc<Def>> = m.defs.iter().filter(|d| d.name.starts_with(OVERRIDE)).cloned().collect();
+    for d in all {
+        let n: Rc<str> = d.name[OVERRIDE.len()..].into();
+        if m.vars.contains(&n) {
+            return input(format!("{} cannot replace the variable {n}", d.name));
+        }
+        let old = m.defs.iter().position(|x| x.name == n);
+        let constant = m.const_types.get(&n);
+        if old.is_some_and(|i| m.defs[i].params.len() != d.params.len()) || (constant.is_some() && !d.params.is_empty()) {
+            return input(format!("{} and {n} do not have the same number of parameters", d.name));
+        }
+        if constant.is_none() && old.is_none() {
+            continue;
+        }
+        // For a definition, `Prep` checks the type where N is used.
+        if constant.is_some_and(|ty| ty != d.ty.result()) {
+            return input(format!("{} has another type than {n}", d.name));
+        }
+        if mentions(&d.body, &HashSet::from([n.clone()])) {
+            return input(format!("{} uses {n}, which it replaces", d.name));
+        }
+        let new = Rc::new(Def { name: n.clone(), ..(*d).clone() });
+        match old {
+            Some(i) => m.defs[i] = new,
+            None => {
+                m.consts.retain(|c| *c != n);
+                m.defs.push(new);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Puts the values of the constants and the other definitions into the module.
 pub fn configure(c: &Config, m: &mut Module, cinit: Option<&str>) -> Res<Names> {
     let (mut values, mut definitions) = (vec![], vec![]);
@@ -269,17 +299,20 @@ pub fn configure(c: &Config, m: &mut Module, cinit: Option<&str>) -> Res<Names> 
         let old = m.defs.iter().position(|d| *d.name == **n);
         let ty = match (constant, old) {
             (Some(t), _) => t.clone(),
-            (None, Some(i)) if m.defs[i].params.is_empty() => type_of(&m.defs[i]).clone(),
+            (None, Some(i)) if m.defs[i].params.is_empty() => m.defs[i].ty.result().clone(),
             (None, Some(_)) => return unsupported(format!("another definition for {n}, which has parameters, in the configuration file")),
             (None, None) => return input(format!("{n} in the configuration file is not a CONSTANT, and not a definition")),
         };
         let e = match b {
+            Binding::Value(_) if constant.is_none() && m.defs.iter().any(|d| d.name.strip_prefix(OVERRIDE) == Some(n)) => {
+                return input(format!("{n} has a value in the configuration file, and also a definition {OVERRIDE}{n}"));
+            }
             Binding::Value(v) => v.read(n, &ty)?,
             Binding::Definition(d) if m.const_types.get(&**d) == Some(&ty) => mk(ty.clone(), K::Name((**d).into())),
             Binding::Definition(d) => match m.defs.iter().find(|x| *x.name == **d) {
                 None => return input(format!("the configuration file replaces {n} by {d}, which is not a definition")),
                 Some(x) if !x.params.is_empty() => return input(format!("the configuration file replaces {n} by {d}, which has parameters")),
-                Some(x) if *type_of(x) != ty => return input(format!("the configuration file replaces {n} by {d}, which has another type")),
+                Some(x) if *x.ty.result() != ty => return input(format!("the configuration file replaces {n} by {d}, which has another type")),
                 Some(x) => op(ty.clone(), "OPER_APP", vec![mk(Ty::Oper(vec![], Rc::new(ty.clone())), K::Name(x.name.clone()))]),
             },
         };

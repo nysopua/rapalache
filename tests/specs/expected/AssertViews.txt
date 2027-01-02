@@ -1,0 +1,4 @@
+# By hand: an assert that only fails after a violation that is known does not end the search for others.
+12 AssertViews --init=init --next=step --length=2 --inv=off --view=view --max-error=50 # 3 errors
+# By hand: a violation in one first state does not hide an assert that fails in another.
+12 AssertViews --init=start --next=step --length=2 --inv=positive --view=number --max-error=50 # 2 errors

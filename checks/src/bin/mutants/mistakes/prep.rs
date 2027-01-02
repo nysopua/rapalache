@@ -84,4 +84,14 @@ pub const ALL: &[Mutant] = &[
         old: r#"has_prime(&body) || self.mentions_state(&body)"#,
         new: r#"has_prime(&body)"#,
     },
+    Mutant {
+        name: "a definition can be used with any type",
+        old: "if !unreadable && !d.ty.result().fits(ty.result()) {",
+        new: "if false {",
+    },
+    Mutant {
+        name: "a definition can only be used with the same type",
+        old: "if !unreadable && !d.ty.result().fits(ty.result()) {",
+        new: "if !unreadable && d.ty.result() != ty.result() {",
+    },
 ];

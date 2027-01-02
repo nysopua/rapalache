@@ -59,6 +59,19 @@ pub enum Ty {
 }
 
 impl Ty {
+    /// Can something of this type be used at a place with the type `place`?
+    pub fn fits(&self, place: &Ty) -> bool {
+        self.matches(place, &mut HashMap::new())
+    }
+
+    /// `x` and `x()` are the same.
+    pub fn result(&self) -> &Ty {
+        match self {
+            Ty::Oper(ps, r) if ps.is_empty() => r,
+            t => t,
+        }
+    }
+
     /// Is it a type without anything that is not known, such as a type variable?
     pub fn is_known(&self) -> bool {
         match self {
@@ -152,9 +165,14 @@ impl Ty {
 }
 
 fn joined(a: &[(String, Ty)], b: &[(String, Ty)]) -> Vec<(String, Ty)> {
-    let mut r = [a, b].concat();
-    r.sort_by(|a, b| a.0.cmp(&b.0));
-    r
+    fields([a, b].concat())
+}
+
+/// The fields of a record or the tags of a variant, sorted. The rest `o` of `{ x: int | o }` can name `x` again, and then it is the same one.
+pub fn fields(mut fs: Vec<(String, Ty)>) -> Vec<(String, Ty)> {
+    fs.sort_by(|a, b| a.0.cmp(&b.0));
+    fs.dedup_by(|a, b| a.0 == b.0);
+    fs
 }
 
 #[derive(Debug, Clone)]
@@ -199,13 +217,8 @@ impl Def {
     /// The definition for a place where it has the type `ty`, if its own type has variables. If the types do not fit, this is
     /// `None`, and the variables stay. Then the spec is refused if a value of such a type is needed.
     pub fn instance(&self, ty: &Ty) -> Option<Rc<Def>> {
-        // `x` and `x()` are the same.
-        let result = |t: &Ty| match t {
-            Ty::Oper(ps, r) if ps.is_empty() => (**r).clone(),
-            t => t.clone(),
-        };
         let mut at = HashMap::new();
-        if self.ty.is_known() || !result(&self.ty).matches(&result(ty), &mut at) {
+        if self.ty.is_known() || !self.ty.result().matches(ty.result(), &mut at) {
             return None;
         }
         at.retain(|v, t| *t != Ty::Var(v.clone()));

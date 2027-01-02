@@ -331,4 +331,14 @@ pub const ALL: &[Mutant] = &[
         old: r#"nothing == s.runs && skipped > 0"#,
         new: r#"nothing == s.runs && skipped > s.runs"#,
     },
+    Mutant {
+        name: "an assert that fails only after a known violation ends the search",
+        old: r#"self.ask(&and([failed.clone(), new]), None)"#,
+        new: r#"self.ask(&and([failed.clone(), or([new, Bool::from_bool(true)])]), None)"#,
+    },
+    Mutant {
+        name: "a known violation in a first state hides an assert that fails in another",
+        old: r#".filter(|x| x.len() <= views.len())"#,
+        new: r#""#,
+    },
 ];
