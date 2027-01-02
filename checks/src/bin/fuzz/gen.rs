@@ -74,7 +74,7 @@ const INT: &Ty = &Ty::Int;
 impl Gen {
     pub fn new(seed: u64, own: bool) -> Self {
         // What Apalache does with such values is not a reference.
-        Gen { r: Random(seed), names: 0, own, outside: (own && seed % 4 == 0).then_some(seed), temporal: seed % 3 == 0, asserts: own && seed % 6 != 0 }
+        Gen { r: Random(seed), names: 0, own, outside: (own && seed % 5 == 0).then_some(seed), temporal: seed % 3 == 0, asserts: own && seed % 6 != 0 }
     }
 
     fn fresh(&mut self) -> String {
