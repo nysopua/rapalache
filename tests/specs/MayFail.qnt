@@ -1,0 +1,23 @@
+// An assert whose result depends on how a checker computes -9 / 2, next to a part that decides the result without it
+module MayFail {
+  var x: int
+  action init = x' = 1
+  // For x = 1, this compares -9 / 2 with -9 / 2. Apalache computes one of them before its search, where it is -4, and the other one not.
+  val early = (((x + 5) / (x + 5)) - 1 + (-9)) / 2 == (x - 10) / 2
+  action two = any { x' = 1, x' = 2 }
+  action step = x' = x
+
+  action first = all { or { not(assert(early)), x > 0 }, x' = x }
+  action each = all { Set(1, 2).exists(i => i == x + 1 or not(assert(early)) or i > 0), x' = x }
+  action either = any { all { not(assert(early)), x' = x }, x' = x }
+  // Here, the assert is not evaluated.
+  action last = all { or { x > 0, not(assert(early)) }, x' = x }
+
+  val positive = x > 0
+  val not2 = x != 2
+  val view = x
+  val firstInv = not(assert(early)) or x > 0
+  val lastInv = x > 0 or not(assert(early))
+  temporal steps = always(either.orKeep(x))
+  temporal lastProperty = always(x > 0 or assert(early))
+}

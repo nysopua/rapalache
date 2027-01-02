@@ -51,8 +51,13 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "a loop that needs a value that TLA+ does not specify",
-        old: "if !strict && !ends && r.has_loop && r.e.guessed {",
-        new: "if false {",
+        old: "Query::Yes(_) if self.e.strict || !self.e.guessed => (),",
+        new: "Query::Yes(_) => (),",
+    },
+    Mutant {
+        name: "an assert in a transition that only may fail, next to a part that decides the result",
+        old: "m.vague.push(f.doubt().is_missing().clone());",
+        new: "",
     },
     Mutant {
         name: "a loop that needs one arm of a CASE is not there",
@@ -281,6 +286,11 @@ pub const ALL: &[Mutant] = &[
         name: "several violations, then no error",
         old: r#"if !r.found.is_empty() {"#,
         new: r#"if !r.found.is_empty() && !matches!(result, Ok(Outcome::NoError | Outcome::TooShort(_))) {"#,
+    },
+    Mutant {
+        name: "no word about errors after those that are found, which a value that is not specified can hide",
+        old: "let why = match r.judge(result) {",
+        new: "let why = match result {",
     },
     Mutant {
         name: "the same violation is found again",

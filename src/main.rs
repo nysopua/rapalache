@@ -394,7 +394,7 @@ fn report(result: Result<Outcome, ir::Error>, opt: &Options, inv: bool, out: Opt
                 save_as(t, i + 1);
             }
             if let Some(w) = why {
-                println!("There can be more errors, because the search ended early. {w}");
+                println!("There can be more errors, because the search was not complete. {w}");
             }
             println!("Found {} error(s)\nThe outcome is: Error", all.len());
             12

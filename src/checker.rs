@@ -53,7 +53,7 @@ pub enum Outcome {
     Inductive,
     /// The text says what is violated.
     Violation(Trace, String),
-    /// Only with `Options::max_error`: what is violated, and why the search ended before it was complete, if it did.
+    /// Only with `Options::max_error`: what is violated, and why there can be more, if the search was not complete.
     Violations(Vec<(Trace, String)>, Option<String>),
     Deadlock(Trace),
     /// The last state satisfies the definition with this place in `Options::observe`. If no execution of up to `length` steps
@@ -140,8 +140,8 @@ struct Run<'a> {
     /// This temporal property says that something happens at some time, no execution of up to `length` steps comes back to one
     /// of its states, and in one of them it is still open whether it happens. So nothing could show a violation.
     no_loop: Option<String>,
-    /// A property needs a loop, and there is one.
-    has_loop: bool,
+    /// There is a loop, but maybe only with a value that TLA+ does not specify. `no_loop` and `way_back` say what follows if so.
+    vague_loop: bool,
     /// Is there an execution that comes back to an earlier state? Only known to be false after `find_open`.
     way_back: bool,
     /// See `check_once`.
@@ -474,7 +474,7 @@ fn check_once(m: &Spec, opt: &Options, assumed: bool, strict: bool, ends: bool) 
         solver.set_params(&p).map_err(|e| Error::Input(format!("Z3 refuses its parameters: {e:?}")))?;
         let mut r = Run {
             opt, assumed, e: Engine::default(), solver, path: vec![], vars: m.vars.clone(), consts: m.consts.clone(),
-            vague_states: None, unreal: vec![], vague_inv: None, no_loop: None, has_loop: false, mistakes: None, way_back: true, ends, loops: vec![],
+            vague_states: None, unreal: vec![], vague_inv: None, no_loop: None, vague_loop: false, mistakes: None, way_back: true, ends, loops: vec![],
             view, found: vec![], seen: vec![], random, skipped: false, left_out: false,
         };
         r.e.variants = m.variants();
@@ -517,7 +517,7 @@ fn check_once(m: &Spec, opt: &Options, assumed: bool, strict: bool, ends: bool) 
     let mut r = start(view, None)?;
     let result = r.search(cinit, &assumes, &init, &next, &invs, &props);
     if !r.found.is_empty() {
-        let why = match result {
+        let why = match r.judge(result) {
             Ok(Outcome::Violation(t, what)) => {
                 r.found.push((t, what));
                 None
@@ -531,33 +531,43 @@ fn check_once(m: &Spec, opt: &Options, assumed: bool, strict: bool, ends: bool) 
     }
     spec.ways.borrow_mut().others.extend(&r.e.other_rounding);
     let result = r.judge(result)?;
-    if let Some(name) = r.no_loop {
-        return unsupported(format!(
+    if r.vague_loop {
+        // A loop is claimed to be there, as an observation is. So it has to be there without such a value.
+        let opt = Options { inv: vec![], quiet: true, ..opt.clone() };
+        match check_once(spec, &opt, assumed, true, false) {
+            Ok((Outcome::NoError, _)) => (r.vague_loop, r.no_loop, r.way_back) = (false, None, true),
+            Ok((Outcome::Unknown(w), guessed)) => return Ok((Outcome::Unknown(w), guessed)),
+            _ => (),
+        }
+    }
+    let no_loop = |name: &str| {
+        if r.vague_loop {
+            return unsupported(format!(
+                "a property that something happens at some time, if executions only come back to one of their states with a value that TLA+ \
+                 does not specify. So {name} was not checked for the other values. Such a value is f[x] for an x outside of the domain, \
+                 Head(<<>>), a division by 0, or a CHOOSE without a witness or with several of them. A condition before it helps, such as \
+                 x \\in DOMAIN f (in Quint: f.keys().contains(x))"
+            ));
+        }
+        unsupported(format!(
             "a property that something happens at some time, if no execution of up to {} steps comes back to one of its states. \
              So {name} was not checked. A larger --length can help, or fewer values for the variables",
             opt.length
-        ));
-    }
-    if !strict && !ends && r.has_loop && r.e.guessed {
-        // A loop is claimed to be there, as an observation is. So it has to be there without the values that TLA+ does not specify.
-        let opt = Options { inv: vec![], quiet: true, ..opt.clone() };
-        match check_once(spec, &opt, assumed, true, false) {
-            Ok((Outcome::NoError, _)) => (),
-            Ok((Outcome::Unknown(w), guessed)) => return Ok((Outcome::Unknown(w), guessed)),
-            _ => {
-                return unsupported(
-                    "a property that something happens at some time, if executions only come back to one of their states with a value that TLA+ \
-                     does not specify. It is f[x] for an x outside of the domain, Head(<<>>), a division by 0, or a CHOOSE without a witness or with \
-                     several of them. A condition before it helps, such as x \\in DOMAIN f (in Quint: f.keys().contains(x))",
-                )
-            }
-        }
+        ))
+    };
+    if let Some(name) = &r.no_loop {
+        return no_loop(name);
     }
     if !ends && !r.way_back {
         // Only the longest executions were asked so far whether they leave a property open.
         let opt = Options { inv: vec![], quiet: true, ..opt.clone() };
-        if let (Outcome::Unknown(w), guessed) = check_once(spec, &opt, assumed, strict, true)? {
-            return Ok((Outcome::Unknown(w), guessed));
+        match check_once(spec, &opt, assumed, strict, true) {
+            Ok((Outcome::Unknown(w), guessed)) => return Ok((Outcome::Unknown(w), guessed)),
+            Ok(_) => (),
+            Err(Error::Unsupported(e)) if r.vague_loop => {
+                return unsupported(format!("{e}. Executions only come back to one of their states with a value that TLA+ does not specify"))
+            }
+            Err(e) => return Err(e),
         }
     }
     Ok((result, r.e.guessed))
@@ -712,7 +722,12 @@ impl Run<'_> {
             // An execution with a loop can go around it until the last step, so it is enough to ask there.
             let (_, back) = self.loops()?;
             match self.ask(&back, None) {
-                Query::Yes(_) => self.has_loop = true,
+                Query::Yes(_) if self.e.strict || !self.e.guessed => (),
+                // Maybe there is only one for some of the values that TLA+ does not specify. Then it is as if there were none.
+                Query::Yes(_) => {
+                    self.vague_loop = true;
+                    return Ok(self.find_open(&props)?.unwrap_or(Outcome::NoError));
+                }
                 Query::No if self.e.strict => return Ok(Outcome::TooShort(self.opt.length)),
                 Query::No => return Ok(self.find_open(&props)?.unwrap_or(Outcome::NoError)),
                 Query::Unknown(w) => return Ok(Outcome::Unknown(w)),
@@ -1211,10 +1226,13 @@ impl Run<'_> {
     }
 
     /// Remembers when an `assert` in a part of a transition fails.
-    fn mistake(&mut self, fails: impl FnOnce(&mut Engine) -> Res<Bool>) -> Res<()> {
+    fn mistake(&mut self, fails: impl FnOnce(&mut Engine) -> Res<Vague<Bool>>) -> Res<()> {
         if self.mistakes.is_some() {
-            let f = self.e.watch(fails)?;
-            self.mistakes.as_mut().unwrap().failed.push(f.really());
+            let f = fails(&mut self.e)?;
+            let m = self.mistakes.as_mut().unwrap();
+            m.failed.push(f.really());
+            // The result of the part can be clear where this is not.
+            m.vague.push(f.doubt().is_missing().clone());
         }
         Ok(())
     }

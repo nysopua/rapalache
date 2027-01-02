@@ -1,0 +1,9 @@
+Step 0: 1 of 1 transition(s) enabled
+Step 1: 1 of 1 transition(s) enabled
+State 1: the temporal property Never is violated
+State 0:
+  /\ x = 0
+State 1:
+  /\ x = 0
+State 1 is the same as state 0, so the steps after state 0 can repeat forever.
+The outcome is: Error (Never is violated)

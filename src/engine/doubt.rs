@@ -101,6 +101,25 @@ impl<T> Vague<T> {
 }
 
 impl Vague<Bool> {
+    pub fn sure(value: Bool) -> Vague<Bool> {
+        Vague::new(value, Doubt::none())
+    }
+
+    pub fn and(parts: Vec<Vague<Bool>>) -> Vague<Bool> {
+        Vague::join(true, parts)
+    }
+
+    pub fn or(parts: Vec<Vague<Bool>>) -> Vague<Bool> {
+        Vague::join(false, parts)
+    }
+
+    fn join(conj: bool, parts: Vec<Vague<Bool>>) -> Vague<Bool> {
+        let parts: Vec<_> = parts.into_iter().map(Vague::apart).collect();
+        let doubt = Doubt::of_parts(conj, &parts);
+        let values = parts.into_iter().map(|p| p.0);
+        Vague::new(if conj { and(values) } else { or(values) }, doubt)
+    }
+
     /// Does it hold for a value that is possible?
     pub fn really(&self) -> Bool {
         and([self.value.clone(), not(&self.doubt.unreal)])

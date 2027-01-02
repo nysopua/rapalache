@@ -309,8 +309,9 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
             let text = String::from_utf8_lossy(&q.stdout);
             // An `assert` can fail after them, which ends the search.
             let got = text.lines().filter(|l| l.ends_with(": Inv is violated")).count();
-            // The spec can have another form for an observation, so that only this search is refused.
-            let refused = q.status.code() == Some(75);
+            // The spec can have another form for an observation, so that only this search is refused. Or the others need a value that
+            // TLA+ does not specify, and Apalache has one for it.
+            let refused = q.status.code() == Some(75) || got < want && text.contains("There can be more errors, because the search was not complete. Unsupported");
             result += if refused { " + refused for a view" } else { " + counts for a view" };
             if !refused && (q.status.code() != Some(12) || got != want.min(MOST)) {
                 bad = Some(format!("there are {want} violations with another {view}, rapalache: {}", tail(&q.stdout)));

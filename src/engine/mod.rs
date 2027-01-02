@@ -308,9 +308,10 @@ impl Engine {
     /// `holds` for a property. An `assert` in it that fails makes the spec a mistake, also where the result does not depend on it.
     pub fn judge(&mut self, e: &E, env: &Env, neg: bool) -> Res<Bool> {
         let b = self.holds(e, env, neg, true)?;
-        // `holds` has noted already what else is not specified.
-        let (f, _) = self.watch(|this| this.fails(e, env))?.apart();
-        self.note(Doubt::missing(f));
+        // If it depends on a value that TLA+ does not specify whether one fails, it may fail. `holds` does not say so where another part
+        // decides the result.
+        let fails = self.fails(e, env)?;
+        self.note(Doubt::missing(fails.maybe()));
         Ok(b)
     }
 

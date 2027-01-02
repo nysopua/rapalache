@@ -5,7 +5,10 @@
 # Apalache refuses these two as well, but for other reasons.
 75 TemporalOutside --length=4 --next=Range --temporal=Not5
 75 TemporalOutside --length=4 --temporal=Four
-# By hand: if Ints[5] is 1, no execution comes back to a state. Apalache takes one value for it.
-75 TemporalOutside --length=3 --no-deadlock --next=Maybe --temporal=Again
-0 TemporalOutside --length=3 --no-deadlock --next=Anyway --temporal=Again
-0 TemporalOutside --length=3 --no-deadlock --next=Arms --temporal=Again
+# By hand: if Ints[5] is 1, x only grows, and it stays open whether it is 0 again. Apalache takes one value for it, and says 0.
+75 TemporalOutside --length=3 --next=Maybe --temporal=Again
+# Without a way back, this is not open.
+0 TemporalOutside --length=3 --next=Maybe --temporal=Low
+0 TemporalOutside --length=3 --next=Turn --temporal=Low
+0 TemporalOutside --length=3 --next=Anyway --temporal=Again
+0 TemporalOutside --length=3 --next=Arms --temporal=Again
