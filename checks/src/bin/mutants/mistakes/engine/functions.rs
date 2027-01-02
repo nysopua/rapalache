@@ -40,11 +40,12 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "only the first use of f[x] is noted",
-        old: r#"        if let Some((r, v, cut)) = self.apps.get(&key).cloned() {
-            self.cut.extend(cut);
-            self.note(v);"#,
-        new: r#"        if let Some((r, _, cut)) = self.apps.get(&key).cloned() {
-            self.cut.extend(cut);"#,
+        old: r#"            return Ok(self.take(r));
+        }
+        let (mut gs"#,
+        new: r#"            return Ok(*r.peek());
+        }
+        let (mut gs"#,
     },
     Mutant {
         name: "f[x] is the same for all types",
@@ -58,9 +59,7 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "only the first use of f[x] with an unknown type is uncertain",
-        old: r#"self.cut.extend(cut);
-            self.note(v);"#,
-        new: r#"let _ = cut;
-            self.note(v);"#,
+        old: "doubt = doubt.or(Doubt::unreal(none));",
+        new: "doubt = doubt.or(Doubt::missing(none));",
     },
 ];

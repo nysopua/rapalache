@@ -66,7 +66,7 @@ enum F {
 
 /// What an atom says about one state or one step.
 struct Part {
-    /// It holds, and this does not need any values that the translation does not have (see `Engine::cut`).
+    /// It holds, and this does not need any values that the translation does not have (see `Doubt::unreal`).
     sure: Bool,
     /// It holds, or can hold for some values that the translation does not have (see `Engine::vague`).
     maybe: Bool,
@@ -243,12 +243,11 @@ fn open(f: &F, env: &Env, e: &mut Engine) -> Res<N> {
         F::Always(f) => N::Always(Box::new(open(f, env, e)?)),
         F::Eventually(f) => N::Eventually(Box::new(open(f, env, e)?)),
         F::Each { all, x, set, body } => {
-            let cuts = e.cut.len();
-            let (elems, vague) = e.watch(|e| {
+            let (elems, doubt) = e.watch(|e| {
                 let s = e.eval(set, env)?;
                 e.elems(s)
-            })?;
-            if vague.as_bool() != Some(false) || e.cut.len() > cuts {
+            })?.apart();
+            if !doubt.is_none() {
                 return unsupported("a quantifier over a set that TLA+ does not specify, with a temporal operator inside");
             }
             let mut parts = vec![];
@@ -383,14 +382,10 @@ impl Part {
     /// What `body`, or its negation, says about the state `cur` and the step to `next`.
     fn new(e: &mut Engine, body: &E, env: &Env, neg: bool, cur: &State, next: State) -> Res<Part> {
         let old = (std::mem::replace(&mut e.cur, cur.clone()), std::mem::replace(&mut e.next, next));
-        let cuts = e.cut.len();
         let r = e.watch(|e| e.judge(body, env, neg));
         (e.cur, e.next) = old;
-        let whole = and(e.cut.split_off(cuts).iter().map(not));
-        let (holds, vague) = r?;
-        // The ranges of the atom do not matter where its result is not vague.
-        let sure = and([holds.clone(), or([whole, not(&vague)])]);
-        Ok(Part { sure, maybe: or([holds, vague]) })
+        let holds = r?;
+        Ok(Part { sure: holds.really(), maybe: holds.maybe() })
     }
 
     fn get(&self, w: Which) -> Bool {

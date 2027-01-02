@@ -30,9 +30,9 @@ impl Engine {
             K::Name(n) => match slot(env, n) {
                 Some(Slot::Lazy(d, env, _, known, _)) => {
                     if known.get().is_none() {
-                        let _ = known.set(self.fails(d, env)?);
+                        let _ = known.set(self.watch(|e| e.fails(d, env))?);
                     }
-                    return Ok(known.get().unwrap().clone());
+                    return Ok(self.take(known.get().unwrap().clone()));
                 }
                 _ => return Ok(t(false)),
             },
@@ -136,15 +136,15 @@ impl Engine {
             let conj = conj != neg;
             let (mut r, mut vague) = (vec![], vec![]);
             for (p, n) in ps {
-                let (b, v) = this.watch(|e| e.holds(p, env, *n != neg, witness))?;
+                let (b, v) = this.watch(|e| e.holds(p, env, *n != neg, witness))?.apart();
                 vague.push((b.clone(), v));
                 if b.as_bool() == Some(!conj) {
-                    this.note(vague_junction(conj, &vague));
+                    this.note(Doubt::of_parts(conj, &vague));
                     return Ok(b);
                 }
                 r.push(b);
             }
-            this.note(vague_junction(conj, &vague));
+            this.note(Doubt::of_parts(conj, &vague));
             Ok(if conj { and(r) } else { or(r) })
         };
         let atom = match (o, a) {
@@ -155,7 +155,7 @@ impl Engine {
             (ASSERT, [x]) => {
                 let b = self.holds(x, env, false, false)?;
                 if !self.trust {
-                    self.note(not(&b));
+                    self.note(Doubt::missing(not(&b)));
                 }
                 b
             }
@@ -195,17 +195,17 @@ impl Engine {
                 let (mut r, mut vague) = (vec![], vec![]);
                 for (c, g) in self.elems(s)? {
                     self.spend(CHOICE)?;
-                    let (b, v) = self.watch(|e| e.holds(p, &bind(env, x, c), neg_body, witness))?;
-                    let v = and([g.clone(), v]);
+                    let (b, v) = self.watch(|e| e.holds(p, &bind(env, x, c), neg_body, witness))?.apart();
+                    let v = v.only_if(&g);
                     let b = if exists { and([g, b]) } else { or([not(&g), b]) };
                     vague.push((b.clone(), v));
                     if b.as_bool() == Some(exists) {
-                        self.note(vague_junction(!exists, &vague));
+                        self.note(Doubt::of_parts(!exists, &vague));
                         return Ok(b);
                     }
                     r.push(b);
                 }
-                self.note(vague_junction(!exists, &vague));
+                self.note(Doubt::of_parts(!exists, &vague));
                 return Ok(if exists { or(r) } else { and(r) });
             }
             ("EQUIV", [x, y]) => {

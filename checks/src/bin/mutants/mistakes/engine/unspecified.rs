@@ -12,7 +12,7 @@ pub const ALL: &[Mutant] = &[
     Mutant {
         name: "a value without limits is not noted",
         old: r#"        if self.has_elements(r) {
-            self.note(when);"#,
+            self.note(Doubt::missing(when));"#,
         new: "        if self.has_elements(r) {",
     },
     Mutant {

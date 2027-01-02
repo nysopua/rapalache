@@ -53,16 +53,13 @@ impl Engine {
         while let Some(b) = e {
             if b.name == *n {
                 return match &b.slot {
-                    Slot::Cell(id, v) => {
-                        self.note(v.clone());
-                        Ok(*id)
-                    }
+                    Slot::Cell(v) => Ok(self.take(v.clone())),
                     Slot::Lazy(x, env, cache, ..) => {
                         if cache.get().is_none() {
-                            let r = self.keep(|e| e.named(x, env))?;
+                            let r = self.watch(|e| e.named(x, env))?;
                             let _ = cache.set(r);
                         }
-                        Ok(self.reuse(cache.get().unwrap().clone()))
+                        Ok(self.take(cache.get().unwrap().clone()))
                     }
                 };
             }
@@ -111,12 +108,12 @@ impl Engine {
                 let known = match self.constants.get(&key) {
                     Some((_, known)) => known.clone(),
                     None => {
-                        let known = self.keep(|e| e.named(x, &None))?;
+                        let known = self.watch(|e| e.named(x, &None))?;
                         self.constants.insert(key, (e.clone(), known.clone()));
                         known
                     }
                 };
-                self.reuse(known)
+                self.take(known)
             }
             ("PRIME", [x]) => {
                 let n = x.as_name().expect("the preprocessor moves primes to the variables");
@@ -225,19 +222,19 @@ impl Engine {
                 let mut f = self.eval(&a[0], env)?;
                 for p in a[1..].chunks(2) {
                     let Some(("TUPLE", path)) = p[0].as_op() else { return unsupported("this form of EXCEPT") };
-                    let (v, vague) = self.watch(|e| e.eval(&p[1], env))?;
+                    let (v, doubt) = self.watch(|e| e.eval(&p[1], env))?.apart();
                     // Outside of the domain, EXCEPT changes nothing. So in [f EXCEPT ![k] = f[k] + 1], f[k] matters only inside.
                     if o == REPLACE {
                         // For Quint, it is a mistake to change what is not there.
                         let k = self.eval(&path[0], env)?;
                         let inside = self.has_place(f, k)?;
-                        self.note(or([not(&inside), vague]));
-                    } else if let (V::Fun(_), false) = (self.cell(f), vague.as_bool() == Some(false)) {
+                        self.note(doubt.or(Doubt::missing(not(&inside))));
+                    } else if let (V::Fun(_), false) = (self.cell(f), doubt.is_none()) {
                         let k = self.eval(&path[0], env)?;
                         let inside = self.has_place(f, k)?;
-                        self.note(and([inside, vague]));
+                        self.note(doubt.only_if(&inside));
                     } else {
-                        self.note(vague);
+                        self.note(doubt);
                     }
                     f = self.update(f, path, v, env)?;
                 }
@@ -293,12 +290,12 @@ impl Engine {
                 let s = self.eval(s, env)?;
                 let n = self.sequence(s)?.1;
                 let empty = eq_int(&n, &Int::from_i64(0));
-                if o == TAIL { self.note(empty) } else { self.guess(empty) }
+                if o == TAIL { self.note(Doubt::missing(empty)) } else { self.guess(empty) }
                 self.slice(s, &Int::from_i64(1), &n)?
             }
             (RANGE, [fine, s]) => {
                 let fine = self.holds(fine, env, false, false)?;
-                self.note(not(&fine));
+                self.note(Doubt::missing(not(&fine)));
                 self.eval(s, env)?
             }
             ("Sequences!SubSeq" | SLICE, [s, x, y]) => {
@@ -308,7 +305,7 @@ impl Engine {
                 let outside = or([self.compare("LT", &x, &Int::from_i64(0)), self.compare("GT", &y, &n)]);
                 if o == SLICE {
                     let reversed = self.compare("GT", &x, &y);
-                    self.note(or([reversed, outside]));
+                    self.note(Doubt::missing(or([reversed, outside])));
                 } else {
                     let some = self.compare("LT", &x, &y);
                     self.guess(and([some, outside]));

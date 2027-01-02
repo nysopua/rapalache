@@ -20,8 +20,10 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "Quint: an assert inside of a value",
-        old: "if !self.trust {\n                    self.note(not(&b));",
-        new: "if false {\n                    self.note(not(&b));",
+        old: r#"if !self.trust {
+                    self.note(Doubt"#,
+        new: r#"if false {
+                    self.note(Doubt"#,
     },
     Mutant {
         name: "Quint: an assert after a part that decides the result",
@@ -53,8 +55,8 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "Quint: an assert in a definition of an action",
-        old: "let _ = known.set(self.fails(d, env)?);",
-        new: "let _ = (d, env); let _ = known.set(t(false));",
+        old: "let _ = known.set(self.watch(|e| e.fails(d, env))?);",
+        new: "let _ = (d, env); let _ = known.set(Vague::new(t(false), Doubt::none()));",
     },
     Mutant {
         name: "Quint: an assert in a constant",

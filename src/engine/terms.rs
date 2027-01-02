@@ -97,16 +97,6 @@ pub(super) fn eq_int(a: &Int, b: &Int) -> Bool {
     a.eq(b)
 }
 
-/// When is a conjunction (or a disjunction) vague? The parts come with their own conditions for that.
-/// A part that is certainly false (or true) decides the result, whatever the vague ones are.
-pub fn vague_junction(conj: bool, parts: &[(Bool, Bool)]) -> Bool {
-    if parts.iter().all(|p| p.1.as_bool() == Some(false)) {
-        return t(false);
-    }
-    let open = parts.iter().map(|(b, v)| or([if conj { b.clone() } else { not(b) }, v.clone()]));
-    and([or(parts.iter().map(|p| p.1.clone()))].into_iter().chain(open))
-}
-
 /// Rules out the evaluation of a big product before it starts.
 pub(super) fn small(n: usize) -> Res<()> {
     if n > MAX_PRODUCT {

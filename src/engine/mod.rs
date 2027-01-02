@@ -9,6 +9,7 @@
 //! constrain the solver by accident.
 mod choices;
 mod division;
+mod doubt;
 mod equality;
 mod eval;
 mod functions;
@@ -29,6 +30,7 @@ use z3::ast::{Ast, AstKind, Bool, Int};
 use z3::{DeclKind, FuncDecl, Sort};
 
 pub use division::*;
+pub use doubt::*;
 use eval::*;
 pub use holds::*;
 use numbers::*;
@@ -72,8 +74,8 @@ pub enum V {
     Records(Vec<(Rc<str>, Id)>),
     /// The union of the sets whose guards hold
     Any(Vec<(Id, Bool)>),
-    /// A set that is vague, or adds to `cut`. This only matters where the set is used.
-    Vague(Kept),
+    /// A set with a doubt about it, which only matters where the set is used.
+    Vague(Vague<Id>),
     /// This set, where each use evaluates something again that TLA+ may not specify. If it does not, the uses could differ, so they refuse it.
     Again(Id),
     /// `S \ T`
@@ -89,16 +91,12 @@ pub enum V {
 /// The values of the variables or the constants, by name.
 pub type State = HashMap<Rc<str>, Id>;
 
-/// A result for several uses: the value, when it is vague, and what it adds to `cut`. `Engine::reuse` says both again.
-type Kept = (Id, Bool, Vec<Bool>);
-
 enum Slot {
-    /// With the condition under which it is vague
-    Cell(Id, Bool),
+    Cell(Vague<Id>),
     /// A LET definition, which is translated when it is first used.
     /// The others are for `Engine::fails` and
     /// `is_steady`.
-    Lazy(E, Env, OnceCell<Kept>, OnceCell<Bool>, OnceCell<bool>),
+    Lazy(E, Env, OnceCell<Vague<Id>>, OnceCell<Vague<Bool>>, OnceCell<bool>),
 }
 
 pub struct Bind {
@@ -110,12 +108,11 @@ pub struct Bind {
 pub type Env = Option<Rc<Bind>>;
 
 pub fn bind(env: &Env, name: &Rc<str>, id: Id) -> Env {
-    bind_vague(env, name, id, t(false))
+    bind_vague(env, name, Vague::new(id, Doubt::none()))
 }
 
-/// Like `bind`, for a value that is vague under a condition.
-pub fn bind_vague(env: &Env, name: &Rc<str>, id: Id, vague: Bool) -> Env {
-    Some(Rc::new(Bind { name: name.clone(), slot: Slot::Cell(id, vague), next: env.clone() }))
+pub fn bind_vague(env: &Env, name: &Rc<str>, v: Vague<Id>) -> Env {
+    Some(Rc::new(Bind { name: name.clone(), slot: Slot::Cell(v), next: env.clone() }))
 }
 
 pub fn bind_defs(env: &Env, defs: &[Rc<Def>]) -> Env {
@@ -158,19 +155,19 @@ pub struct Engine {
     /// Is the cell a literal, or a tuple of literals? Then it differs from all other cells of this kind.
     plain: Vec<bool>,
     ids: HashMap<V, Id>,
-    eqs: HashMap<(Id, Id), Bool>,
+    eqs: HashMap<(Id, Id), Vague<Bool>>,
     /// Results of `f[x]` and `SetAsFun(S)`, which can have choices, but have to be the same each time.
     /// The type is in the key if the cells do not say all about it: `<<>>` and `Variant("A", 1)` can have several types.
-    apps: HashMap<(Id, Id, Option<Ty>), (Id, Bool, Vec<Bool>)>,
+    apps: HashMap<(Id, Id, Option<Ty>), Vague<Id>>,
     /// For each type, elements about which nothing is known. All sets and functions that TLA+ does not specify share them.
     /// With new ones for each, the sets would double with each step of `f' = [f EXCEPT ![i] = f[i] \union {x}]`.
     pool: HashMap<Ty, Vec<Id>>,
     /// With the condition under which TLA+ leaves the choice open
     as_fun: HashMap<Id, (Id, Bool)>,
     /// Definitions that are the same in all states, by their address. The expression is kept, so the address stays its own.
-    constants: HashMap<*const Ex, (E, Kept)>,
+    constants: HashMap<*const Ex, (E, Vague<Id>)>,
     /// The elements of sets that were written in another way
-    listed: HashMap<Id, Kept>,
+    listed: HashMap<Id, Vague<Id>>,
     pub strings: Vec<String>,
     /// The variant types of the spec, for values whose own type is not known.
     pub variants: Vec<Ty>,
@@ -182,10 +179,7 @@ pub struct Engine {
     unlimited: HashMap<Int, bool>,
     /// Constraints on the constants for choices. They always have a solution, whatever else holds.
     pub side: Vec<Bool>,
-    /// Conditions under which the translation has only some of the values that are possible: if TLA+ does not specify a set,
-    /// a function or a sequence, it can have any number of elements, but here only a few. A violation is still a
-    /// violation then (except for `cut`), but its absence says nothing. If none of them holds, nothing is missing. See `watch`.
-    vague: Vec<Bool>,
+    notes: Notes,
     /// Makes each value vague that TLA+ does not specify, also a number. What holds and is not vague then holds for all meanings
     /// of the spec, while otherwise a violation is one for some meaning.
     pub strict: bool,
@@ -202,10 +196,6 @@ pub struct Engine {
     pub trust: bool,
     /// Whether there was such a value that can matter.
     pub guessed: bool,
-    /// When a range or a sequence does not have elements that it must have, since nothing limits its length. This is not one of
-    /// the values that are possible, so a violation does not count then. It does not say whether that matters, as `vague` does.
-    /// The checker takes those out that cannot matter any more.
-    pub cut: Vec<Bool>,
     /// How much work is left, if there is a limit. See `spend`.
     pub budget: Option<usize>,
     /// How many values `generate` has made
@@ -213,72 +203,15 @@ pub struct Engine {
     pub consts: State,
     pub cur: State,
     pub next: State,
-    /// When the values in `next` are vague. A condition that reads one of them is vague as well then: if it is false for the
-    /// values that are there, it can be true for others.
-    pub vague_next: HashMap<Rc<str>, Bool>,
+    /// The doubts about the values in `next`, for a condition that reads one of them
+    pub vague_next: HashMap<Rc<str>, Doubt>,
 }
 
 impl Engine {
-    /// Says that the translation misses possible values if `c` holds.
-    pub fn note(&mut self, c: Bool) {
-        self.guessed |= c.as_bool() != Some(false);
-        if c.as_bool() != Some(false) && self.vague.last() != Some(&c) {
-            self.vague.push(c);
-        }
-    }
-
-    /// The result of `f`, and when it is vague. The caller has to `note` this for the cases where it uses the result.
-    pub fn watch<T>(&mut self, f: impl FnOnce(&mut Self) -> Res<T>) -> Res<(T, Bool)> {
-        let before = self.start_watch();
-        let r = f(self);
-        let vague = self.end_watch(before);
-        Ok((r?, vague))
-    }
-
-    /// The result of `f` for several uses. Each of them needs `reuse`.
-    fn keep(&mut self, f: impl FnOnce(&mut Self) -> Res<Id>) -> Res<Kept> {
-        let before = self.cut.len();
-        let (id, vague) = self.watch(f)?;
-        Ok((id, vague, self.cut.split_off(before)))
-    }
-
-    fn reuse(&mut self, (id, vague, cut): Kept) -> Id {
-        self.note(vague);
-        self.cut.extend(cut);
-        id
-    }
-
-    /// `watch` with `strict`, so that it also notes numbers that TLA+ does not specify. It computes everything again, because what
-    /// is known from before does not say this.
-    pub fn watch_strictly<T>(&mut self, f: impl FnOnce(&mut Self) -> Res<T>) -> Res<(T, Bool)> {
-        let (constants, listed) = (std::mem::take(&mut self.constants), std::mem::take(&mut self.listed));
-        let (apps, as_fun) = (std::mem::take(&mut self.apps), std::mem::take(&mut self.as_fun));
-        let (strict, guessed) = (std::mem::replace(&mut self.strict, true), self.guessed);
-        let r = self.watch(f);
-        (self.strict, self.guessed) = (strict, guessed);
-        (self.constants, self.listed, self.apps, self.as_fun) = (constants, listed, apps, as_fun);
-        r
-    }
-
     /// For a change of `trust`, since what was vague about a constant depends on it.
     pub fn forget_constants(&mut self) {
         self.constants.clear();
         self.listed.clear();
-    }
-
-    pub fn start_watch(&mut self) -> Vec<Bool> {
-        std::mem::take(&mut self.vague)
-    }
-
-    pub fn end_watch(&mut self, before: Vec<Bool>) -> Bool {
-        or(std::mem::replace(&mut self.vague, before))
-    }
-
-    /// Runs `f`, whose result is only used if `c` holds.
-    fn under<T>(&mut self, c: &Bool, f: impl FnOnce(&mut Self) -> Res<T>) -> Res<T> {
-        let (r, v) = self.watch(f)?;
-        self.note(and([c.clone(), v]));
-        Ok(r)
     }
 
     pub fn cell(&self, id: Id) -> &V {
@@ -374,8 +307,8 @@ impl Engine {
     pub fn judge(&mut self, e: &E, env: &Env, neg: bool) -> Res<Bool> {
         let b = self.holds(e, env, neg, true)?;
         // `holds` has noted already what else is not specified.
-        let (f, _) = self.watch(|this| this.fails(e, env))?;
-        self.note(f);
+        let (f, _) = self.watch(|this| this.fails(e, env))?.apart();
+        self.note(Doubt::missing(f));
         Ok(b)
     }
 
@@ -412,7 +345,10 @@ impl Engine {
             V::Records(fs) => V::Records(fs.into_iter().map(|(n, s)| (n, self.freeze(s, memo))).collect()),
             V::Any(ss) => V::Any(ss.into_iter().map(|(s, g)| (self.freeze(s, memo), self.freeze_bool(g))).collect()),
             V::Again(s) => V::Again(self.freeze(s, memo)),
-            V::Vague((s, v, cut)) => V::Vague((self.freeze(s, memo), self.freeze_bool(v), cut.into_iter().map(|c| self.freeze_bool(c)).collect())),
+            V::Vague(v) => {
+                let (s, doubt) = v.apart();
+                V::Vague(Vague::new(self.freeze(s, memo), doubt.map(|c| self.freeze_bool(c))))
+            }
             V::Minus(a, b) => V::Minus(self.freeze(a, memo), self.freeze(b, memo)),
             V::Both(a, b) => V::Both(self.freeze(a, memo), self.freeze(b, memo)),
             // `Later` has its own state.

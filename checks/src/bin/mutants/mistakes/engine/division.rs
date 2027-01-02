@@ -16,13 +16,15 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "Quint, folded: a division that Apalache computes first rounds like others",
-        old: "                self.note(differ.clone());\n",
+        old: r#"                self.note(Doubt::missing(differ.clone()));
+"#,
         new: "",
     },
     Mutant {
         name: "Quint, folded: a violation by a rest that only Apalache has",
-        old: "if possible(&both) {",
-        new: "if false {",
+        old: r#"                self.note(Doubt::unreal(and([differ.clone(), b_neg.clone()])));
+"#,
+        new: "",
     },
     Mutant {
         name: "Quint, folded: a quotient of the same keeps its variable",
@@ -66,7 +68,7 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "Quint: % with a negative divisor in TLC",
-        old: "self.note(b_neg.clone());",
+        old: "self.note(Doubt::missing(b_neg.clone()));",
         new: "",
     },
 ];

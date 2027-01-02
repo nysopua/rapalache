@@ -16,13 +16,14 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "two choices from a set that TLA+ does not specify",
-        old: "if guessed || vague.as_bool() != Some(false) {",
+        old: "if guessed || !r.doubt().is_none() {",
         new: "if false {",
     },
     Mutant {
         name: "a CHOOSE in a set with a name is the same each time",
-        old: "if guessed || vague",
-        new: "let _ = guessed;\n        if vague",
+        old: "if guessed || !r",
+        new: r#"let _ = guessed;
+        if !r"#,
     },
     Mutant {
         name: "each set with a name can be used again",
@@ -61,8 +62,8 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "a set forgets that it has no certain value",
-        old: "{ known.0 } else { self.add(V::Vague(known)) }",
-        new: "{ known.0 } else { known.0 }",
+        old: "{ *known.peek() } else { self.add(V::Vague(known)) }",
+        new: "{ *known.peek() } else { *known.peek() }",
     },
     Mutant {
         name: "x \\in { y \\in S: P } only looks at P",

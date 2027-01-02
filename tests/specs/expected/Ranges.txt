@@ -17,3 +17,4 @@
 12 Ranges --no-deadlock --length=3 --inv=ProductBad
 0 Ranges --no-deadlock --length=3 --inv=SeqOk
 12 Ranges --no-deadlock --length=3 --inv=SeqBad
+12 Ranges --no-deadlock --length=1 --inv=UnusedBad

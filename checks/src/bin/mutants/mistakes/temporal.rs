@@ -69,18 +69,18 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "a violation of a temporal property counts even if a range is cut off",
-        old: "or([whole, not(&vague)])",
-        new: "{ let _ = whole; Bool::from_bool(true) }",
+        old: "sure: holds.really()",
+        new: "sure: holds.peek().clone()",
     },
     Mutant {
         name: "a temporal property is never vague",
-        old: "maybe: or([holds, vague])",
-        new: "maybe: holds",
+        old: "maybe: holds.maybe()",
+        new: "maybe: holds.peek().clone()",
     },
     Mutant {
         name: "a temporal quantifier goes over a set that is not specified",
-        old: "if vague.as_bool() != Some(false) || e.cut.len() > cuts {",
-        new: "let _ = (vague, cuts); if false {",
+        old: "if !doubt.is_none() {",
+        new: "let _ = doubt; if false {",
     },
     Mutant {
         name: "different temporal formulas are equal",
