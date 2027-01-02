@@ -13,6 +13,12 @@ pub fn case_as_or(o: &str, a: &[E]) -> E {
     op(Ty::Bool, "OR", d)
 }
 
+/// Refuses a condition with `Gen`, if it decides whether an `assert` is evaluated. The solver only looks for one value of it,
+/// but the next part of `(\E x \in {Gen(1)}: P(x)) \/ A` counts if P holds for none.
+fn decides(e: &E) -> Res<()> {
+    if has_gen(e) { unsupported("an assert after a condition with Gen, such as `or { ..generate(1).., assert(x) }`") } else { Ok(()) }
+}
+
 impl Engine {
     /// When does an `assert` in `e` fail, if the parts of `e` are evaluated in their order, as `quint run` does it?
     pub fn fails(&mut self, e: &E, env: &Env) -> Res<Bool> {
@@ -49,6 +55,9 @@ impl Engine {
                 for (i, x) in a.iter().enumerate() {
                     let f = self.fails(x, env)?;
                     all.push(and([before.clone(), f]));
+                    if a[i + 1..].iter().any(|y| self.may_assert(y)) {
+                        decides(x)?;
+                    }
                     // The next part counts if this one does not decide the result.
                     let go_on = self.holds(x, env, o == "OR" || (o == "IMPLIES" && i > 0), false)?;
                     before = and([before, go_on]);
@@ -56,6 +65,9 @@ impl Engine {
                 Ok(or(all))
             }
             ("IF_THEN_ELSE", [c, x, y]) => {
+                if self.may_assert(x) || self.may_assert(y) {
+                    decides(c)?;
+                }
                 let (f, g) = (self.fails(c, env)?, self.holds(c, env, false, false)?);
                 let (x, y) = (self.fails(x, env)?, self.fails(y, env)?);
                 Ok(or([f, and([g.clone(), x]), and([not(&g), y])]))

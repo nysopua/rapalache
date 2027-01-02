@@ -53,7 +53,7 @@ pub const ALL: &[Mutant] = &[
     Mutant {
         name: "a set that TLA+ does not specify is finite",
         old: "V::Vague(..) => None,",
-        new: "V::Vague((s, ..)) => self.is_finite(*s),",
+        new: "V::Vague(s) => self.is_finite(*s.peek()),",
     },
     Mutant {
         name: "the elements of a set without those of an infinite one",
@@ -103,6 +103,6 @@ pub const ALL: &[Mutant] = &[
     Mutant {
         name: "the elements of a large set say once what is not certain",
         old: "self.listed.insert(set, known.clone());",
-        new: "self.listed.insert(set, (known.0, t(false), vec![]));",
+        new: "self.listed.insert(set, Vague::new(known.peek().clone(), Doubt::none()));",
     },
 ];

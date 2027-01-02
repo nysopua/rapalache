@@ -31,6 +31,11 @@ pub const ALL: &[Mutant] = &[
         new: "all.push(f);",
     },
     Mutant {
+        name: "Quint: a condition with Gen decides with only one value of it",
+        old: "if has_gen(e) { unsupported(",
+        new: "if false { unsupported(",
+    },
+    Mutant {
         name: "Quint: an assert for no element",
         old: "all.push(and([g, f]));",
         new: "all.push(f); let _ = g;",

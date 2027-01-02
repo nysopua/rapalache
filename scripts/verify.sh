@@ -45,6 +45,7 @@ cargo build --release ${features[@]+"${features[@]}"}
 cargo test --release ${features[@]+"${features[@]}"}
 cargo build --release -p checks
 cargo test --release -p checks --bin goals --bin mutants
+target/release/mutants --compile ${features[@]+"${features[@]}"}
 read -r version commit apa_version apa_commit < <(target/release/goals --pins)
 tools=$PWD/target/quint-$version quint=$PWD/target/quint-$version/node_modules/.bin/quint
 [ -e "$quint" ] || npm install --silent --no-fund --no-audit --prefix "$tools" "@informalsystems/quint@$version"
