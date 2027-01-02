@@ -25,6 +25,9 @@ const USAGE: &str = "Usage: fuzz [--bin=target/release/rapalache] [--count=500] 
             [--keep=DIR for the specs with a difference] [--apalache=path/to/apalache-mc]
             [--quint=path/to/quint | --modules=path/to/quint] [--files=DIR to keep the output of quint for the next run]";
 
+/// A further comparison, for a spec where Apalache gives an answer, and the same one
+const SAME: &str = "the same answer as Apalache";
+
 struct Options {
     bin: String,
     apalache: Option<String>,
@@ -366,6 +369,9 @@ fn check(o: &Options, seed: u64, dir: &Path) -> (String, Option<String>) {
             let errors: String = text.lines().filter(|l| l.contains(" E@")).collect::<Vec<_>>().join("\n");
             let (z, q) = (z.status, q.status);
             bad = Some(format!("Apalache ends with {z}, rapalache with {q}: {}", tail(errors.as_bytes())));
+        } else {
+            result += " + ";
+            result += SAME;
         }
         let _ = std::fs::remove_dir_all(out);
     }
@@ -438,6 +444,9 @@ fn main() {
     // Without a reason that the search knows, some caution is fine. More of it would hide lost answers.
     let careful: usize = kinds.iter().filter(|k| k.0.starts_with("refused for no reason")).map(|k| k.1).sum();
     let careful = if careful * 50 > all + 100 { careful } else { 0 };
+    // Apalache refuses about a third. If it never answers, no difference says nothing either.
+    let same = kinds.get(SAME).copied().unwrap_or(0);
+    let alone = o.apalache.is_some() && (same as u64) * 8 < o.count;
     let kinds: Vec<String> = kinds.iter().map(|(k, n)| format!("{n} {k}")).collect();
     println!("{}; {differences} differences", kinds.join(", "));
     if few {
@@ -446,5 +455,9 @@ fn main() {
     if careful > 0 {
         println!("{careful} are refused for no reason");
     }
-    exit((differences > 0 || few || careful > 0) as i32);
+    if alone {
+        println!("only {same} of {} have the same answer from Apalache", o.count);
+    }
+    // 1 says that the differences are all that is wrong.
+    exit(if few || careful > 0 || alone { 3 } else { (differences > 0) as i32 });
 }

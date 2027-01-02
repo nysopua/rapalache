@@ -189,6 +189,9 @@ The original is the referee: expected results come from Apalache, never from rap
   It also replays each counterexample, and checks that it is a shortest one. Some specs look for an observation. Some use values that TLA+ does not specify.
   There, the search takes one of the meanings that TLA+ allows, and rapalache must not miss an error in it. A third of the specs have a temporal property.
   One in five has an inductive invariant instead, for which the search tries every state that satisfies it. With `--apalache=path/to/apalache-mc`, it compares with Apalache as well.
+  `scripts/verify.sh --stlaplus=path/to/apalache-mc` does this with [stlaplus](https://github.com/vjeux/stlaplus), a port of Apalache that needs no Java. Only the original decides if they differ.
+  Both comparisons leave out what Apalache is known to do wrong (see below). To be simple, this is more than the mistakes: `VariantFilter`, negative numbers
+  in `\div` and `%`, and `SUBSET S` and `[S -> T]` other than directly after `\in`. The explicit search covers these.
 - `tests/specs` has specs for mistakes that the random ones did not notice when we put them into the code on purpose.
 - `checks/src/bin/mutants` puts mistakes into a copy of the code, and checks that the tests or the random specs notice each of them.
 
@@ -221,7 +224,7 @@ The original is the referee: expected results come from Apalache, never from rap
 
 `quint verify --observation` also checks the invariants, and stops at a violation. rapalache answers one question at a time, so it refuses `--observation` with `--inv` or `--temporal`.
 
-Some results differ from **Apalache 0.62.3**, which is wrong there. The random specs found the first and the last, and the explicit search
+Some results differ from **Apalache 0.62.3**, which is wrong there. The random specs found the first and the last two, and the explicit search
 agrees with rapalache there. The one about `f[x]` follows from the meaning of TLA+. The others are findings of the authors of Apalache and its users,
 and `tests/specs/Unspecified.tla` checks them:
 
@@ -235,6 +238,9 @@ and `tests/specs/Unspecified.tla` checks them:
   and a deadlock can be reported where a step is possible. rapalache finds or refuses these (`tests/specs/Outside.tla`).
   On the other hand, Apalache finds violations that need a longer sequence or a longer `1..f[x]` there, where rapalache only refuses.
 - It computes `(-2) % (-3)` as -2, but `x % (-3)` for x = -2 as 1. The source of its development version gives 1 for both, as rapalache does.
+- These can count as empty, so that a deadlock is reported where a step is possible, and violations are missed (`tests/specs/NotEmpty.tla`, also in 0.63.0):
+  `SUBSET S` and `[S -> T]` as one of the cases of an `IF` or a `CASE`, or as the result of a fold, and `[S -> T]` if both S and T are empty in some states.
+  The same happens if a map gives the same pair twice to `SetAsFun`, as in `SetAsFun({<<"u", 5>> : z \in {1, 2}})`.
 
 ## How it works
 
