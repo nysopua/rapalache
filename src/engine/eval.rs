@@ -13,17 +13,17 @@ impl Engine {
     /// Calls `f` for each combination of possible elements of the sets in `args`: x1, S1, x2, S2, ...
     pub(super) fn product(
         &mut self,
-        args: &[E],
+        over: &[(Rc<str>, E)],
         env: &Env,
         f: &mut dyn FnMut(&mut Self, &Env, Bool) -> Res<()>,
     ) -> Res<()> {
         let mut sets = vec![];
         let mut size = 1usize;
-        for p in args.chunks(2) {
-            let s = self.lazy(&p[1], env)?;
+        for (x, s) in over {
+            let s = self.lazy(s, env)?;
             let es = self.elems(s)?;
             size = size.saturating_mul(es.len());
-            sets.push((p[0].as_name().unwrap().clone(), es));
+            sets.push((x.clone(), es));
         }
         small(size)?;
         fn go(
@@ -40,6 +40,66 @@ impl Engine {
             Ok(())
         }
         go(self, &sets, env, t(true), f)
+    }
+
+    fn fold(&mut self, f: &Folded, env: &Env) -> Res<Id> {
+        let (mut r, s) = (self.eval(&f.start, env)?, self.eval(&f.over, env)?);
+        let steps: Vec<(Id, Bool)> = match f.kind {
+            Fold::Set => {
+                let es = self.elems(s)?;
+                self.once(es)?
+            }
+            Fold::Repeat => {
+                let V::I(n) = self.cell(s).clone() else { return input("Repeat needs a number") };
+                self.interval(&Int::from_i64(1), &n)?
+            }
+            Fold::Left | Fold::Right => {
+                let (xs, n) = self.sequence(s)?;
+                let mut steps: Vec<_> = xs.into_iter().enumerate().map(|(i, x)| (x, self.below(i, &n))).collect();
+                if f.kind == Fold::Right {
+                    steps.reverse();
+                }
+                steps
+            }
+        };
+        for (y, g) in steps {
+            if g.as_bool() != Some(false) {
+                let env = bind(&bind(env, &f.acc, r), &f.x, y);
+                let more = self.under(&g, |e| e.eval(&f.body, &env))?;
+                r = self.either(&g, more, r)?;
+            }
+        }
+        Ok(r)
+    }
+
+    /// An element of the set, which the solver chooses. `choose`: as CHOOSE, which always gives the same one
+    fn an_element(&mut self, set: Id, ty: &Ty, choose: bool) -> Res<Id> {
+        let es = self.elems(set)?;
+        if es.is_empty() {
+            return self.unspecified(None, ty, t(true));
+        }
+        // The last choice is for the empty set. Then nothing is known about the result.
+        let empty = and(es.iter().map(|x| not(&x.1)));
+        let cells: Vec<Id> = es.iter().map(|x| x.0).collect();
+        let any = self.unspecified(self.largest(&cells), ty, empty.clone())?;
+        let o = self.oracle(es.len() + 1);
+        let ok = o.iter().zip(es.iter().map(|x| x.1.clone()).chain([empty]));
+        let ok = or(ok.map(|(o, g)| and([o.clone(), g])));
+        self.side.push(ok);
+        let cells: Vec<Id> = cells.into_iter().chain([any]).collect();
+        let r = self.merge(&o, &cells)?;
+        if choose && es.len() > 1 {
+            self.guessed = true;
+            if self.strict {
+                // With several candidates, TLA+ does not say which one it is.
+                let mut others = vec![];
+                for (c, g) in &es {
+                    others.push(and([g.clone(), not(&self.equal(*c, r)?)]));
+                }
+                self.guess(or(others));
+            }
+        }
+        Ok(r)
     }
 
     /// The value of a definition, which can be used in several places.
@@ -96,14 +156,16 @@ impl Engine {
                 let (f, u) = (self.boolean(t(false)), self.boolean(t(true)));
                 return Ok(self.add_set([(f, t(true)), (u, t(true))]));
             }
-            K::Let(ds, b) => return self.lazy(b, &bind_defs(env, ds)),
-            K::Op(o, a) => (*o, &a[..]),
-        };
-        if let Some(s) = self.set_operator(o, a, env)? {
-            return Ok(s);
-        }
-        Ok(match (o, a) {
-            (Op::Constant, [x]) => {
+            K::Next(n) => {
+                if let Some(v) = self.vague_next.get(n).cloned() {
+                    self.note(v);
+                }
+                return match self.next.get(n) {
+                    Some(id) => Ok(*id),
+                    None => input(format!("{n}' has no value here")),
+                };
+            }
+            K::Constant(x) => {
                 let key = Rc::as_ptr(e);
                 let known = match self.constants.get(&key) {
                     Some((_, known)) => known.clone(),
@@ -113,18 +175,64 @@ impl Engine {
                         known
                     }
                 };
-                self.take(known)
+                return Ok(self.take(known));
             }
-            (Op::Prime, [x]) => {
-                let n = x.as_name().expect("the preprocessor moves primes to the variables");
-                if let Some(v) = self.vague_next.get(n).cloned() {
-                    self.note(v);
-                }
-                match self.next.get(n) {
-                    Some(id) => *id,
-                    None => return input(format!("{n}' has no value here")),
-                }
+            K::Let(ds, b) => return self.lazy(b, &bind_defs(env, ds)),
+            K::Each(Each::Exists | Each::Forall, ..) => {
+                let b = self.holds(e, env, false, false)?;
+                return Ok(self.boolean(b));
             }
+            K::Each(Each::Filter, x, s, p) => return self.filter(x, s, p, env),
+            K::Each(Each::Choose, x, s, p) => {
+                let s = self.filter(x, s, p, env)?;
+                return self.an_element(s, &e.ty, true);
+            }
+            K::Build(Build::Map, body, over) => return self.image(body, over, env),
+            K::Build(Build::Fun, body, over) => {
+                let mut ps = vec![];
+                self.product(over, env, &mut |this, env, g| {
+                    let ks = over.iter().map(|(n, _)| this.lookup(n, env)).collect::<Res<Vec<_>>>()?;
+                    let k = if ks.len() == 1 { ks[0] } else { this.add(V::Tup(ks)) };
+                    ps.push((k, this.under(&g, |e| e.eval(body, env))?, g));
+                    Ok(())
+                })?;
+                return self.function(ps);
+            }
+            K::Fold(f) => return self.fold(f, env),
+            K::MkSeq { x, body, n } => {
+                let n = self.integer(n, env)?;
+                // The places after the end have elements as well, which do not matter.
+                let places = self.interval(&Int::from_i64(1), &n)?;
+                let mut xs = vec![];
+                for (i, g) in places {
+                    xs.push(self.under(&g, |e| e.eval(body, &bind(env, x, i)))?);
+                }
+                let (zero, all) = (Int::from_i64(0), Int::from_u64(xs.len() as u64));
+                let n = ite_int(&self.compare(Compare::Lt, &n, &zero), &zero, &n);
+                // Only a number that TLA+ does not specify can be greater than its limits.
+                let n = ite_int(&self.compare(Compare::Lt, &all, &n), &all, &n);
+                return Ok(self.add_seq(xs, n));
+            }
+            K::Select { x, body, seq } => {
+                let s = self.eval(seq, env)?;
+                let (xs, n) = self.sequence(s)?;
+                let mut r = self.add(V::Seq(vec![], Int::from_i64(0)));
+                for (i, y) in xs.into_iter().enumerate() {
+                    let here = self.below(i, &n);
+                    let g = self.under(&here, |e| e.holds(body, &bind(env, x, y), false, false))?;
+                    let g = and([here, g]);
+                    let more = self.append(r, y)?;
+                    r = self.either(&g, more, r)?;
+                }
+                return Ok(r);
+            }
+            K::Bracket(..) => return unsupported("[A]_v or <A>_v in another place than after [] or <>"),
+            K::Op(o, a) => (*o, &a[..]),
+        };
+        if let Some(s) = self.set_operator(o, a, env)? {
+            return Ok(s);
+        }
+        Ok(match (o, a) {
             (Op::Arith(o), [x, y]) => {
                 let (x, y) = (self.integer(x, env)?, self.integer(y, env)?);
                 let r = self.arith(o, &x, &y)?;
@@ -221,16 +329,16 @@ impl Engine {
             (Op::Except | Op::Replace, _) => {
                 let mut f = self.eval(&a[0], env)?;
                 for p in a[1..].chunks(2) {
-                    let Some((Op::Tuple, path)) = p[0].as_op() else { return unsupported("this form of EXCEPT") };
+                    let Some((Op::Tuple, path @ [first, ..])) = p[0].as_op() else { return unsupported("this form of EXCEPT") };
                     let (v, doubt) = self.watch(|e| e.eval(&p[1], env))?.apart();
                     // Outside of the domain, EXCEPT changes nothing. So in [f EXCEPT ![k] = f[k] + 1], f[k] matters only inside.
                     if o == Op::Replace {
                         // For Quint, it is a mistake to change what is not there.
-                        let k = self.eval(&path[0], env)?;
+                        let k = self.eval(first, env)?;
                         let inside = self.has_place(f, k)?;
                         self.note(doubt.or(Doubt::missing(not(&inside))));
                     } else if let (V::Fun(_), false) = (self.cell(f), doubt.is_none()) {
-                        let k = self.eval(&path[0], env)?;
+                        let k = self.eval(first, env)?;
                         let inside = self.has_place(f, k)?;
                         self.note(doubt.only_if(&inside));
                     } else {
@@ -239,17 +347,6 @@ impl Engine {
                     f = self.update(f, path, v, env)?;
                 }
                 f
-            }
-            (Op::FunCtor, _) => {
-                let mut ps = vec![];
-                let names: Vec<Rc<str>> = a[1..].chunks(2).map(|p| p[0].as_name().unwrap().clone()).collect();
-                self.product(&a[1..], env, &mut |this, env, g| {
-                    let ks = names.iter().map(|n| this.lookup(n, env)).collect::<Res<Vec<_>>>()?;
-                    let k = if ks.len() == 1 { ks[0] } else { this.add(V::Tup(ks)) };
-                    ps.push((k, this.under(&g, |e| e.eval(&a[0], env))?, g));
-                    Ok(())
-                })?;
-                self.function(ps)?
             }
             (Op::SetAsFun, [s]) => {
                 let s = self.eval(s, env)?;
@@ -311,62 +408,6 @@ impl Engine {
                     self.guess(and([some, outside]));
                 }
                 self.slice(s, &x, &y)?
-            }
-            (Op::Select, [x, p, s]) => {
-                let s = self.eval(s, env)?;
-                let (xs, n) = self.sequence(s)?;
-                let mut r = self.add(V::Seq(vec![], Int::from_i64(0)));
-                for (i, y) in xs.into_iter().enumerate() {
-                    let here = self.below(i, &n);
-                    let g = self.under(&here, |e| e.holds(p, &bind(env, x.as_name().unwrap(), y), false, false))?;
-                    let g = and([here, g]);
-                    let more = self.append(r, y)?;
-                    r = self.either(&g, more, r)?;
-                }
-                r
-            }
-            (Op::MkSeq, [x, body, n]) => {
-                let n = self.integer(n, env)?;
-                // The places after the end have elements as well, which do not matter.
-                let places = self.interval(&Int::from_i64(1), &n)?;
-                let mut xs = vec![];
-                for (i, g) in places {
-                    xs.push(self.under(&g, |e| e.eval(body, &bind(env, x.as_name().unwrap(), i)))?);
-                }
-                let (zero, all) = (Int::from_i64(0), Int::from_u64(xs.len() as u64));
-                let n = ite_int(&self.compare(Compare::Lt, &n, &zero), &zero, &n);
-                // Only a number that TLA+ does not specify can be greater than its limits.
-                let n = ite_int(&self.compare(Compare::Lt, &all, &n), &all, &n);
-                self.add_seq(xs, n)
-            }
-            (Op::Fold(kind), [acc, x, body, z, s]) => {
-                let (mut r, s) = (self.eval(z, env)?, self.eval(s, env)?);
-                let steps: Vec<(Id, Bool)> = match kind {
-                    Fold::Set => {
-                        let es = self.elems(s)?;
-                        self.once(es)?
-                    }
-                    Fold::Repeat => {
-                        let V::I(n) = self.cell(s).clone() else { return input("Repeat needs a number") };
-                        self.interval(&Int::from_i64(1), &n)?
-                    }
-                    Fold::Left | Fold::Right => {
-                        let (xs, n) = self.sequence(s)?;
-                        let mut steps: Vec<_> = xs.into_iter().enumerate().map(|(i, x)| (x, self.below(i, &n))).collect();
-                        if kind == Fold::Right {
-                            steps.reverse();
-                        }
-                        steps
-                    }
-                };
-                for (y, g) in steps {
-                    if g.as_bool() != Some(false) {
-                        let env = bind(&bind(env, acc.as_name().unwrap(), r), x.as_name().unwrap(), y);
-                        let more = self.under(&g, |e| e.eval(body, &env))?;
-                        r = self.either(&g, more, r)?;
-                    }
-                }
-                r
             }
             (Op::Variant, [tag, x]) => {
                 let n = literal_name(tag)?;
@@ -457,40 +498,9 @@ impl Engine {
                     _ => return input("Gen(n) needs a number"),
                 }
             }
-            (Op::Choose, _) | (Op::Guess, _) => {
-                let o_is_choose = o == Op::Choose;
-                let set = if o_is_choose {
-                    let s = op(a[1].ty.clone(), Op::Filter, a.to_vec());
-                    self.lazy(&s, env)?
-                } else {
-                    self.eval(&a[0], env)?
-                };
-                let es = self.elems(set)?;
-                if es.is_empty() {
-                    return self.unspecified(None, &e.ty, t(true));
-                }
-                // The last choice is for the empty set. Then nothing is known about the result.
-                let empty = and(es.iter().map(|x| not(&x.1)));
-                let cells: Vec<Id> = es.iter().map(|x| x.0).collect();
-                let any = self.unspecified(self.largest(&cells), &e.ty, empty.clone())?;
-                let o = self.oracle(es.len() + 1);
-                let ok = o.iter().zip(es.iter().map(|x| x.1.clone()).chain([empty]));
-                let ok = or(ok.map(|(o, g)| and([o.clone(), g])));
-                self.side.push(ok);
-                let cells: Vec<Id> = cells.into_iter().chain([any]).collect();
-                let r = self.merge(&o, &cells)?;
-                if o_is_choose && es.len() > 1 {
-                    self.guessed = true;
-                    if self.strict {
-                        // With several candidates, TLA+ does not say which one it is.
-                        let mut others = vec![];
-                        for (c, g) in &es {
-                            others.push(and([g.clone(), not(&self.equal(*c, r)?)]));
-                        }
-                        self.guess(or(others));
-                    }
-                }
-                r
+            (Op::Guess, [s]) => {
+                let s = self.eval(s, env)?;
+                self.an_element(s, &e.ty, false)?
             }
             (Op::Unknown, [n, ..]) => return unsupported(format!("the operator {}", literal_name(n)?)),
             _ if e.ty == Ty::Bool => {

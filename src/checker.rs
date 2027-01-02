@@ -2,8 +2,9 @@
 //! violates an invariant. This follows SeqModelChecker and TransitionExecutorImpl of Apalache.
 
 use crate::engine::*;
-use crate::ir::*;
-use crate::prep::{has_gen, has_prime, Prep};
+use crate::ir::Module;
+use crate::prep::Prep;
+use crate::prepared::*;
 use crate::temporal::{can_fail, is_temporal, Property, Search, Which};
 use crate::trans::{possible, transitions, T};
 use std::cell::RefCell;
@@ -589,17 +590,12 @@ fn split_and(e: &E, out: &mut Vec<E>) {
 
 /// The types of the variables that `e` reads.
 fn types_in(e: &E, vars: &HashSet<Rc<str>>, out: &mut HashMap<Rc<str>, Ty>) {
-    match &e.k {
-        K::Name(n) if vars.contains(n) => {
+    e.visit(&mut |e| match &e.k {
+        K::Name(n) | K::Next(n) if vars.contains(n) => {
             out.insert(n.clone(), e.ty.clone());
         }
-        K::Op(_, a) => a.iter().for_each(|x| types_in(x, vars, out)),
-        K::Let(ds, b) => {
-            ds.iter().for_each(|d| types_in(&d.body, vars, out));
-            types_in(b, vars, out);
-        }
         _ => (),
-    }
+    });
 }
 
 /// The parameter of a trace invariant is a sequence of records that have a field for each variable.
@@ -619,17 +615,12 @@ fn history_fields(inv: &str, ty: &Ty, m: &Module, types: &HashMap<Rc<str>, Ty>) 
 }
 
 fn names_in(e: &E, vars: &HashSet<Rc<str>>, out: &mut HashSet<Rc<str>>) {
-    match &e.k {
-        K::Name(n) if vars.contains(n) => {
+    e.visit(&mut |e| match &e.k {
+        K::Name(n) | K::Next(n) if vars.contains(n) => {
             out.insert(n.clone());
         }
-        K::Op(_, a) => a.iter().for_each(|x| names_in(x, vars, out)),
-        K::Let(ds, b) => {
-            ds.iter().for_each(|d| names_in(&d.body, vars, out));
-            names_in(b, vars, out);
-        }
         _ => (),
-    }
+    });
 }
 
 impl Run<'_> {

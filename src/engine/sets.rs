@@ -44,17 +44,17 @@ fn is_specified(e: &E) -> bool {
         K::Op(o, a) => {
             let ok = match o {
                 Op::Apply => matches!(a[0].ty, Ty::Tup(_) | Ty::Rec(_)),
-                Op::And | Op::Or | Op::Any | Op::Not | Op::Implies | Op::Equiv | Op::If | Op::Exists | Op::Forall | Op::Eq | Op::Ne => true,
+                Op::And | Op::Or | Op::Any | Op::Not | Op::Implies | Op::Equiv | Op::If | Op::Eq | Op::Ne => true,
                 Op::Compare(_) | Op::Arith(Arith::Plus | Arith::Minus | Arith::Mult) | Op::Negate | Op::Interval => true,
                 Op::Set | Op::In | Op::NotIn | Op::SubsetEq | Op::Union | Op::BigUnion | Op::Intersect | Op::SetMinus => true,
-                Op::Filter | Op::Map | Op::Times | Op::Powerset | Op::Cardinality | Op::IsFinite | Op::Seqs | Op::FunSet | Op::RecordSet => true,
-                Op::Tuple | Op::Record | Op::Domain | Op::Variant | Op::Len | Op::Prime | Op::Label | Op::Constant => true,
+                Op::Times | Op::Powerset | Op::Cardinality | Op::IsFinite | Op::Seqs | Op::FunSet | Op::RecordSet => true,
+                Op::Tuple | Op::Record | Op::Domain | Op::Variant | Op::Len => true,
                 _ => false,
             };
             ok && a.iter().all(is_specified)
         }
-        K::Let(ds, b) => is_specified(b) && ds.iter().all(|d| is_specified(&d.body)),
-        _ => true,
+        K::Each(Each::Choose, ..) | K::Build(Build::Fun, ..) | K::Fold(_) | K::MkSeq { .. } | K::Select { .. } | K::Bracket(..) => false,
+        _ => !e.any_part(&mut |x| !is_specified(x)),
     }
 }
 
@@ -92,6 +92,19 @@ impl Engine {
         Ok(if known.doubt().is_none() { *known.peek() } else { self.add(V::Vague(known)) })
     }
 
+    /// `{ x \in S: p }`
+    pub(super) fn filter(&mut self, x: &Rc<str>, s: &E, p: &E, env: &Env) -> Res<Id> {
+        let v = V::Where(self.lazy(s, env)?, self.later(vec![x.clone()], p, env));
+        Ok(self.add(v))
+    }
+
+    /// `{ body: x \in S, y \in T }`
+    pub(super) fn image(&mut self, body: &E, over: &[(Rc<str>, E)], env: &Env) -> Res<Id> {
+        let sets = over.iter().map(|(_, s)| self.lazy(s, env)).collect::<Res<_>>()?;
+        let v = V::Image(sets, self.later(over.iter().map(|(x, _)| x.clone()).collect(), body, env));
+        Ok(self.add(v))
+    }
+
     /// The operators whose result is a set. `None` for the others.
     pub(super) fn set_operator(&mut self, o: Op, a: &[E], env: &Env) -> Res<Option<Id>> {
         let v = match (o, a) {
@@ -117,11 +130,6 @@ impl Engine {
             }
             (Op::SetMinus, [x, y]) => V::Minus(self.part_of_set(x, env)?, self.part_of_set(y, env)?),
             (Op::Intersect, [x, y]) => V::Both(self.part_of_set(x, env)?, self.part_of_set(y, env)?),
-            (Op::Filter, [x, s, p]) => V::Where(self.lazy(s, env)?, self.later(vec![x.as_name().unwrap().clone()], p, env)),
-            (Op::Map, [body, sets @ ..]) => {
-                let names = sets.chunks(2).map(|p| p[0].as_name().unwrap().clone()).collect();
-                V::Image(sets.chunks(2).map(|p| self.lazy(&p[1], env)).collect::<Res<_>>()?, self.later(names, body, env))
-            }
             _ => return Ok(None),
         };
         Ok(Some(self.add(v)))

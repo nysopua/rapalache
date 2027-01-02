@@ -27,7 +27,7 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "a fold over a set counts equal elements twice",
-        old: "let es = self.elems(s)?;\n                        self.once(es)?",
+        old: "let es = self.elems(s)?;\n                self.once(es)?",
         new: "self.elems(s)?",
     },
     Mutant {
@@ -37,8 +37,8 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "a CHOOSE from nothing has a fixed value",
-        old: "return self.unspecified(None, &e.ty, t(true));",
-        new: "return self.default(&e.ty);",
+        old: "return self.unspecified(None, ty, t(true));",
+        new: "return self.default(ty);",
     },
     Mutant {
         name: "the wrong tag gives the value of another cell",

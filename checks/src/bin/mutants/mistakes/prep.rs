@@ -6,23 +6,23 @@ use crate::mistakes::Mutant;
 pub const ALL: &[Mutant] = &[
     Mutant {
         name: "all cases of --cinit share the definitions",
-        old: r#"K::Op(o, a) if *o == Op::Constant => self.prime_names(&a[0], names),"#,
+        old: r#"K::Constant(x) => self.prime_names(x, names),"#,
         new: "",
     },
     Mutant {
         name: "an orKeep or mustChange inside of another one is not known",
-        old: "without_brackets(&self.go(&a[0], env)?)",
-        new: "self.go(&a[0], env)?",
+        old: "without_brackets(&self.go(act, env)?)",
+        new: "self.go(act, env)?",
     },
     Mutant {
         name: "orKeep is the same as mustChange",
-        old: "let e = if *o == Op::KeepOr {",
-        new: "let e = if false {",
+        old: "Bracket::KeepOr => op(Ty::Bool, Op::Or, vec![act, same]),",
+        new: "Bracket::KeepOr => op(Ty::Bool, Op::And, vec![act, op(Ty::Bool, Op::Not, vec![same])]),",
     },
     Mutant {
         name: "ENABLED is only refused where its value is needed",
-        old: "Op::Enabled => unsupported",
-        new: "Op::Enabled if false => unsupported",
+        old: "(Form::Enabled, _) => return unsupported(",
+        new: "(Form::Enabled, _) => return Ok(op(Ty::Bool, Op::Unknown, vec![mk(Ty::Str, K::Str(\"ENABLED\".into()))])),\n            (Form::Unreadable, _) => return unsupported(",
     },
     Mutant {
         name: "Quint: orKeep of any value",
@@ -31,8 +31,8 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "Quint: orKeep of a set of variables",
-        old: "*o == Op::Set && a.len() == 1",
-        new: "*o == Op::Set && !a.is_empty()",
+        old: "K::Op(Op::Set, a) if a.len() == 1",
+        new: "K::Op(Op::Set, a) if !a.is_empty()",
     },
     Mutant {
         name: "Quint: an assert in an argument",
@@ -86,12 +86,12 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "a definition can be used with any type",
-        old: "if !unreadable && !d.ty.result().fits(ty.result()) {",
+        old: "if d.unreadable().is_none() && !d.ty.result().fits(ty.result()) {",
         new: "if false {",
     },
     Mutant {
         name: "a definition can only be used with the same type",
-        old: "if !unreadable && !d.ty.result().fits(ty.result()) {",
-        new: "if !unreadable && d.ty.result() != ty.result() {",
+        old: "if d.unreadable().is_none() && !d.ty.result().fits(ty.result()) {",
+        new: "if d.unreadable().is_none() && d.ty.result() != ty.result() {",
     },
 ];
