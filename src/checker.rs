@@ -427,7 +427,7 @@ fn check_once(m: &Spec, opt: &Options, assumed: bool, strict: bool, ends: bool) 
                 return unsupported(format!("the next state in the observation {n}. It has to be about one state"));
             }
             // A state satisfies the observation if it violates this. So all that holds for invariants also holds here.
-            e = op(Ty::Bool, "NOT", vec![e]);
+            e = op(Ty::Bool, Op::Not, vec![e]);
         }
         if is_temporal(&e) {
             return input(format!("{n} is a temporal property and not an invariant. Use --temporal={n}"));
@@ -582,7 +582,7 @@ fn conclude(mut r: Run, result: Res<Outcome>, spec: &Spec, opt: &Options, assume
 
 fn split_and(e: &E, out: &mut Vec<E>) {
     match e.as_op() {
-        Some(("AND", a)) if !a.is_empty() => a.iter().for_each(|x| split_and(x, out)),
+        Some((Op::And, a)) if !a.is_empty() => a.iter().for_each(|x| split_and(x, out)),
         _ => out.push(e.clone()),
     }
 }

@@ -42,12 +42,13 @@ impl std::hash::Hash for Code {
 fn is_specified(e: &E) -> bool {
     match &e.k {
         K::Op(o, a) => {
-            let ok = match &**o {
-                "FUN_APP" => matches!(a[0].ty, Ty::Tup(_) | Ty::Rec(_)),
-                "EQ" | "NE" | "AND" | "OR" | ANY | "NOT" | "LT" | "LE" | "GT" | "GE" | "PLUS" | "MINUS" | "UNARY_MINUS" | "SET_IN" | "SET_NOT_IN"
-                | "TUPLE" | "RECORD" | "SET_ENUM" | "SET_MAP" | "SET_FILTER" | "SET_TIMES" | "SET_UNION2" | "SET_UNARY_UNION" | "SET_MINUS" | "SET_INTERSECT"
-                | "RECORD_SET" | "FUN_SET" | "IF_THEN_ELSE" | "Sequences!Seq" | "MULT" | "EXISTS3" | "FORALL3" | "IMPLIES" | "EQUIV" | "DOMAIN" | "PRIME"
-                | "SUBSET_EQ" | "Sequences!Len" | "FiniteSets!Cardinality" | "FiniteSets!IsFiniteSet" | "LABEL" | "INT_RANGE" | "SET_POWERSET" | "Variants!Variant" | "constant" => true,
+            let ok = match o {
+                Op::Apply => matches!(a[0].ty, Ty::Tup(_) | Ty::Rec(_)),
+                Op::And | Op::Or | Op::Any | Op::Not | Op::Implies | Op::Equiv | Op::If | Op::Exists | Op::Forall | Op::Eq | Op::Ne => true,
+                Op::Compare(_) | Op::Arith(Arith::Plus | Arith::Minus | Arith::Mult) | Op::Negate | Op::Interval => true,
+                Op::Set | Op::In | Op::NotIn | Op::SubsetEq | Op::Union | Op::BigUnion | Op::Intersect | Op::SetMinus => true,
+                Op::Filter | Op::Map | Op::Times | Op::Powerset | Op::Cardinality | Op::IsFinite | Op::Seqs | Op::FunSet | Op::RecordSet => true,
+                Op::Tuple | Op::Record | Op::Domain | Op::Variant | Op::Len | Op::Prime | Op::Label | Op::Constant => true,
                 _ => false,
             };
             ok && a.iter().all(is_specified)
@@ -92,32 +93,32 @@ impl Engine {
     }
 
     /// The operators whose result is a set. `None` for the others.
-    pub(super) fn set_operator(&mut self, o: &str, a: &[E], env: &Env) -> Res<Option<Id>> {
+    pub(super) fn set_operator(&mut self, o: Op, a: &[E], env: &Env) -> Res<Option<Id>> {
         let v = match (o, a) {
-            ("SET_ENUM", _) => {
+            (Op::Set, _) => {
                 let es = a.iter().map(|x| Ok((self.eval(x, env)?, t(true)))).collect::<Res<Vec<_>>>()?;
                 return Ok(Some(self.add_set(es)));
             }
-            ("INT_RANGE", [x, y]) => V::Range(self.integer(x, env)?, self.integer(y, env)?),
-            ("SET_POWERSET", [s]) => V::Pow(self.lazy(s, env)?),
-            ("FUN_SET", [d, r]) => V::FunSet(self.lazy(d, env)?, self.lazy(r, env)?),
-            ("Sequences!Seq", [s]) => V::Seqs(self.lazy(s, env)?),
-            ("SET_TIMES", _) => V::Tuples(a.iter().map(|s| self.lazy(s, env)).collect::<Res<_>>()?),
-            ("RECORD_SET", _) => {
+            (Op::Interval, [x, y]) => V::Range(self.integer(x, env)?, self.integer(y, env)?),
+            (Op::Powerset, [s]) => V::Pow(self.lazy(s, env)?),
+            (Op::FunSet, [d, r]) => V::FunSet(self.lazy(d, env)?, self.lazy(r, env)?),
+            (Op::Seqs, [s]) => V::Seqs(self.lazy(s, env)?),
+            (Op::Times, _) => V::Tuples(a.iter().map(|s| self.lazy(s, env)).collect::<Res<_>>()?),
+            (Op::RecordSet, _) => {
                 let fields = a.chunks(2).map(|p| Ok((literal_name(&p[0])?.into(), self.lazy(&p[1], env)?)));
                 let mut fields = fields.collect::<Res<Vec<(Rc<str>, Id)>>>()?;
                 fields.sort_by(|a, b| a.0.cmp(&b.0));
                 V::Records(fields)
             }
-            ("SET_UNION2", [x, y]) => V::Any(vec![(self.part_of_set(x, env)?, t(true)), (self.part_of_set(y, env)?, t(true))]),
-            ("SET_UNARY_UNION", [x]) => {
+            (Op::Union, [x, y]) => V::Any(vec![(self.part_of_set(x, env)?, t(true)), (self.part_of_set(y, env)?, t(true))]),
+            (Op::BigUnion, [x]) => {
                 let x = self.lazy(x, env)?;
                 V::Any(self.elems(x)?)
             }
-            ("SET_MINUS", [x, y]) => V::Minus(self.part_of_set(x, env)?, self.part_of_set(y, env)?),
-            ("SET_INTERSECT", [x, y]) => V::Both(self.part_of_set(x, env)?, self.part_of_set(y, env)?),
-            ("SET_FILTER", [x, s, p]) => V::Where(self.lazy(s, env)?, self.later(vec![x.as_name().unwrap().clone()], p, env)),
-            ("SET_MAP", [body, sets @ ..]) => {
+            (Op::SetMinus, [x, y]) => V::Minus(self.part_of_set(x, env)?, self.part_of_set(y, env)?),
+            (Op::Intersect, [x, y]) => V::Both(self.part_of_set(x, env)?, self.part_of_set(y, env)?),
+            (Op::Filter, [x, s, p]) => V::Where(self.lazy(s, env)?, self.later(vec![x.as_name().unwrap().clone()], p, env)),
+            (Op::Map, [body, sets @ ..]) => {
                 let names = sets.chunks(2).map(|p| p[0].as_name().unwrap().clone()).collect();
                 V::Image(sets.chunks(2).map(|p| self.lazy(&p[1], env)).collect::<Res<_>>()?, self.later(names, body, env))
             }
@@ -369,11 +370,11 @@ impl Engine {
             }
             V::IntSet | V::StrSet => t(true),
             V::NatSet => match self.cell(x) {
-                V::I(i) => self.compare("GE", i, &Int::from_i64(0)),
+                V::I(i) => self.compare(Compare::Ge, i, &Int::from_i64(0)),
                 _ => return input("Nat has only integers"),
             },
             V::Range(lo, hi) => match self.cell(x) {
-                V::I(i) => and([self.compare("LE", &lo, i), self.compare("LE", i, &hi)]),
+                V::I(i) => and([self.compare(Compare::Le, &lo, i), self.compare(Compare::Le, i, &hi)]),
                 _ => return input("an interval has only integers"),
             },
             V::Any(ss) => {
@@ -580,7 +581,7 @@ impl Engine {
             }
             V::Range(lo, hi) => {
                 let i = self.fresh_int("int", Known::Between(lo.clone(), hi.clone()));
-                let g = and([self.compare("LE", &lo, &i), self.compare("LE", &i, &hi)]);
+                let g = and([self.compare(Compare::Le, &lo, &i), self.compare(Compare::Le, &i, &hi)]);
                 (self.add(V::I(i)), g)
             }
             V::Vague(known) => {

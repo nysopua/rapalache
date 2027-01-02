@@ -1,6 +1,7 @@
 //! The intermediate representation of Apalache, and a reader for its JSON form
 //! (`apalache-mc typecheck --output=spec.json`).
 
+pub use crate::operator::*;
 use serde_json::Value as J;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -192,7 +193,7 @@ pub enum K {
     NatSet,
     BoolSet,
     StrSet,
-    Op(Rc<str>, Vec<E>),
+    Op(Op, Vec<E>),
     Let(Vec<Rc<Def>>, E),
 }
 
@@ -303,8 +304,8 @@ impl Module {
 pub fn mk(ty: Ty, k: K) -> E {
     Rc::new(Ex { ty, k })
 }
-pub fn op(ty: Ty, name: &str, args: Vec<E>) -> E {
-    mk(ty, K::Op(name.into(), args))
+pub fn op(ty: Ty, o: Op, args: Vec<E>) -> E {
+    mk(ty, K::Op(o, args))
 }
 pub fn name(ty: Ty, n: &str) -> E {
     mk(ty, K::Name(n.into()))
@@ -316,15 +317,15 @@ pub fn boolean(b: bool) -> E {
 impl Ex {
     fn at(&self, at: &HashMap<String, Ty>) -> E {
         let k = match &self.k {
-            K::Op(o, a) => K::Op(o.clone(), a.iter().map(|x| x.at(at)).collect()),
+            K::Op(o, a) => K::Op(*o, a.iter().map(|x| x.at(at)).collect()),
             K::Let(ds, b) => K::Let(ds.iter().map(|d| Rc::new(d.at(at))).collect(), b.at(at)),
             k => k.clone(),
         };
         mk(self.ty.instance(at), k)
     }
-    pub fn as_op(&self) -> Option<(&str, &[E])> {
+    pub fn as_op(&self) -> Option<(Op, &[E])> {
         match &self.k {
-            K::Op(o, a) => Some((o, a)),
+            K::Op(o, a) => Some((*o, a)),
             _ => None,
         }
     }
@@ -556,7 +557,15 @@ fn read_ex(j: &J) -> Res<E> {
                 o => return unsupported(format!("values of kind {o}")),
             }
         }
-        "OperEx" => K::Op(text(j, "oper")?.into(), list(j, "args")?.iter().map(read_ex).collect::<Res<_>>()?),
+        "OperEx" => {
+            let n = text(j, "oper")?;
+            let mut args = list(j, "args")?.iter().map(read_ex).collect::<Res<Vec<_>>>()?;
+            let o = Op::read(n).unwrap_or_else(|| {
+                args.insert(0, mk(Ty::Str, K::Str(n.into())));
+                Op::Unknown
+            });
+            K::Op(o, args)
+        }
         "LetInEx" => K::Let(list(j, "decls")?.iter().map(read_def).collect::<Res<_>>()?, read_ex(&j["body"])?),
         o => return unsupported(format!("expressions of kind {o}")),
     };
@@ -612,7 +621,7 @@ pub fn read_module(src: &str) -> Res<Module> {
                 Ok(x) => r.defs.push(x),
                 // Only a definition that is used has to be readable.
                 Err(e) => {
-                    let why = op(Ty::Bool, UNREADABLE, vec![mk(Ty::Str, K::Str(e.to_string()))]);
+                    let why = op(Ty::Bool, Op::Unreadable, vec![mk(Ty::Str, K::Str(e.to_string()))]);
                     r.defs.push(Def::value(text(d, "name")?.into(), why))
                 }
             },
@@ -631,4 +640,3 @@ pub fn read_module(src: &str) -> Res<Module> {
     Ok(r)
 }
 
-pub const UNREADABLE: &str = "rapalache!Unreadable";

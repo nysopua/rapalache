@@ -54,7 +54,7 @@ fn same_results_as_apalache_for_quint() {
 /// Our own specs, for mistakes that the others do not notice.
 #[test]
 fn own_specs() {
-    compare("specs", 1122);
+    compare("specs", 1124);
 }
 
 /// An invariant I and the temporal property []I are the same. So the results of Apalache for the invariants above are also the
@@ -134,7 +134,10 @@ fn unsupported_is_not_ok() {
         {"type":"(() => Bool)","kind":"TlaOperDecl","name":"Next","formalParams":[],"isRecursive":false,"body":
           {"type":"Bool","kind":"OperEx","oper":"UNCHANGED","args":[{"type":"Int","kind":"NameEx","name":"x"}]}},
         {"type":"(() => Bool)","kind":"TlaOperDecl","name":"Inv","formalParams":[],"isRecursive":false,"body":
-          {"type":"Bool","kind":"OperEx","oper":"NoSuchOperator","args":[]}}]}]}"#;
+          {"type":"Bool","kind":"OperEx","oper":"NoSuchOperator","args":[]}},
+        {"type":"(() => Bool)","kind":"TlaOperDecl","name":"Before","formalParams":[],"isRecursive":false,"body":
+          {"type":"Bool","kind":"OperEx","oper":"OR","args":[{"type":"Bool","kind":"ValEx","value":{"kind":"TlaBool","value":true}},
+          {"type":"Bool","kind":"OperEx","oper":"NoSuchOperator","args":[]}]}}]}]}"#;
     let f = std::env::temp_dir().join(format!("rapalache-{}.json", std::process::id()));
     std::fs::write(&f, spec).unwrap();
     let run = |inv: &str| {
@@ -143,6 +146,8 @@ fn unsupported_is_not_ok() {
     };
     assert_eq!(run("--no-deadlock"), Some(0));
     assert_eq!(run("--inv=Inv"), Some(75));
+    // Nothing needs the value here.
+    assert_eq!(run("--inv=Before"), Some(0));
     assert_eq!(run("--inv=Missing"), Some(255));
     std::fs::remove_file(&f).unwrap();
 }

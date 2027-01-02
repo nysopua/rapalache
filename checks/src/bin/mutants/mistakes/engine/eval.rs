@@ -27,8 +27,8 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "a fold over a set counts equal elements twice",
-        old: "steps = self.once(es)?;",
-        new: "steps = es;",
+        old: "let es = self.elems(s)?;\n                        self.once(es)?",
+        new: "self.elems(s)?",
     },
     Mutant {
         name: "VariantFilter takes all",
@@ -47,7 +47,7 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "MkSeq always has all places",
-        old: r#"let n = ite_int(&self.compare("LT", &all, &n), &all, &n);"#,
+        old: r#"let n = ite_int(&self.compare(Compare::Lt, &all, &n), &all, &n);"#,
         new: r#"let n = { let _ = n; all };"#,
     },
     Mutant {
@@ -72,7 +72,7 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "Quint: the tail of an empty list",
-        old: "if o == TAIL { self.note(Doubt::missing(empty)) } else { self.guess(empty) }",
+        old: "if o == Op::Rest { self.note(Doubt::missing(empty)) } else { self.guess(empty) }",
         new: "self.guess(empty);",
     },
     Mutant {

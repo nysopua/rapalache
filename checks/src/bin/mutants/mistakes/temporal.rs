@@ -59,13 +59,13 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "mustChange is allowed inside of always",
-        old: "always(part(x, KEEP_OR)?)",
-        new: "always(part(x, if bracket(x, MUST_CHANGE).is_some() { MUST_CHANGE } else { KEEP_OR })?)",
+        old: "always(part(x, Op::KeepOr)?)",
+        new: "always(part(x, if bracket(x, Op::MustChange).is_some() { Op::MustChange } else { Op::KeepOr })?)",
     },
     Mutant {
         name: "orKeep is allowed inside of eventually",
-        old: "eventually(part(x, MUST_CHANGE)?)",
-        new: "eventually(part(x, if bracket(x, KEEP_OR).is_some() { KEEP_OR } else { MUST_CHANGE })?)",
+        old: "eventually(part(x, Op::MustChange)?)",
+        new: "eventually(part(x, if bracket(x, Op::KeepOr).is_some() { Op::KeepOr } else { Op::MustChange })?)",
     },
     Mutant {
         name: "a loop is not used if eventually is inside of eventually",
@@ -99,7 +99,7 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "different temporal formulas are equal",
-        old: "let differ = (o == \"NE\") != neg;\n            let pair",
+        old: "let differ = (o == Op::Ne) != neg;\n            let pair",
         new: "let differ = neg;\n            let pair",
     },
     Mutant {

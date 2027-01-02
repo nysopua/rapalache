@@ -6,8 +6,8 @@ use crate::mistakes::Mutant;
 pub const ALL: &[Mutant] = &[
     Mutant {
         name: "a wrong remainder",
-        old: r#""MOD" => a.modulo(b)"#,
-        new: r#""MOD" => a.rem(b)"#,
+        old: r#"Arith::Mod => a.modulo(b)"#,
+        new: r#"Arith::Mod => a.rem(b)"#,
     },
     Mutant {
         name: "a..b has all numbers that are possible",

@@ -7,7 +7,7 @@ pub(super) fn number(e: &E, env: &Env) -> Option<i128> {
     match &e.k {
         K::Int(i) => i.parse().ok(),
         K::Name(n) => definition(env, n).and_then(|(e, env)| number(&e, &env)),
-        K::Op(o, a) if &**o == "UNARY_MINUS" => number(&a[0], env)?.checked_neg(),
+        K::Op(o, a) if *o == Op::Negate => number(&a[0], env)?.checked_neg(),
         _ => None,
     }
 }
@@ -17,7 +17,7 @@ pub(super) fn are_apart(x: &E, y: &E, env: &Env, consts: &State) -> bool {
     match (variable(x, env, consts), variable(y, env, consts)) {
         (Some(v), Some(w)) if v != w => true,
         (Some(_), Some(_)) => match (x.as_op(), y.as_op()) {
-            (Some(("FUN_APP", [f, i])), Some(("FUN_APP", [g, j]))) => {
+            (Some((Op::Apply, [f, i])), Some((Op::Apply, [g, j]))) => {
                 matches!((&i.k, &j.k), (K::Str(i), K::Str(j)) if i != j) || are_apart(f, g, env, consts)
             }
             _ => false,
@@ -35,7 +35,7 @@ pub(super) fn variable(e: &E, env: &Env, consts: &State) -> Option<Rc<str>> {
             Some(Slot::Cell(..)) => None,
             None => (!consts.contains_key(n)).then(|| n.clone()),
         },
-        K::Op(o, a) if matches!(&**o, "FUN_APP" | "PRIME") => variable(&a[0], env, consts),
+        K::Op(o, a) if matches!(o, Op::Apply | Op::Prime) => variable(&a[0], env, consts),
         _ => None,
     }
 }
@@ -54,22 +54,22 @@ pub(super) fn is_steady(e: &E, env: &Env, consts: &State) -> bool {
     }
     match &e.k {
         K::Let(ds, b) => is_steady(b, &bind_defs(env, ds), consts),
-        K::Op(o, a) => match (&**o, &a[..]) {
-            ("UNARY_MINUS", [x]) => steady(x),
-            ("PLUS", [x, y]) => steady(x) || steady(y),
-            ("MINUS", [x, y]) => {
+        K::Op(o, a) => match (*o, &a[..]) {
+            (Op::Negate, [x]) => steady(x),
+            (Op::Arith(Arith::Plus), [x, y]) => steady(x) || steady(y),
+            (Op::Arith(Arith::Minus), [x, y]) => {
                 are_apart(x, y, env, consts) || (number(y, env).is_some() && steady(x)) || (number(x, env).is_some() && steady(y))
             }
-            ("MULT", [x, y]) => match (number(x, env), number(y, env)) {
+            (Op::Arith(Arith::Mult), [x, y]) => match (number(x, env), number(y, env)) {
                 (Some(i), _) => i != 0 && steady(y),
                 (_, Some(i)) => i != 0 && steady(x),
                 _ => steady(x) && steady(y),
             },
-            (QUOTIENT, [x, y]) => steady(x) && number(y, env).is_some_and(|i| i != 0),
+            (Op::Quotient, [x, y]) => steady(x) && number(y, env).is_some_and(|i| i != 0),
             // x % 1 is 0.
-            (REMAINDER, [x, y]) => steady(x) && number(y, env).is_some_and(|i| i.abs() > 1),
-            ("IF_THEN_ELSE", [_, x, y]) => steady(x) && steady(y),
-            ("FiniteSets!Cardinality" | "Sequences!Len", [x]) => variable(x, env, consts).is_some(),
+            (Op::Remainder, [x, y]) => steady(x) && number(y, env).is_some_and(|i| i.abs() > 1),
+            (Op::If, [_, x, y]) => steady(x) && steady(y),
+            (Op::Cardinality | Op::Len, [x]) => variable(x, env, consts).is_some(),
             _ => false,
         },
         _ => false,
@@ -91,11 +91,11 @@ pub enum Rounding {
 impl Engine {
     /// `/` or `%` of Quint. `steady` says that Apalache has a variable in a or b when it comes to its search.
     pub(super) fn divide(&mut self, quotient: bool, a: &Int, b: &Int, steady: impl Fn(&Self) -> bool) -> Res<Int> {
-        let rest = self.arith("MOD", a, b)?;
-        let r = if quotient { self.arith("DIV", a, b)? } else { rest.clone() };
+        let rest = self.arith(Arith::Mod, a, b)?;
+        let r = if quotient { self.arith(Arith::Div, a, b)? } else { rest.clone() };
         let mut negative = |x: &Int| match self.limits(x) {
             Some((Some(low), _)) if low >= 0 && !self.is_unlimited(x) => t(false),
-            _ => self.compare("LT", x, &Int::from_i64(0)),
+            _ => self.compare(Compare::Lt, x, &Int::from_i64(0)),
         };
         let (a_neg, b_neg) = (negative(a), negative(b));
         if !quotient && self.rounding == Rounding::Down {
@@ -126,9 +126,9 @@ impl Engine {
         };
         let one = Int::from_i64(1);
         let (plus, minus) = if quotient {
-            (self.arith("PLUS", &r, &one)?, self.arith("MINUS", &r, &one)?)
+            (self.arith(Arith::Plus, &r, &one)?, self.arith(Arith::Minus, &r, &one)?)
         } else {
-            (self.arith("MINUS", &r, b)?, self.arith("PLUS", &r, b)?)
+            (self.arith(Arith::Minus, &r, b)?, self.arith(Arith::Plus, &r, b)?)
         };
         Ok(ite_int(&other, &ite_int(&b_neg, &minus, &plus), &r))
     }

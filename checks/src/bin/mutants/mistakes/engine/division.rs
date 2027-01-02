@@ -28,8 +28,8 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "Quint, folded: a quotient of the same keeps its variable",
-        old: "(QUOTIENT, [x, y]) => steady(x) && number(y, env).is_some_and(|i| i != 0),",
-        new: "(QUOTIENT, [x, _]) => steady(x),",
+        old: "(Op::Quotient, [x, y]) => steady(x) && number(y, env).is_some_and(|i| i != 0),",
+        new: "(Op::Quotient, [x, _]) => steady(x),",
     },
     Mutant {
         name: "Quint, folded: a product with 0 keeps its variable",

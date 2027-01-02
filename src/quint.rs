@@ -2,7 +2,7 @@
 //! The translation is the one of Apalache (`Quint.scala`).
 
 use crate::ir::*;
-use crate::prep::{ANY, ASSERT, FOLD_RIGHT, GEN, MATCHED, QUOTIENT, RANGE, REMAINDER, REPLACE, SLICE, TAIL, UNREADABLE};
+use crate::prep::MATCHED;
 use serde_json::Value as J;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -77,85 +77,84 @@ fn def(n: &str, ty: Ty, params: Vec<(Rc<str>, usize)>, body: E) -> Rc<Def> {
 }
 
 /// Quint's operators that have the same arguments as one of TLA+.
-fn same(o: &str) -> Option<&'static str> {
+fn same(o: &str) -> Option<Op> {
     Some(match o {
-        "eq" => "EQ",
-        "neq" => "NE",
-        "iff" => "EQUIV",
-        "implies" => "IMPLIES",
-        "not" | "fail" => "NOT",
-        "and" | "actionAll" => "AND",
-        "or" => "OR",
-        "actionAny" => ANY,
-        "iadd" => "PLUS",
-        "isub" => "MINUS",
-        "imul" => "MULT",
-        "idiv" => QUOTIENT,
-        "imod" => REMAINDER,
-        "ipow" => "POW",
-        "ilt" => "LT",
-        "igt" => "GT",
-        "ilte" => "LE",
-        "igte" => "GE",
-        "iuminus" => "UNARY_MINUS",
-        "Set" => "SET_ENUM",
-        "in" => "SET_IN",
-        "notin" => "SET_NOT_IN",
-        "union" => "SET_UNION2",
-        "intersect" => "SET_INTERSECT",
-        "exclude" => "SET_MINUS",
-        "subseteq" => "SET_SUBSET_EQ",
-        "powerset" => "SET_POWERSET",
-        "flatten" => "SET_UNARY_UNION",
-        "allLists" => "Sequences!Seq",
-        "isFinite" => "FiniteSets!IsFiniteSet",
-        "size" => "FiniteSets!Cardinality",
-        "to" => "INT_RANGE",
-        "List" => "TUPLE",
-        "append" => "Sequences!Append",
-        "concat" => "Sequences!Concat",
-        "head" => "Sequences!Head",
-        "tail" => TAIL,
-        "length" => "Sequences!Len",
-        "tuples" => "SET_TIMES",
-        "item" | "field" | "get" => "FUN_APP",
-        "keys" | "fieldNames" => "DOMAIN",
-        "Rec" => "RECORD",
-        "variant" => "Variants!Variant",
-        "setToMap" => "Apalache!SetAsFun",
-        "setOfMaps" => "FUN_SET",
-        "next" => "PRIME",
-        "orKeep" => "STUTTER",
-        "mustChange" => "NO_STUTTER",
-        "ite" => "IF_THEN_ELSE",
-        "always" => "GLOBALLY",
-        "eventually" => "EVENTUALLY",
-        "leadsTo" => "LEADS_TO",
-        "weakFair" => "WEAK_FAIRNESS",
-        "strongFair" => "STRONG_FAIRNESS",
-        "enabled" => "ENABLED",
+        "eq" => Op::Eq,
+        "neq" => Op::Ne,
+        "iff" => Op::Equiv,
+        "implies" => Op::Implies,
+        "not" | "fail" => Op::Not,
+        "and" | "actionAll" => Op::And,
+        "or" => Op::Or,
+        "actionAny" => Op::Any,
+        "iadd" => Op::Arith(Arith::Plus),
+        "isub" => Op::Arith(Arith::Minus),
+        "imul" => Op::Arith(Arith::Mult),
+        "idiv" => Op::Quotient,
+        "imod" => Op::Remainder,
+        "ipow" => Op::Arith(Arith::Pow),
+        "ilt" => Op::Compare(Compare::Lt),
+        "igt" => Op::Compare(Compare::Gt),
+        "ilte" => Op::Compare(Compare::Le),
+        "igte" => Op::Compare(Compare::Ge),
+        "iuminus" => Op::Negate,
+        "Set" => Op::Set,
+        "in" => Op::In,
+        "notin" => Op::NotIn,
+        "union" => Op::Union,
+        "intersect" => Op::Intersect,
+        "exclude" => Op::SetMinus,
+        "subseteq" => Op::SubsetEq,
+        "powerset" => Op::Powerset,
+        "flatten" => Op::BigUnion,
+        "allLists" => Op::Seqs,
+        "isFinite" => Op::IsFinite,
+        "size" => Op::Cardinality,
+        "to" => Op::Interval,
+        "List" => Op::Tuple,
+        "append" => Op::Append,
+        "concat" => Op::Concat,
+        "head" => Op::Head,
+        "tail" => Op::Rest,
+        "length" => Op::Len,
+        "tuples" => Op::Times,
+        "item" | "field" | "get" => Op::Apply,
+        "keys" | "fieldNames" => Op::Domain,
+        "Rec" => Op::Record,
+        "variant" => Op::Variant,
+        "setToMap" => Op::SetAsFun,
+        "setOfMaps" => Op::FunSet,
+        "next" => Op::Prime,
+        "orKeep" => Op::KeepOr,
+        "mustChange" => Op::MustChange,
+        "ite" => Op::If,
+        "always" => Op::Temporal(Temporal::Always),
+        "eventually" => Op::Temporal(Temporal::Eventually),
+        "leadsTo" => Op::Temporal(Temporal::LeadsTo),
+        "weakFair" => Op::Temporal(Temporal::WeakFairness),
+        "strongFair" => Op::Temporal(Temporal::StrongFairness),
+        "enabled" => Op::Enabled,
         _ => return None,
     })
 }
 
 /// Operators that take another operator for each element: (name in TLA+, does the body come first?)
-fn binder(o: &str) -> Option<(&'static str, bool)> {
+fn binder(o: &str) -> Option<(Op, bool)> {
     Some(match o {
-        "exists" => ("EXISTS3", false),
-        "forall" => ("FORALL3", false),
-        "filter" => ("SET_FILTER", false),
-        "map" => ("SET_MAP", true),
-        "mapBy" => ("FUN_CTOR", true),
+        "exists" => (Op::Exists, false),
+        "forall" => (Op::Forall, false),
+        "filter" => (Op::Filter, false),
+        "map" => (Op::Map, true),
+        "mapBy" => (Op::FunCtor, true),
         _ => return None,
     })
 }
 
-fn is_boolean(o: &str) -> bool {
+fn is_boolean(o: Op) -> bool {
     matches!(
         o,
-        "EQ" | "NE" | "EQUIV" | "IMPLIES" | "NOT" | "AND" | "OR" | ANY | "LT" | "GT" | "LE" | "GE" | "SET_IN" | "SET_NOT_IN"
-            | "SET_SUBSET_EQ" | "FiniteSets!IsFiniteSet" | "EXISTS3" | "FORALL3" | "STUTTER" | "NO_STUTTER" | "GLOBALLY" | "EVENTUALLY" | "LEADS_TO" | "WEAK_FAIRNESS"
-            | "STRONG_FAIRNESS" | "ENABLED"
+        Op::Eq | Op::Ne | Op::Equiv | Op::Implies | Op::Not | Op::And | Op::Or | Op::Any | Op::Compare(_) | Op::In | Op::NotIn
+            | Op::SubsetEq | Op::IsFinite | Op::Exists | Op::Forall | Op::KeepOr | Op::MustChange | Op::Temporal(_) | Op::Enabled
     )
 }
 
@@ -210,7 +209,7 @@ impl Reader<'_> {
     fn call(&self, f: &J, ty: Ty, args: Vec<E>) -> Res<E> {
         let mut a = vec![self.operator(f)?];
         a.extend(args);
-        Ok(op(ty, "OPER_APP", a))
+        Ok(op(ty, Op::OperApp, a))
     }
 
     fn ex(&self, j: &J) -> Res<E> {
@@ -237,11 +236,11 @@ impl Reader<'_> {
                     let set = match e["opcode"].as_str() {
                         Some("oneOf") => x,
                         Some("apalache::generate") => {
-                            op(Ty::Set(Rc::new(t.clone())), "SET_ENUM", vec![op(t.clone(), GEN, vec![x])])
+                            op(Ty::Set(Rc::new(t.clone())), Op::Set, vec![op(t.clone(), Op::Gen, vec![x])])
                         }
                         _ => return unsupported(format!("nondet {n} without oneOf or apalache::generate")),
                     };
-                    return Ok(op(Ty::Bool, "EXISTS3", vec![name(t, n), set, self.ex(&j["expr"])?]));
+                    return Ok(op(Ty::Bool, Op::Exists, vec![name(t, n), set, self.ex(&j["expr"])?]));
                 }
                 Ok(mk(self.type_of(j), K::Let(vec![self.def(d)?], self.ex(&j["expr"])?)))
             }
@@ -270,7 +269,7 @@ impl Reader<'_> {
                 let is_op = x["kind"] == "lambda" || self.types[Self::id(x)]["type"]["kind"] == "oper";
                 a.push(if is_op { self.operator(x)? } else { self.ex(x)? });
             }
-            return Ok(op(t, "OPER_APP", a));
+            return Ok(op(t, Op::OperApp, a));
         }
         if let (Some((tla, body_first)), [set, f]) = (binder(o), &args[..]) {
             let t = if is_boolean(tla) { Ty::Bool } else { t };
@@ -279,7 +278,7 @@ impl Reader<'_> {
                 let pat = if ps.len() == 1 {
                     ps.remove(0)
                 } else {
-                    op(Ty::Tup(ps.iter().map(|p| p.ty.clone()).collect()), "TUPLE", ps)
+                    op(Ty::Tup(ps.iter().map(|p| p.ty.clone()).collect()), Op::Tuple, ps)
                 };
                 (pat, self.ex(&f["expr"])?)
             } else {
@@ -291,7 +290,7 @@ impl Reader<'_> {
                 let pat = if ps.len() == 1 {
                     ps.remove(0)
                 } else {
-                    op(Ty::Tup(ps.iter().map(|p| p.ty.clone()).collect()), "TUPLE", ps)
+                    op(Ty::Tup(ps.iter().map(|p| p.ty.clone()).collect()), Op::Tuple, ps)
                 };
                 (pat, body)
             };
@@ -300,22 +299,22 @@ impl Reader<'_> {
         }
         match (o, &args[..]) {
             ("fold", [s, z, f]) => {
-                Ok(op(t, "Apalache!ApaFoldSet", vec![self.operator(f)?, self.ex(z)?, self.ex(s)?]))
+                Ok(op(t, Op::Fold(Fold::Set), vec![self.operator(f)?, self.ex(z)?, self.ex(s)?]))
             }
             ("foldl", [s, z, f]) => {
-                Ok(op(t, "Apalache!ApaFoldSeqLeft", vec![self.operator(f)?, self.ex(z)?, self.ex(s)?]))
+                Ok(op(t, Op::Fold(Fold::Left), vec![self.operator(f)?, self.ex(z)?, self.ex(s)?]))
             }
-            ("foldr", [s, z, f]) => Ok(op(t, FOLD_RIGHT, vec![self.operator(f)?, self.ex(z)?, self.ex(s)?])),
-            ("select", [s, f]) => Ok(op(t, "Sequences!SelectSeq", vec![self.ex(s)?, self.operator(f)?])),
+            ("foldr", [s, z, f]) => Ok(op(t, Op::Fold(Fold::Right), vec![self.operator(f)?, self.ex(z)?, self.ex(s)?])),
+            ("select", [s, f]) => Ok(op(t, Op::Select, vec![self.ex(s)?, self.operator(f)?])),
             ("setBy", [m, k, f]) => {
                 // LET m == ... IN Replace(m, k, f(m[k]))
                 let (m, k) = (self.ex(m)?, self.ex(k)?);
                 let v = if let Ty::Fun(_, v) = &t { (**v).clone() } else { Ty::Other("value".into()) };
                 let n = format!("map_{}", Self::id(j));
                 let m2 = name(t.clone(), &n);
-                let new = self.call(f, v.clone(), vec![op(v, "FUN_APP", vec![m2.clone(), k.clone()])])?;
-                let path = op(Ty::Tup(vec![k.ty.clone()]), "TUPLE", vec![k]);
-                let body = op(t.clone(), REPLACE, vec![m2, path, new]);
+                let new = self.call(f, v.clone(), vec![op(v, Op::Apply, vec![m2.clone(), k.clone()])])?;
+                let path = op(Ty::Tup(vec![k.ty.clone()]), Op::Tuple, vec![k]);
+                let body = op(t.clone(), Op::Replace, vec![m2, path, new]);
                 Ok(mk(t, K::Let(vec![Def::value(n.into(), m)], body)))
             }
             ("matchVariant", [v, cases @ ..]) => {
@@ -326,7 +325,7 @@ impl Reader<'_> {
                 for c in cases.chunks(2) {
                     let tag = text(&c[0], "value")?;
                     if tag == "_" {
-                        let any = op(Ty::Set(Rc::new(Ty::Int)), "SET_ENUM", vec![]);
+                        let any = op(Ty::Set(Rc::new(Ty::Int)), Op::Set, vec![]);
                         other = Some(self.call(&c[1], t.clone(), vec![any])?);
                         break;
                     }
@@ -336,20 +335,20 @@ impl Reader<'_> {
                     };
                     let value = op(
                         vt.unwrap_or(Ty::Other("value".into())),
-                        "rapalache!Payload",
+                        Op::Payload,
                         vec![string(tag), x.clone()],
                     );
-                    let is = op(Ty::Str, "Variants!VariantTag", vec![x.clone()]);
-                    arms.push(op(Ty::Bool, "EQ", vec![is, string(tag)]));
+                    let is = op(Ty::Str, Op::VariantTag, vec![x.clone()]);
+                    arms.push(op(Ty::Bool, Op::Eq, vec![is, string(tag)]));
                     arms.push(self.call(&c[1], t.clone(), vec![value])?);
                 }
                 let body = match other {
                     Some(e) if arms.is_empty() => e,
                     Some(e) => {
                         arms.insert(0, e);
-                        op(t.clone(), "CASE_OTHER", arms)
+                        op(t.clone(), Op::CaseOther, arms)
                     }
-                    None => op(t.clone(), "CASE", arms),
+                    None => op(t.clone(), Op::Case, arms),
                 };
                 Ok(mk(t, K::Let(vec![Def::value(n.into(), v)], body)))
             }
@@ -363,57 +362,57 @@ impl Reader<'_> {
     /// An operator of the language whose arguments are all values.
     fn apply(&self, o: &str, t: Ty, mut a: Vec<E>) -> Res<E> {
         if o == "Tup" && a.is_empty() {
-            return Ok(op(t, "RECORD", vec![string("tag"), string(UNIT)]));
+            return Ok(op(t, Op::Record, vec![string("tag"), string(UNIT)]));
         }
         if let Some(tla) = same(o) {
             return Ok(op(if is_boolean(tla) { Ty::Bool } else { t }, tla, a));
         }
         let plus1 = |x: &E| match &x.k {
             K::Int(s) if s.parse::<i32>().is_ok() => int(s.parse::<i64>().unwrap() + 1),
-            _ => op(Ty::Int, "PLUS", vec![x.clone(), int(1)]),
+            _ => op(Ty::Int, Op::Arith(Arith::Plus), vec![x.clone(), int(1)]),
         };
-        let except = |o: &str, f: &E, k: E, v: &E| {
-            op(t.clone(), o, vec![f.clone(), op(Ty::Tup(vec![k.ty.clone()]), "TUPLE", vec![k]), v.clone()])
+        let except = |o: Op, f: &E, k: E, v: &E| {
+            op(t.clone(), o, vec![f.clone(), op(Ty::Tup(vec![k.ty.clone()]), Op::Tuple, vec![k]), v.clone()])
         };
         Ok(match (o, &a[..]) {
-            ("Tup", _) => op(t, "TUPLE", a),
-            ("contains", [s, x]) => op(Ty::Bool, "SET_IN", vec![x.clone(), s.clone()]),
+            ("Tup", _) => op(t, Op::Tuple, a),
+            ("contains", [s, x]) => op(Ty::Bool, Op::In, vec![x.clone(), s.clone()]),
             ("assign", [x, v]) => {
-                op(Ty::Bool, "Apalache!:=", vec![op(x.ty.clone(), "PRIME", vec![x.clone()]), v.clone()])
+                op(Ty::Bool, Op::Assign, vec![op(x.ty.clone(), Op::Prime, vec![x.clone()]), v.clone()])
             }
-            ("assert", _) => op(Ty::Bool, ASSERT, a),
+            ("assert", _) => op(Ty::Bool, Op::Assert, a),
             ("q::debug", [_, x]) => x.clone(),
             ("chooseSome" | "getOnlyElement", [s]) => {
-                op(t.clone(), "CHOOSE3", vec![name(t, "some"), s.clone(), boolean(true)])
+                op(t.clone(), Op::Choose, vec![name(t, "some"), s.clone(), boolean(true)])
             }
-            ("nth", [s, i]) => op(t, "FUN_APP", vec![s.clone(), plus1(i)]),
-            ("replaceAt", [s, i, x]) => except(REPLACE, s, plus1(i), x),
-            ("slice", [s, i, j]) => op(t, SLICE, vec![s.clone(), plus1(i), j.clone()]),
-            ("with", [f, k, v]) => except("EXCEPT", f, k.clone(), v),
-            ("set", [f, k, v]) => except(REPLACE, f, k.clone(), v),
+            ("nth", [s, i]) => op(t, Op::Apply, vec![s.clone(), plus1(i)]),
+            ("replaceAt", [s, i, x]) => except(Op::Replace, s, plus1(i), x),
+            ("slice", [s, i, j]) => op(t, Op::Slice, vec![s.clone(), plus1(i), j.clone()]),
+            ("with", [f, k, v]) => except(Op::Except, f, k.clone(), v),
+            ("set", [f, k, v]) => except(Op::Replace, f, k.clone(), v),
             ("indices", [s]) => {
                 let i = name(Ty::Int, "index");
-                let dom = op(t.clone(), "DOMAIN", vec![s.clone()]);
-                op(t, "SET_MAP", vec![op(Ty::Int, "MINUS", vec![i.clone(), int(1)]), i, dom])
+                let dom = op(t.clone(), Op::Domain, vec![s.clone()]);
+                op(t, Op::Map, vec![op(Ty::Int, Op::Arith(Arith::Minus), vec![i.clone(), int(1)]), i, dom])
             }
             ("range", [lo, hi]) => {
                 // MkSeq(hi - lo, LAMBDA i: lo + i - 1)
                 let i = name(Ty::Int, "index");
-                let x = op(Ty::Int, "MINUS", vec![op(Ty::Int, "PLUS", vec![lo.clone(), i]), int(1)]);
+                let x = op(Ty::Int, Op::Arith(Arith::Minus), vec![op(Ty::Int, Op::Arith(Arith::Plus), vec![lo.clone(), i]), int(1)]);
                 let oper = Ty::Oper(vec![Ty::Int], Rc::new(Ty::Int));
                 let f = mk(oper.clone(), K::Let(vec![def("at", oper.clone(), vec![("index".into(), 0)], x)], name(oper, "at")));
-                let n = op(Ty::Int, "MINUS", vec![hi.clone(), lo.clone()]);
+                let n = op(Ty::Int, Op::Arith(Arith::Minus), vec![hi.clone(), lo.clone()]);
                 // Quint does not say what it is if hi < lo.
-                op(t.clone(), RANGE, vec![op(Ty::Bool, "LE", vec![lo.clone(), hi.clone()]), op(t, "Apalache!MkSeq", vec![n, f])])
+                op(t.clone(), Op::Range, vec![op(Ty::Bool, Op::Compare(Compare::Le), vec![lo.clone(), hi.clone()]), op(t, Op::MkSeq, vec![n, f])])
             }
             ("Map", _) => {
                 let pairs = match &t {
                     Ty::Fun(k, v) => Ty::Set(Rc::new(Ty::Tup(vec![(**k).clone(), (**v).clone()]))),
                     _ => Ty::Other("pairs".into()),
                 };
-                op(t, "Apalache!SetAsFun", vec![op(pairs, "SET_ENUM", std::mem::take(&mut a))])
+                op(t, Op::SetAsFun, vec![op(pairs, Op::Set, std::mem::take(&mut a))])
             }
-            ("put", [m, k, v]) => op(t, "rapalache!Put", vec![m.clone(), k.clone(), v.clone()]),
+            ("put", [m, k, v]) => op(t, Op::Put, vec![m.clone(), k.clone(), v.clone()]),
             _ => return unsupported(format!("the Quint operator {o}")),
         })
     }
@@ -624,7 +623,7 @@ pub fn module(j: &J) -> Res<Module> {
             "def" => out.defs.push(match read(d) {
                 Ok(x) => x,
                 // Only a definition that is used has to be readable.
-                Err(e) => Def::value(text(d, "name")?.into(), op(Ty::Bool, UNREADABLE, vec![string(&e.to_string())])),
+                Err(e) => Def::value(text(d, "name")?.into(), op(Ty::Bool, Op::Unreadable, vec![string(&e.to_string())])),
             }),
             "assume" => {
                 choices.value(&d["assumption"], &choices.top)?;

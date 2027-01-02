@@ -5,7 +5,7 @@ use super::*;
 impl Engine {
     /// Is `i` a position in a sequence of `n` elements? Positions start at 0 here.
     pub(super) fn below(&self, i: usize, n: &Int) -> Bool {
-        self.compare("LT", &Int::from_u64(i as u64), n)
+        self.compare(Compare::Lt, &Int::from_u64(i as u64), n)
     }
 
     pub(super) fn tag(&mut self, s: &str) -> Int {
@@ -190,7 +190,7 @@ impl Engine {
             *y = self.either(&end, x, *y)?;
         }
         xs.push(x);
-        let n = self.arith("PLUS", &n, &Int::from_i64(1))?;
+        let n = self.arith(Arith::Plus, &n, &Int::from_i64(1))?;
         Ok(self.add_seq(xs, n))
     }
 
@@ -209,7 +209,7 @@ impl Engine {
             }
             out.push(self.pick_known(gs, cs)?);
         }
-        let n = self.arith("PLUS", &m, &n)?;
+        let n = self.arith(Arith::Plus, &m, &n)?;
         Ok(self.add_seq(out, n))
     }
 
@@ -227,10 +227,10 @@ impl Engine {
     pub(super) fn slice(&mut self, s: Id, from: &Int, to: &Int) -> Res<Id> {
         let (xs, n) = self.sequence(s)?;
         let zero = Int::from_i64(0);
-        let from = ite_int(&self.compare("LT", from, &zero), &zero, from);
-        let to = ite_int(&self.compare("LT", &n, to), &n, to);
-        let len = self.arith("MINUS", &to, &from)?;
-        let len = ite_int(&self.compare("LT", &len, &zero), &zero, &len);
+        let from = ite_int(&self.compare(Compare::Lt, from, &zero), &zero, from);
+        let to = ite_int(&self.compare(Compare::Lt, &n, to), &n, to);
+        let len = self.arith(Arith::Minus, &to, &from)?;
+        let len = ite_int(&self.compare(Compare::Lt, &len, &zero), &zero, &len);
         let mut out = vec![];
         for p in 0..xs.len() {
             let gs = (p..xs.len()).map(|q| eq_int(&from, &Int::from_u64((q - p) as u64))).collect();
@@ -280,7 +280,7 @@ impl Engine {
                 self.member(k, own)
             }
             (V::Seq(_, n), V::I(i)) => {
-                Ok(and([self.compare("GE", &i, &Int::from_i64(1)), self.compare("LE", &i, &n)]))
+                Ok(and([self.compare(Compare::Ge, &i, &Int::from_i64(1)), self.compare(Compare::Le, &i, &n)]))
             }
             _ => input(format!("{} has no such place", self.kind(f))),
         }

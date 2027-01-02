@@ -2,7 +2,7 @@
 //! its next value exactly once. This is the job of `tla-assignments` in Apalache.
 
 use crate::ir::*;
-use crate::prep::{has_assert, mentions, ANY};
+use crate::prep::{has_assert, mentions};
 use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
 
@@ -59,7 +59,7 @@ pub fn transitions(action: &E, vars: &[Rc<str>], what: &str) -> Res<Vec<T>> {
 
 fn primed(e: &E) -> Option<&Rc<str>> {
     match e.as_op() {
-        Some(("PRIME", [x])) => x.as_name(),
+        Some((Op::Prime, [x])) => x.as_name(),
         _ => None,
     }
 }
@@ -68,9 +68,9 @@ fn primed(e: &E) -> Option<&Rc<str>> {
 fn candidate<'e>(e: &'e E, done: &Vars) -> Option<(&'e Rc<str>, &'e E, bool)> {
     let (o, a) = e.as_op()?;
     match (o, a) {
-        ("EQ" | "Apalache!:=" | "SET_IN", [l, r]) => {
+        (Op::Eq | Op::Assign | Op::In, [l, r]) => {
             let v = primed(l)?;
-            (!done.contains(v)).then_some((v, r, o == "SET_IN"))
+            (!done.contains(v)).then_some((v, r, o == Op::In))
         }
         _ => None,
     }
@@ -82,13 +82,13 @@ fn assigns(e: &E, done: &Vars) -> bool {
         return true;
     }
     match &e.k {
-        K::Op(o, a) => match &**o {
-            "AND" | "OR" | ANY => a.iter().any(|x| assigns(x, done)),
-            "IMPLIES" => assigns(&a[1], done),
-            "IF_THEN_ELSE" => assigns(&a[1], done) || assigns(&a[2], done),
-            "CASE" => a.chunks(2).any(|p| assigns(&p[1], done)),
-            "CASE_OTHER" => assigns(&a[0], done) || a[1..].chunks(2).any(|p| assigns(&p[1], done)),
-            "EXISTS3" => assigns(&a[2], done),
+        K::Op(o, a) => match o {
+            Op::And | Op::Or | Op::Any => a.iter().any(|x| assigns(x, done)),
+            Op::Implies => assigns(&a[1], done),
+            Op::If => assigns(&a[1], done) || assigns(&a[2], done),
+            Op::Case => a.chunks(2).any(|p| assigns(&p[1], done)),
+            Op::CaseOther => assigns(&a[0], done) || a[1..].chunks(2).any(|p| assigns(&p[1], done)),
+            Op::Exists => assigns(&a[2], done),
             _ => false,
         },
         K::Let(_, b) => assigns(b, done),
@@ -99,7 +99,7 @@ fn assigns(e: &E, done: &Vars) -> bool {
 /// The first primed variable in `e` without a next value.
 fn missing(e: &Ex, done: &Vars) -> Option<Rc<str>> {
     match &e.k {
-        K::Op(o, a) if &**o == "PRIME" => a[0].as_name().filter(|n| !done.contains(*n)).cloned(),
+        K::Op(o, a) if *o == Op::Prime => a[0].as_name().filter(|n| !done.contains(*n)).cloned(),
         K::Op(_, a) => a.iter().find_map(|x| missing(x, done)),
         K::Let(ds, b) => missing(b, done).or_else(|| ds.iter().find_map(|d| missing(&d.body, done))),
         _ => None,
@@ -113,10 +113,10 @@ fn ready(e: &E, done: &Vars) -> R<()> {
 }
 
 fn not(e: &E) -> E {
-    op(Ty::Bool, "NOT", vec![e.clone()])
+    op(Ty::Bool, Op::Not, vec![e.clone()])
 }
 fn and(a: Vec<E>) -> E {
-    op(Ty::Bool, "AND", a)
+    op(Ty::Bool, Op::And, a)
 }
 
 fn split(e: &E, done: &Vars, all: &Vars) -> R<Vec<(T, Vars)>> {
@@ -145,28 +145,28 @@ fn split(e: &E, done: &Vars, all: &Vars) -> R<Vec<(T, Vars)>> {
         K::Let(ds, b) => {
             Ok(split(b, done, all)?.into_iter().map(|(t, d)| (T::Let(ds.clone(), Box::new(t)), d)).collect())
         }
-        K::Op(o, a) => match &**o {
-            "AND" => {
+        K::Op(o, a) => match o {
+            Op::And => {
                 let mut items = vec![];
                 flatten(e, &mut items);
                 conjunction(vec![], items, done, all)
             }
-            "OR" | ANY => alternatives(a.clone()),
+            Op::Or | Op::Any => alternatives(a.clone()),
             // With its condition, so that f[x] in b does not matter if a rules it out
-            "IMPLIES" => alternatives(vec![not(&a[0]), and(a.clone())]),
-            "IF_THEN_ELSE" => {
+            Op::Implies => alternatives(vec![not(&a[0]), and(a.clone())]),
+            Op::If => {
                 alternatives(vec![and(vec![a[0].clone(), a[1].clone()]), and(vec![not(&a[0]), a[2].clone()])])
             }
             // Without a guard that holds, the action is not possible, as in Apalache.
-            "CASE" => alternatives(a.chunks(2).map(|p| and(vec![p[0].clone(), one_arm(a), p[1].clone()])).collect()),
-            "CASE_OTHER" => {
+            Op::Case => alternatives(a.chunks(2).map(|p| and(vec![p[0].clone(), one_arm(a), p[1].clone()])).collect()),
+            Op::CaseOther => {
                 let mut es: Vec<E> = a[1..].chunks(2).map(|p| and(vec![p[0].clone(), one_arm(&a[1..]), p[1].clone()])).collect();
                 let mut other: Vec<E> = a[1..].chunks(2).map(|p| not(&p[0])).collect();
                 other.push(a[0].clone());
                 es.push(and(other));
                 alternatives(es)
             }
-            "EXISTS3" => {
+            Op::Exists => {
                 ready(&a[1], done)?;
                 let x = a[0].as_name().expect("the preprocessor makes each bound variable a name");
                 let inner = split(&a[2], done, all)?;
@@ -180,7 +180,7 @@ fn split(e: &E, done: &Vars, all: &Vars) -> R<Vec<(T, Vars)>> {
 
 /// A condition about one state: is one of these transitions possible there? This is ENABLED of TLA+.
 pub fn possible(ts: &[T]) -> E {
-    op(Ty::Bool, "OR", ts.iter().map(|t| possible_then(&[t])).collect())
+    op(Ty::Bool, Op::Or, ts.iter().map(|t| possible_then(&[t])).collect())
 }
 
 /// Are these parts of a transition possible, one after the other? The next value of x gets a name of its own.
@@ -194,7 +194,7 @@ fn possible_then(ts: &[&T]) -> E {
         if nonempty(s) && !mentions(&body, &HashSet::from([x.clone()])) {
             return body;
         }
-        op(Ty::Bool, "EXISTS3", vec![name(ty, x), name_next(s), body])
+        op(Ty::Bool, Op::Exists, vec![name(ty, x), name_next(s), body])
     };
     match t {
         T::Cond(e) => and(vec![name_next(e), then(&[])]),
@@ -227,13 +227,13 @@ fn let_used(ds: Vec<Rc<Def>>, body: E) -> E {
 fn nonempty(s: &E) -> bool {
     match &s.k {
         K::IntSet | K::NatSet => true,
-        K::Op(o, a) => match &**o {
-            "SET_POWERSET" => true,
-            "constant" => nonempty(&a[0]),
-            "FUN_SET" => nonempty(&a[1]),
-            "SET_ENUM" => !a.is_empty(),
-            "SET_UNION2" => a.iter().any(nonempty),
-            "INT_RANGE" => matches!((&a[0].k, &a[1].k), (K::Int(a), K::Int(b)) if matches!((a.parse::<i64>(), b.parse()), (Ok(a), Ok(b)) if a <= b)),
+        K::Op(o, a) => match o {
+            Op::Powerset => true,
+            Op::Constant => nonempty(&a[0]),
+            Op::FunSet => nonempty(&a[1]),
+            Op::Set => !a.is_empty(),
+            Op::Union => a.iter().any(nonempty),
+            Op::Interval => matches!((&a[0].k, &a[1].k), (K::Int(a), K::Int(b)) if matches!((a.parse::<i64>(), b.parse()), (Ok(a), Ok(b)) if a <= b)),
             _ => false,
         },
         _ => false,
@@ -250,7 +250,7 @@ fn name_next(e: &E) -> E {
         return name(e.ty.clone(), &next_name(n));
     }
     match &e.k {
-        K::Op(o, a) => mk(e.ty.clone(), K::Op(o.clone(), a.iter().map(name_next).collect())),
+        K::Op(o, a) => mk(e.ty.clone(), K::Op(*o, a.iter().map(name_next).collect())),
         K::Let(ds, b) => {
             let ds = ds.iter().map(|d| Rc::new(Def { body: name_next(&d.body), ..(**d).clone() })).collect();
             mk(e.ty.clone(), K::Let(ds, name_next(b)))
@@ -259,10 +259,8 @@ fn name_next(e: &E) -> E {
     }
 }
 
-/// Always true. It has the guards of the CASE of an action, and says where TLA+ does not specify which of its arms is taken.
-pub const ONE_ARM: &str = "rapalache!OneArm";
 fn one_arm(arms: &[E]) -> E {
-    op(Ty::Bool, ONE_ARM, arms.chunks(2).map(|p| p[0].clone()).collect())
+    op(Ty::Bool, Op::OneArm, arms.chunks(2).map(|p| p[0].clone()).collect())
 }
 
 fn limit(n: usize) -> R<()> {
@@ -274,7 +272,7 @@ fn limit(n: usize) -> R<()> {
 
 fn flatten(e: &E, out: &mut Vec<E>) {
     match e.as_op() {
-        Some(("AND", a)) => a.iter().for_each(|x| flatten(x, out)),
+        Some((Op::And, a)) => a.iter().for_each(|x| flatten(x, out)),
         _ => out.push(e.clone()),
     }
 }

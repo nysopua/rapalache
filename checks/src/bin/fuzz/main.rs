@@ -440,10 +440,13 @@ fn main() {
     let _ = std::fs::remove_dir_all(dir);
     let (kinds, differences) = counts.into_inner().unwrap();
     // If nearly all are refused, no difference says nothing.
-    let useless = |k: &str| !k.starts_with("refused, as it has to be") && ["refused", "a mistake to Quint", "too large", "timeout", "unknown"].iter().any(|u| k.starts_with(u));
+    let useless = |k: &str| !k.starts_with("refused, as it has to be") && ["refused", "a mistake to Quint", modules::ADDED_VARIABLE, "too large", "timeout", "unknown"].iter().any(|u| k.starts_with(u));
     let all: usize = kinds.values().sum();
     let refused: usize = kinds.iter().filter(|k| useless(k.0)).map(|k| k.1).sum();
     let few = (o.quint.is_some() || o.modules.is_some()) && refused * 4 > all * 3;
+    // With the right code, both are about 1 in 50.
+    let odd = [modules::QUINT_REFUSES, modules::ADDED_VARIABLE].into_iter().find(|k| kinds.get(*k).is_some_and(|n| n * 5 > all));
+    let odd = odd.filter(|_| o.modules.is_some());
     // Without a reason that the search knows, some caution is fine. More of it would hide lost answers.
     let careful: usize = kinds.iter().filter(|k| k.0.starts_with("refused for no reason")).map(|k| k.1).sum();
     let careful = if careful * 50 > all + 100 { careful } else { 0 };
@@ -455,6 +458,9 @@ fn main() {
     if few {
         println!("more than three quarters of them say nothing about rapalache");
     }
+    if let Some(k) = odd {
+        println!("more than a fifth of them are {k}, and that is rare without a mistake of rapalache");
+    }
     if careful > 0 {
         println!("{careful} are refused for no reason");
     }
@@ -462,5 +468,5 @@ fn main() {
         println!("only {same} of {} have the same answer from Apalache", o.count);
     }
     // 1 says that the differences are all that is wrong.
-    exit(if few || careful > 0 || alone { 3 } else { (differences > 0) as i32 });
+    exit(if few || odd.is_some() || careful > 0 || alone { 3 } else { (differences > 0) as i32 });
 }

@@ -25,20 +25,20 @@ const MAX_EXPONENT: i128 = 4096;
 const MAX_EXPONENTS: i128 = 300;
 
 impl Engine {
-    pub(super) fn compare(&self, o: &str, a: &Int, b: &Int) -> Bool {
+    pub(super) fn compare(&self, o: Compare, a: &Int, b: &Int) -> Bool {
         if let (Some(x), Some(y)) = (literal(a), literal(b)) {
             return t(match o {
-                "LT" => x < y,
-                "LE" => x <= y,
-                "GT" => x > y,
-                _ => x >= y,
+                Compare::Lt => x < y,
+                Compare::Le => x <= y,
+                Compare::Gt => x > y,
+                Compare::Ge => x >= y,
             });
         }
         let r = match o {
-            "LT" => a.lt(b),
-            "LE" => a.le(b),
-            "GT" => a.gt(b),
-            _ => a.ge(b),
+            Compare::Lt => a.lt(b),
+            Compare::Le => a.le(b),
+            Compare::Gt => a.gt(b),
+            Compare::Ge => a.ge(b),
         };
         if a.kind() == AstKind::Numeral && b.kind() == AstKind::Numeral { r.simplify() } else { r }
     }
@@ -59,14 +59,14 @@ impl Engine {
         let zero = Int::from_i64(0);
         let not_zero = literal(a).is_some_and(|a| a != 0) || (!self.is_unlimited(a) && matches!(self.limits(a), Some((Some(low), _)) if low > 0));
         let none = if not_zero { t(false) } else { and([eq_int(a, &zero), eq_int(b, &zero)]) };
-        let unspecified = or([self.compare("LT", b, &zero), none]);
+        let unspecified = or([self.compare(Compare::Lt, b, &zero), none]);
         self.guess(unspecified.clone());
         let any = FuncDecl::new("power", &[&Sort::int(), &Sort::int()], &Sort::int()).apply(&[a, b]).as_int().expect("an integer");
         let mut cases = vec![];
         let mut power = Int::from_i64(1);
         for k in 0..=to {
             if k > 0 {
-                power = self.arith("MULT", &power, a)?;
+                power = self.arith(Arith::Mult, &power, a)?;
             }
             if k >= first {
                 cases.push((eq_int(b, &Int::from_i128(k)), power.clone()));
@@ -86,38 +86,35 @@ impl Engine {
         Ok(ite_int(&unspecified, &any, &r))
     }
 
-    pub(super) fn arith(&mut self, o: &str, a: &Int, b: &Int) -> Res<Int> {
+    pub(super) fn arith(&mut self, o: Arith, a: &Int, b: &Int) -> Res<Int> {
         if let (Some(x), Some(y)) = (literal(a), literal(b)) {
             // `div_euclid` is the division of SMT-LIB, which Apalache uses as well.
             let r = match o {
-                "PLUS" => x.checked_add(y),
-                "MINUS" => x.checked_sub(y),
-                "MULT" => x.checked_mul(y),
+                Arith::Plus => x.checked_add(y),
+                Arith::Minus => x.checked_sub(y),
+                Arith::Mult => x.checked_mul(y),
                 // Z3 takes any result, but always the same one.
-                "DIV" | "MOD" if y == 0 => None,
-                "DIV" => x.checked_div_euclid(y),
-                "MOD" => x.checked_rem_euclid(y),
-                _ if x == 0 && y == 0 => None,
-                _ => u32::try_from(y).ok().and_then(|y| x.checked_pow(y)),
+                Arith::Div | Arith::Mod if y == 0 => None,
+                Arith::Div => x.checked_div_euclid(y),
+                Arith::Mod => x.checked_rem_euclid(y),
+                Arith::Pow if x == 0 && y == 0 => None,
+                Arith::Pow => u32::try_from(y).ok().and_then(|y| x.checked_pow(y)),
             };
             if let Some(r) = r {
                 return Ok(Int::from_i128(r));
             }
         }
-        if o == "POW" {
-            return self.power(a, b);
-        }
-        if matches!(o, "DIV" | "MOD") {
+        if matches!(o, Arith::Div | Arith::Mod) {
             self.guess(eq_int(b, &Int::from_i64(0)));
         }
         let big = a.kind() == AstKind::Numeral && b.kind() == AstKind::Numeral;
         let r = match o {
-            "PLUS" => Int::add(&[a, b]),
-            "MINUS" => Int::sub(&[a, b]),
-            "MULT" => Int::mul(&[a, b]),
-            "DIV" => a.div(b),
-            "MOD" => a.modulo(b),
-            _ => unreachable!("not an operator of arithmetic: {o}"),
+            Arith::Plus => Int::add(&[a, b]),
+            Arith::Minus => Int::sub(&[a, b]),
+            Arith::Mult => Int::mul(&[a, b]),
+            Arith::Div => a.div(b),
+            Arith::Mod => a.modulo(b),
+            Arith::Pow => return self.power(a, b),
         };
         // Z3 computes with literals of any size.
         Ok(if big { r.simplify() } else { r })
@@ -216,7 +213,7 @@ impl Engine {
 
     /// The numbers from `a` to `b`, each with the condition that it is one of them.
     pub(super) fn interval(&mut self, a: &Int, b: &Int) -> Res<Vec<(Id, Bool)>> {
-        let some = self.compare("LE", a, b);
+        let some = self.compare(Compare::Le, a, b);
         let unlimited = self.is_unlimited(a) || self.is_unlimited(b);
         let (Some(from), Some(to)) = (self.limits(a), self.limits(b)) else {
             self.note(Doubt::unreal(some));
@@ -226,8 +223,8 @@ impl Engine {
             return unsupported("the elements of a..b, if nothing limits the values of a and b");
         };
         if unlimited {
-            let less = self.compare("LT", a, &Int::from_i128(from));
-            let more = self.compare("GT", b, &Int::from_i128(to));
+            let less = self.compare(Compare::Lt, a, &Int::from_i128(from));
+            let more = self.compare(Compare::Gt, b, &Int::from_i128(to));
             self.note(Doubt::unreal(and([some, or([less, more])])));
         }
         if from > to {
@@ -237,7 +234,7 @@ impl Engine {
         let mut r = vec![];
         for i in from..=to {
             let i = Int::from_i128(i);
-            let g = and([self.compare("LE", a, &i), self.compare("LE", &i, b)]);
+            let g = and([self.compare(Compare::Le, a, &i), self.compare(Compare::Le, &i, b)]);
             if g.as_bool() != Some(false) {
                 r.push((self.add(V::I(i)), g));
             }

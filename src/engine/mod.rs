@@ -21,8 +21,7 @@ mod unspecified;
 
 use crate::checker::Value;
 use crate::ir::*;
-use crate::prep::{has_assert, has_gen, mentions, ANY, ASSERT, FOLD_RIGHT, GEN, QUOTIENT, RANGE, REMAINDER, REPLACE, SLICE, TAIL};
-use crate::trans::ONE_ARM;
+use crate::prep::{has_assert, has_gen, mentions};
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;

@@ -97,13 +97,13 @@ impl Engine {
                 return Ok(self.add_set([(f, t(true)), (u, t(true))]));
             }
             K::Let(ds, b) => return self.lazy(b, &bind_defs(env, ds)),
-            K::Op(o, a) => (&**o, &a[..]),
+            K::Op(o, a) => (*o, &a[..]),
         };
         if let Some(s) = self.set_operator(o, a, env)? {
             return Ok(s);
         }
         Ok(match (o, a) {
-            ("constant", [x]) => {
+            (Op::Constant, [x]) => {
                 let key = Rc::as_ptr(e);
                 let known = match self.constants.get(&key) {
                     Some((_, known)) => known.clone(),
@@ -115,7 +115,7 @@ impl Engine {
                 };
                 self.take(known)
             }
-            ("PRIME", [x]) => {
+            (Op::Prime, [x]) => {
                 let n = x.as_name().expect("the preprocessor moves primes to the variables");
                 if let Some(v) = self.vague_next.get(n).cloned() {
                     self.note(v);
@@ -125,22 +125,22 @@ impl Engine {
                     None => return input(format!("{n}' has no value here")),
                 }
             }
-            ("PLUS" | "MINUS" | "MULT" | "DIV" | "MOD" | "POW", [x, y]) => {
+            (Op::Arith(o), [x, y]) => {
                 let (x, y) = (self.integer(x, env)?, self.integer(y, env)?);
                 let r = self.arith(o, &x, &y)?;
                 self.add(V::I(r))
             }
-            (QUOTIENT | REMAINDER, [x, y]) => {
+            (Op::Quotient | Op::Remainder, [x, y]) => {
                 let (x, y) = (self.integer(x, env)?, self.integer(y, env)?);
-                let r = self.divide(o == QUOTIENT, &x, &y, |e| [&a[0], &a[1]].iter().any(|x| is_steady(x, env, &e.consts)))?;
+                let r = self.divide(o == Op::Quotient, &x, &y, |e| [&a[0], &a[1]].iter().any(|x| is_steady(x, env, &e.consts)))?;
                 self.add(V::I(r))
             }
-            ("UNARY_MINUS", [x]) => {
+            (Op::Negate, [x]) => {
                 let x = self.integer(x, env)?;
-                let r = self.arith("MINUS", &Int::from_i64(0), &x)?;
+                let r = self.arith(Arith::Minus, &Int::from_i64(0), &x)?;
                 self.add(V::I(r))
             }
-            ("IF_THEN_ELSE", [c, x, y]) if e.ty != Ty::Bool => {
+            (Op::If, [c, x, y]) if e.ty != Ty::Bool => {
                 let c = self.holds(c, env, false, false)?;
                 match c.as_bool() {
                     Some(true) => return self.lazy(x, env),
@@ -151,9 +151,9 @@ impl Engine {
                 let y = self.under(&not(&c), |e| e.lazy(y, env))?;
                 self.merge(&[c.clone(), not(&c)], &[x, y])?
             }
-            ("CASE" | "CASE_OTHER", _) if e.ty != Ty::Bool => {
+            (Op::Case | Op::CaseOther, _) if e.ty != Ty::Bool => {
                 // As in Apalache: the first arm whose guard holds, or else OTHER, or else the last arm.
-                let (arms, other) = if o == "CASE" { (a, None) } else { (&a[1..], Some(&a[0])) };
+                let (arms, other) = if o == Op::Case { (a, None) } else { (&a[1..], Some(&a[0])) };
                 let n = arms.len() / 2;
                 self.arms(&arms.chunks(2).map(|p| p[0].clone()).collect::<Vec<_>>(), other.is_some(), env)?;
                 let (mut gs, mut cs) = (vec![], vec![]);
@@ -178,7 +178,7 @@ impl Engine {
                 }
                 self.merge(&gs, &cs)?
             }
-            ("TUPLE", _) => {
+            (Op::Tuple, _) => {
                 let xs = a.iter().map(|x| self.eval(x, env)).collect::<Res<Vec<_>>>()?;
                 if matches!(e.ty, Ty::Seq(_)) {
                     let n = Int::from_u64(xs.len() as u64);
@@ -189,14 +189,14 @@ impl Engine {
                 }
                 self.add(V::Tup(xs))
             }
-            ("RECORD", _) => {
+            (Op::Record, _) => {
                 let mut fs = vec![];
                 for p in a.chunks(2) {
                     fs.push((literal_name(&p[0])?.into(), self.eval(&p[1], env)?));
                 }
                 self.record(fs)
             }
-            ("FUN_APP", [f, i]) => {
+            (Op::Apply, [f, i]) => {
                 let f = self.eval(f, env)?;
                 if matches!(self.cell(f), V::Tup(_) | V::Rec(_)) {
                     return self.part(f, i);
@@ -204,7 +204,7 @@ impl Engine {
                 let i = self.eval(i, env)?;
                 self.apply(f, i, &e.ty)?
             }
-            ("DOMAIN", [f]) => {
+            (Op::Domain, [f]) => {
                 let f = self.eval(f, env)?;
                 let ids: Vec<Id> = match self.cell(f).clone() {
                     V::Fun(ps) => return Ok(self.add_set(ps.into_iter().map(|p| (p.0, p.2)))),
@@ -218,13 +218,13 @@ impl Engine {
                 };
                 self.add_set(ids.into_iter().map(|i| (i, t(true))))
             }
-            ("EXCEPT" | REPLACE, _) => {
+            (Op::Except | Op::Replace, _) => {
                 let mut f = self.eval(&a[0], env)?;
                 for p in a[1..].chunks(2) {
-                    let Some(("TUPLE", path)) = p[0].as_op() else { return unsupported("this form of EXCEPT") };
+                    let Some((Op::Tuple, path)) = p[0].as_op() else { return unsupported("this form of EXCEPT") };
                     let (v, doubt) = self.watch(|e| e.eval(&p[1], env))?.apart();
                     // Outside of the domain, EXCEPT changes nothing. So in [f EXCEPT ![k] = f[k] + 1], f[k] matters only inside.
-                    if o == REPLACE {
+                    if o == Op::Replace {
                         // For Quint, it is a mistake to change what is not there.
                         let k = self.eval(&path[0], env)?;
                         let inside = self.has_place(f, k)?;
@@ -240,7 +240,7 @@ impl Engine {
                 }
                 f
             }
-            ("FUN_CTOR", _) => {
+            (Op::FunCtor, _) => {
                 let mut ps = vec![];
                 let names: Vec<Rc<str>> = a[1..].chunks(2).map(|p| p[0].as_name().unwrap().clone()).collect();
                 self.product(&a[1..], env, &mut |this, env, g| {
@@ -251,11 +251,11 @@ impl Engine {
                 })?;
                 self.function(ps)?
             }
-            ("Apalache!SetAsFun", [s]) => {
+            (Op::SetAsFun, [s]) => {
                 let s = self.eval(s, env)?;
                 self.set_as_fun(s)?
             }
-            ("rapalache!Put", [m, k, v]) => {
+            (Op::Put, [m, k, v]) => {
                 let (m, k, v) = (self.eval(m, env)?, self.eval(k, env)?, self.eval(v, env)?);
                 let V::Fun(ps) = self.cell(m).clone() else { return input("put needs a map") };
                 let mut out = vec![(k, v, t(true))];
@@ -269,50 +269,50 @@ impl Engine {
                 self.add(V::Fun(out))
             }
             // Apalache takes the number of cells for the capacity. The length itself is as good: nothing else is in the sequence.
-            ("Sequences!Len" | "ApalacheInternal!__ApalacheSeqCapacity", [s]) => {
+            (Op::Len | Op::Capacity, [s]) => {
                 let s = self.eval(s, env)?;
                 let n = self.sequence(s)?.1;
                 self.add(V::I(n))
             }
-            ("Sequences!Append", [s, x]) => {
+            (Op::Append, [s, x]) => {
                 let (s, x) = (self.eval(s, env)?, self.eval(x, env)?);
                 self.append(s, x)?
             }
-            ("Sequences!Concat", [x, y]) => {
+            (Op::Concat, [x, y]) => {
                 let (x, y) = (self.eval(x, env)?, self.eval(y, env)?);
                 self.concat(x, y)?
             }
-            ("Sequences!Head", [s]) => {
+            (Op::Head, [s]) => {
                 let (s, one) = (self.eval(s, env)?, self.int(1));
                 self.apply(s, one, &e.ty)?
             }
-            ("Sequences!Tail" | TAIL, [s]) => {
+            (Op::Tail | Op::Rest, [s]) => {
                 let s = self.eval(s, env)?;
                 let n = self.sequence(s)?.1;
                 let empty = eq_int(&n, &Int::from_i64(0));
-                if o == TAIL { self.note(Doubt::missing(empty)) } else { self.guess(empty) }
+                if o == Op::Rest { self.note(Doubt::missing(empty)) } else { self.guess(empty) }
                 self.slice(s, &Int::from_i64(1), &n)?
             }
-            (RANGE, [fine, s]) => {
+            (Op::Range, [fine, s]) => {
                 let fine = self.holds(fine, env, false, false)?;
                 self.note(Doubt::missing(not(&fine)));
                 self.eval(s, env)?
             }
-            ("Sequences!SubSeq" | SLICE, [s, x, y]) => {
+            (Op::SubSeq | Op::Slice, [s, x, y]) => {
                 let (s, x, y) = (self.eval(s, env)?, self.integer(x, env)?, self.integer(y, env)?);
-                let x = self.arith("MINUS", &x, &Int::from_i64(1))?;
+                let x = self.arith(Arith::Minus, &x, &Int::from_i64(1))?;
                 let n = self.sequence(s)?.1;
-                let outside = or([self.compare("LT", &x, &Int::from_i64(0)), self.compare("GT", &y, &n)]);
-                if o == SLICE {
-                    let reversed = self.compare("GT", &x, &y);
+                let outside = or([self.compare(Compare::Lt, &x, &Int::from_i64(0)), self.compare(Compare::Gt, &y, &n)]);
+                if o == Op::Slice {
+                    let reversed = self.compare(Compare::Gt, &x, &y);
                     self.note(Doubt::missing(or([reversed, outside])));
                 } else {
-                    let some = self.compare("LT", &x, &y);
+                    let some = self.compare(Compare::Lt, &x, &y);
                     self.guess(and([some, outside]));
                 }
                 self.slice(s, &x, &y)?
             }
-            ("Sequences!SelectSeq", [x, p, s]) => {
+            (Op::Select, [x, p, s]) => {
                 let s = self.eval(s, env)?;
                 let (xs, n) = self.sequence(s)?;
                 let mut r = self.add(V::Seq(vec![], Int::from_i64(0)));
@@ -325,7 +325,7 @@ impl Engine {
                 }
                 r
             }
-            ("Apalache!MkSeq", [x, body, n]) => {
+            (Op::MkSeq, [x, body, n]) => {
                 let n = self.integer(n, env)?;
                 // The places after the end have elements as well, which do not matter.
                 let places = self.interval(&Int::from_i64(1), &n)?;
@@ -334,27 +334,31 @@ impl Engine {
                     xs.push(self.under(&g, |e| e.eval(body, &bind(env, x.as_name().unwrap(), i)))?);
                 }
                 let (zero, all) = (Int::from_i64(0), Int::from_u64(xs.len() as u64));
-                let n = ite_int(&self.compare("LT", &n, &zero), &zero, &n);
+                let n = ite_int(&self.compare(Compare::Lt, &n, &zero), &zero, &n);
                 // Only a number that TLA+ does not specify can be greater than its limits.
-                let n = ite_int(&self.compare("LT", &all, &n), &all, &n);
+                let n = ite_int(&self.compare(Compare::Lt, &all, &n), &all, &n);
                 self.add_seq(xs, n)
             }
-            ("Apalache!ApaFoldSet" | "Apalache!ApaFoldSeqLeft" | FOLD_RIGHT | "Apalache!Repeat", [acc, x, body, z, s]) => {
+            (Op::Fold(kind), [acc, x, body, z, s]) => {
                 let (mut r, s) = (self.eval(z, env)?, self.eval(s, env)?);
-                let mut steps: Vec<(Id, Bool)> = vec![];
-                if o == "Apalache!ApaFoldSet" {
-                    let es = self.elems(s)?;
-                    steps = self.once(es)?;
-                } else if o == "Apalache!Repeat" {
-                    let V::I(n) = self.cell(s).clone() else { return input("Repeat needs a number") };
-                    steps = self.interval(&Int::from_i64(1), &n)?;
-                } else {
-                    let (xs, n) = self.sequence(s)?;
-                    steps = xs.into_iter().enumerate().map(|(i, x)| (x, self.below(i, &n))).collect();
-                    if o == FOLD_RIGHT {
-                        steps.reverse();
+                let steps: Vec<(Id, Bool)> = match kind {
+                    Fold::Set => {
+                        let es = self.elems(s)?;
+                        self.once(es)?
                     }
-                }
+                    Fold::Repeat => {
+                        let V::I(n) = self.cell(s).clone() else { return input("Repeat needs a number") };
+                        self.interval(&Int::from_i64(1), &n)?
+                    }
+                    Fold::Left | Fold::Right => {
+                        let (xs, n) = self.sequence(s)?;
+                        let mut steps: Vec<_> = xs.into_iter().enumerate().map(|(i, x)| (x, self.below(i, &n))).collect();
+                        if kind == Fold::Right {
+                            steps.reverse();
+                        }
+                        steps
+                    }
+                };
                 for (y, g) in steps {
                     if g.as_bool() != Some(false) {
                         let env = bind(&bind(env, acc.as_name().unwrap(), r), x.as_name().unwrap(), y);
@@ -364,17 +368,17 @@ impl Engine {
                 }
                 r
             }
-            ("Variants!Variant", [tag, x]) => {
+            (Op::Variant, [tag, x]) => {
                 let n = literal_name(tag)?;
                 let (i, x) = (self.tag(n), self.eval(x, env)?);
                 self.add(V::Variant(i, vec![(n.into(), x)]))
             }
-            ("Variants!VariantTag", [v]) => {
+            (Op::VariantTag, [v]) => {
                 let v = self.eval(v, env)?;
                 let i = self.variant(v)?.0;
                 self.add(V::S(i))
             }
-            ("Variants!VariantGetUnsafe", [tag, v]) => {
+            (Op::VariantGetUnsafe, [tag, v]) => {
                 let v = self.eval(v, env)?;
                 let n = literal_name(tag)?;
                 // For another tag, the result is not specified.
@@ -388,7 +392,7 @@ impl Engine {
                 }
             }
             // The same, where a condition around it says that the variant has the tag.
-            ("rapalache!Payload", [tag, v]) => {
+            (Op::Payload, [tag, v]) => {
                 let v = self.eval(v, env)?;
                 let n = literal_name(tag)?;
                 match self.variant(v)?.1.iter().find(|x| *x.0 == *n) {
@@ -396,7 +400,7 @@ impl Engine {
                     None => self.default(&e.ty)?,
                 }
             }
-            ("Variants!VariantGetOrElse", [tag, v, d]) => {
+            (Op::VariantGetOrElse, [tag, v, d]) => {
                 let v = self.eval(v, env)?;
                 let n = literal_name(tag)?;
                 let (i, xs) = self.variant(v)?;
@@ -409,7 +413,7 @@ impl Engine {
                     None => d,
                 }
             }
-            ("Variants!VariantFilter", [tag, s]) => {
+            (Op::VariantFilter, [tag, s]) => {
                 let s = self.eval(s, env)?;
                 let n = literal_name(tag)?;
                 let mut es = vec![];
@@ -421,7 +425,7 @@ impl Engine {
                 }
                 self.add_set(es)
             }
-            ("FiniteSets!Cardinality", [s]) => {
+            (Op::Cardinality, [s]) => {
                 let s = self.eval(s, env)?;
                 let es = self.elems(s)?;
                 let mut n = 0;
@@ -440,7 +444,7 @@ impl Engine {
                 }
                 self.add(V::I(sum))
             }
-            (GEN, [n]) => {
+            (Op::Gen, [n]) => {
                 if self.budget.is_some() {
                     return unsupported("all choices of a step with Gen");
                 }
@@ -453,10 +457,10 @@ impl Engine {
                     _ => return input("Gen(n) needs a number"),
                 }
             }
-            ("CHOOSE3", _) | ("Apalache!Guess", _) => {
-                let o_is_choose = o == "CHOOSE3";
+            (Op::Choose, _) | (Op::Guess, _) => {
+                let o_is_choose = o == Op::Choose;
                 let set = if o_is_choose {
-                    let s = op(a[1].ty.clone(), "SET_FILTER", a.to_vec());
+                    let s = op(a[1].ty.clone(), Op::Filter, a.to_vec());
                     self.lazy(&s, env)?
                 } else {
                     self.eval(&a[0], env)?
@@ -488,6 +492,7 @@ impl Engine {
                 }
                 r
             }
+            (Op::Unknown, [n, ..]) => return unsupported(format!("the operator {}", literal_name(n)?)),
             _ if e.ty == Ty::Bool => {
                 let b = self.holds(e, env, false, false)?;
                 self.boolean(b)
