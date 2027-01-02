@@ -210,19 +210,6 @@ pub fn parse(text: &str) -> Res<Config> {
     }
 }
 
-/// The types of the places that use `n`
-fn uses<'a>(e: &'a Ex, n: &str, out: &mut Vec<&'a Ty>) {
-    match &e.k {
-        K::Name(m) if **m == *n => out.push(&e.ty),
-        K::Op(_, a) => a.iter().for_each(|x| uses(x, n, out)),
-        K::Let(ds, b) => {
-            ds.iter().for_each(|d| uses(&d.body, n, out));
-            uses(b, n, out);
-        }
-        _ => (),
-    }
-}
-
 impl Value {
     fn read(&self, n: &str, ty: &Ty) -> Res<E> {
         let k = match (self, ty) {
@@ -282,17 +269,12 @@ pub fn overrides(m: &mut Module) -> Res<()> {
         if old.is_some_and(|i| m.defs[i].params.len() != d.params.len()) || (constant.is_some() && !d.params.is_empty()) {
             return input(format!("{} and {n} do not have the same number of parameters", d.name));
         }
-        let fits = match (constant, old) {
-            (Some(ty), _) => ty == d.ty.result(),
-            (None, Some(_)) => {
-                let mut places = vec![];
-                m.defs.iter().filter(|x| x.name != n).map(|x| &x.body).chain(&m.assumes).for_each(|x| uses(x, &n, &mut places));
-                places.iter().all(|ty| d.ty.result().fits(ty.result()))
-            }
-            (None, None) => continue,
-        };
-        if !fits {
-            return input(format!("{} has a type that does not fit where {n} is used", d.name));
+        if constant.is_none() && old.is_none() {
+            continue;
+        }
+        // For a definition, `Prep` checks the type where N is used.
+        if constant.is_some_and(|ty| ty != d.ty.result()) {
+            return input(format!("{} has another type than {n}", d.name));
         }
         if mentions(&d.body, &HashSet::from([n.clone()])) {
             return input(format!("{} uses {n}, which it replaces", d.name));

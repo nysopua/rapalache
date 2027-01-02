@@ -44,14 +44,4 @@ pub const ALL: &[Mutant] = &[
         old: "Some(i) => m.defs[i] = new,",
         new: "Some(_) => (),",
     },
-    Mutant {
-        name: "OVERRIDE_N has a type that does not fit where N is used",
-        old: "places.iter().all(|ty| d.ty.result().fits(ty.result()))",
-        new: "places.is_empty() || true",
-    },
-    Mutant {
-        name: "OVERRIDE_N needs the same type as the places that use N",
-        old: "places.iter().all(|ty| d.ty.result().fits(ty.result()))",
-        new: "places.iter().all(|ty| d.ty.result() == ty.result())",
-    },
 ];
