@@ -245,7 +245,7 @@ impl Gen {
             "compare" => (self.r.pick(&["LT", "GT", "LE", "GE"]), self.all(&[INT, INT], env, e)),
             "in" => {
                 let u = self.ty(1);
-                (self.r.pick(&["SET_IN", "SET_NOT_IN"]), self.all(&[&u, &set(&u)], env, e))
+                (self.r.pick(&["SET_IN", "SET_NOT_IN"]), vec![self.ex(&u, env, e), self.choices(&u, env, e)])
             }
             "SET_SUBSET_EQ" => {
                 let u = set(&self.ty(1));
@@ -349,7 +349,7 @@ impl Gen {
             }
             "Apalache!SetAsFun" => {
                 let p = Ty::Tup(vec![k.clone(), v.clone()]);
-                // If the same pair comes twice, Apalache can lose the executions.
+                // If a map gives the same pair twice, Apalache can lose the executions.
                 if self.own && self.r.chance(0.5) {
                     vec![self.ex(&set(&p), env, e)]
                 } else {

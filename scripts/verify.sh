@@ -88,22 +88,23 @@ if [ -n "$apalache" ]; then
 fi
 if [ -n "$stlaplus" ]; then
   echo "== 320 random specs against stlaplus"
-  found=$(target/release/fuzz --count=320 --seed="$seed" --keep=target/fuzz --apalache="$stlaplus") && ok=1 || ok=
+  code=0
+  found=$(target/release/fuzz --count=320 --seed="$seed" --keep=target/fuzz --apalache="$stlaplus") || code=$?
   echo "$found"
-  if [ -z "$ok" ]; then
-    seeds=$(sed -n 's/^seed \([0-9]*\): .*/\1/p' <<< "$found")
-    # No seed means that the run itself failed.
-    [ -n "$seeds" ] || exit 1
+  # 1 is for differences. All else, such as a crash or too few answers, says that the run itself failed.
+  [ "$code" -le 1 ] || exit 1
+  if [ "$code" = 1 ]; then
     if [ -z "$apalache" ]; then
-      echo "only the original Apalache decides: run this again with --seed=$seed --apalache=path/to/apalache-mc" >&2
+      echo "only the original Apalache decides: run this again with --seed=$seed --stlaplus=$stlaplus --apalache=path/to/apalache-mc" >&2
       exit 1
     fi
     echo "== the specs with a difference against Apalache"
-    real=
+    seeds=$(sed -n 's/^seed \([0-9]*\): .*/\1/p' <<< "$found") open=
     for s in $seeds; do
-      target/release/fuzz --count=1 --seed="$s" --keep=target/fuzz --apalache="$apalache" || real="$real $s"
+      # This also fails if the original has no answer.
+      target/release/fuzz --count=1 --seed="$s" --keep=target/fuzz --apalache="$apalache" || open="$open $s"
     done
-    [ -z "$real" ] || { echo "a difference with the original Apalache as well, for the seeds$real" >&2; exit 1; }
+    [ -n "$seeds" ] && [ -z "$open" ] || { echo "the original Apalache does not agree with rapalache, for the seeds$open" >&2; exit 1; }
     echo "only stlaplus differs, for the seeds" $seeds
   fi
 fi
