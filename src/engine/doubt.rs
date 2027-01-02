@@ -156,7 +156,7 @@ impl Engine {
                 all.push(c);
             }
         };
-        self.guessed |= !doubt.is_none();
+        self.seen.guessed |= !doubt.is_none();
         add(&mut self.notes.missing, doubt.missing);
         add(&mut self.notes.unreal, doubt.unreal);
     }
@@ -182,19 +182,6 @@ impl Engine {
         Ok(value)
     }
 
-    /// `watch` with `strict`, so that it also notes numbers that TLA+ does not specify. It computes everything again, because what
-    /// is known from before does not say this.
-    pub fn watch_strictly<T>(&mut self, f: impl FnOnce(&mut Self) -> Res<T>) -> Res<Vague<T>> {
-        let (constants, listed) = (std::mem::take(&mut self.constants), std::mem::take(&mut self.listed));
-        let (apps, as_fun) = (std::mem::take(&mut self.apps), std::mem::take(&mut self.as_fun));
-        let eqs = std::mem::take(&mut self.eqs);
-        let (strict, guessed) = (std::mem::replace(&mut self.strict, true), self.guessed);
-        let r = self.watch(f);
-        (self.strict, self.guessed) = (strict, guessed);
-        (self.constants, self.listed, self.apps, self.as_fun, self.eqs) = (constants, listed, apps, as_fun, eqs);
-        r
-    }
-
     /// For what cannot be an argument of `watch`
     pub fn start_watch(&mut self) -> Notes {
         std::mem::take(&mut self.notes)
@@ -208,8 +195,8 @@ impl Engine {
     /// A value is used that TLA+ does not specify if `when` holds, but that can be any of its type here.
     pub(super) fn guess(&mut self, when: Bool) {
         if when.as_bool() != Some(false) {
-            self.guessed = true;
-            if self.strict {
+            self.seen.guessed = true;
+            if self.settings.strict {
                 self.note(Doubt::missing(when));
             }
         }

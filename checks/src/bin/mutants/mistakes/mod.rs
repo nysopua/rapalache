@@ -34,6 +34,7 @@ const ALL: &[(&str, &[Mutant])] = &[
     ("engine/numbers", engine::numbers::ALL),
     ("engine/sets", engine::sets::ALL),
     ("engine/doubt", engine::doubt::ALL),
+    ("engine/results", engine::results::ALL),
     ("engine/unspecified", engine::unspecified::ALL),
     ("ir", ir::ALL),
     ("linked", linked::ALL),

@@ -405,15 +405,11 @@ pub fn can_fail(e: &mut Engine, body: &E, cur: &State) -> Res<Bool> {
 impl Part {
     /// What `body`, or its negation, says about the state `cur` and the step to `next`.
     fn new(e: &mut Engine, body: &E, env: &Env, neg: bool, cur: &State, next: State, asserts: bool) -> Res<Part> {
-        let old = (std::mem::replace(&mut e.cur, cur.clone()), std::mem::replace(&mut e.next, next));
-        let mut part = || {
+        e.about(Step { cur: cur.clone(), next, ..Step::default() }, |e| {
             let (holds, fails) = (e.watch(|e| e.holds(body, env, neg, true))?, e.fails(body, env)?.maybe());
             let maybe_not = if asserts { e.watch(|e| e.holds(body, env, !neg, true))?.maybe() } else { Bool::from_bool(true) };
             Ok(Part { sure: holds.really(), maybe: or([holds.maybe(), fails.clone()]), maybe_not, fails })
-        };
-        let r = part();
-        (e.cur, e.next) = old;
-        r
+        })
     }
 
     fn get(&self, w: Which) -> Bool {

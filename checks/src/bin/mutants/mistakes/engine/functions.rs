@@ -62,4 +62,9 @@ pub const ALL: &[Mutant] = &[
         old: "doubt = doubt.or(Doubt::unreal(none));",
         new: "doubt = doubt.or(Doubt::missing(none));",
     },
+    Mutant {
+        name: "SetAsFun of the same set is another function each time",
+        old: "self.results.as_fun.insert(set, (r, open.clone()));",
+        new: "",
+    },
 ];

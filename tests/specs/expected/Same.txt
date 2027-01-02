@@ -1,0 +1,2 @@
+0 Same --length=1 --inv=SameFunction
+0 Same --length=1 --inv=SameInDomain

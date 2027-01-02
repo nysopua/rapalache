@@ -478,12 +478,12 @@ fn check_once(m: &Spec, opt: &Options, assumed: bool, strict: bool, ends: bool) 
             vague_states: None, unreal: vec![], vague_inv: None, no_loop: None, vague_loop: false, mistakes: None, way_back: true, ends, loops: vec![],
             view, found: vec![], seen: vec![], random, skipped: false, left_out: false,
         };
-        r.e.variants = m.variants();
-        r.e.strict = strict;
+        r.e.settings.variants = m.variants();
+        r.e.settings.strict = strict;
         // A temporal property is checked with these arms, so it is enough that they lead to a loop.
-        r.e.first_arm = !props.is_empty();
-        (r.e.asserted, r.e.eager) = (prep.asserted.clone(), prep.eager.clone());
-        r.e.rounding = spec.ways.borrow().now;
+        r.e.settings.first_arm = !props.is_empty();
+        (r.e.settings.asserted, r.e.settings.eager) = (prep.asserted.clone(), prep.eager.clone());
+        r.e.settings.rounding = spec.ways.borrow().now;
         Ok(r)
     };
     if let Some(s) = opt.simulate {
@@ -493,7 +493,7 @@ fn check_once(m: &Spec, opt: &Options, assumed: bool, strict: bool, ends: bool) 
         for _ in 0..s.runs {
             let mut r = start(None, Some(Random(seeds.next())))?;
             let result = r.search(cinit.clone(), &assumes, &init, &next, &invs, &[]);
-            spec.ways.borrow_mut().others.extend(&r.e.other_rounding);
+            spec.ways.borrow_mut().others.extend(&r.e.seen.other_rounding);
             skipped += r.left_out as usize;
             nothing += r.path.is_empty() as usize;
             longest = longest.max(r.path.len());
@@ -517,7 +517,7 @@ fn check_once(m: &Spec, opt: &Options, assumed: bool, strict: bool, ends: bool) 
     }
     let mut r = start(view, None)?;
     let result = r.search(cinit, &assumes, &init, &next, &invs, &props);
-    spec.ways.borrow_mut().others.extend(&r.e.other_rounding);
+    spec.ways.borrow_mut().others.extend(&r.e.seen.other_rounding);
     let mut found = std::mem::take(&mut r.found);
     let rest = conclude(r, result, spec, opt, assumed, strict, ends);
     if found.is_empty() {
@@ -578,7 +578,7 @@ fn conclude(mut r: Run, result: Res<Outcome>, spec: &Spec, opt: &Options, assume
             Err(e) => return Err(e),
         }
     }
-    Ok((result, r.e.guessed))
+    Ok((result, r.e.seen.guessed))
 }
 
 fn split_and(e: &E, out: &mut Vec<E>) {
@@ -663,7 +663,7 @@ impl Run<'_> {
         let possible = self.ends.then(|| possible(next));
         for step in 0..=self.opt.length {
             let ts = if step == 0 { init } else { next };
-            self.e.next = State::new();
+            self.e.at.next = State::new();
             let known = step == 0 && self.assumed;
             let on = match self.enabled(ts, false, if known { &[] } else { invs })? {
                 Ok(x) => x,
@@ -695,10 +695,10 @@ impl Run<'_> {
                 };
             }
             let s = self.join(on)?;
-            self.e.cur = s.clone();
+            self.e.at.cur = s.clone();
             self.path.push(s);
             for p in &mut props {
-                if self.e.strict {
+                if self.e.settings.strict {
                     break; // It only asks whether an execution has a loop.
                 }
                 if let Some(possible) = &possible {
@@ -720,13 +720,13 @@ impl Run<'_> {
             // An execution with a loop can go around it until the last step, so it is enough to ask there.
             let (_, back) = self.loops()?;
             match self.ask(&back, None) {
-                Query::Yes(_) if self.e.strict || !self.e.guessed => (),
+                Query::Yes(_) if self.e.settings.strict || !self.e.seen.guessed => (),
                 // Maybe there is only one for some of the values that TLA+ does not specify. Then it is as if there were none.
                 Query::Yes(_) => {
                     self.vague_loop = true;
                     return Ok(self.find_open(&props)?.unwrap_or(Outcome::NoError));
                 }
-                Query::No if self.e.strict => return Ok(Outcome::TooShort(self.opt.length)),
+                Query::No if self.e.settings.strict => return Ok(Outcome::TooShort(self.opt.length)),
                 Query::No => return Ok(self.find_open(&props)?.unwrap_or(Outcome::NoError)),
                 Query::Unknown(w) => return Ok(Outcome::Unknown(w)),
             }
@@ -743,7 +743,7 @@ impl Run<'_> {
             Ok(Outcome::NoError | Outcome::TooShort(_) | Outcome::Inductive) => self.vague_states.take().or(self.vague_inv.take()),
         };
         match vague {
-            Some(place) if self.e.folds => unsupported(format!(
+            Some(place) if self.e.seen.folds => unsupported(format!(
                 "/ or % with a negative number that Apalache may compute before its search, where it rounds in another way: -7 / 2 is -3 then, and -4 \
                  otherwise. It is used in {place}. Write the result as a number, or add a condition that the numbers are not negative. \
                  In the same spec, it can also be another value that is not specified, such as Head(<<>>)"
@@ -782,7 +782,7 @@ impl Run<'_> {
     /// Where no execution has a loop: remembers a property that needs one, and that an execution leaves open. The result is only for
     /// a solver that gives up.
     fn find_open(&mut self, props: &[Search]) -> Res<Option<Outcome>> {
-        if self.e.strict {
+        if self.e.settings.strict {
             return Ok(None);
         }
         self.way_back = false;
@@ -856,7 +856,7 @@ impl Run<'_> {
 
     /// For a condition on the states. With `strict`, they never depend on a value that TLA+ does not specify.
     fn settled(&self, b: Vague<Bool>) -> Vague<Bool> {
-        if self.e.strict { Vague::new(b.surely(), Doubt::none()) } else { b }
+        if self.e.settings.strict { Vague::new(b.surely(), Doubt::none()) } else { b }
     }
 
     /// The execution so far is possible, as far as `unreal` says.
@@ -947,7 +947,7 @@ impl Run<'_> {
             V::I(i) => Value::Int(int(i)),
             V::S(i) => {
                 let n = int(i);
-                let known = n.parse::<usize>().ok().and_then(|n| self.e.strings.get(n).cloned());
+                let known = n.parse::<usize>().ok().and_then(|n| self.e.arena.text(n)).map(str::to_string);
                 Value::Str(known.unwrap_or_else(|| format!("unknown_{n}")))
             }
             V::Tup(xs) => Value::Tup(xs.iter().map(|x| self.value(m, *x)).collect()),
@@ -969,7 +969,7 @@ impl Run<'_> {
                 Value::Seq(xs.iter().take(n).map(|x| self.value(m, *x)).collect())
             }
             V::Variant(i, xs) => {
-                let tag = int(i).parse::<usize>().ok().and_then(|n| self.e.strings.get(n)).cloned().unwrap_or_default();
+                let tag = int(i).parse::<usize>().ok().and_then(|n| self.e.arena.text(n)).unwrap_or_default().to_string();
                 match xs.iter().find(|x| *x.0 == *tag) {
                     Some(x) => Value::Variant(tag, Box::new(self.value(m, x.1))),
                     None => Value::Name("a variant with an unknown tag"),
@@ -1034,19 +1034,19 @@ impl Run<'_> {
             r.shuffle(&mut ts);
         }
         for (no, tr) in ts {
-            self.e.next = State::new();
-            self.e.vague_next.clear();
+            self.e.at.next = State::new();
+            self.e.at.vague_next.clear();
             // In the first state of an induction, an `assert` is a part of the invariant like any other.
-            self.e.trust = step == 0 && self.opt.inductive.as_ref() == Some(&self.opt.init);
-            self.mistakes = (!self.e.trust && tr.has_assert()).then(Mistakes::default);
+            self.e.settings.trust = step == 0 && self.opt.inductive.as_ref() == Some(&self.opt.init);
+            self.mistakes = (!self.e.settings.trust && tr.has_assert()).then(Mistakes::default);
             let executed = self.watch_exec(tr, &None);
-            if std::mem::take(&mut self.e.trust) {
+            if std::mem::take(&mut self.e.settings.trust) {
                 self.e.forget_constants();
             }
             let mut cond = executed?;
             if let Some(m) = self.mistakes.take() {
                 // What a strict search finds has to be there without an `assert` that only may fail.
-                let failed = or(m.failed.into_iter().chain(m.vague.iter().filter(|_| self.e.strict).cloned()));
+                let failed = or(m.failed.into_iter().chain(m.vague.iter().filter(|_| self.e.settings.strict).cloned()));
                 let new = self.not_seen(None)?;
                 match self.ask(&and([failed.clone(), new, self.real()]), None) {
                     Query::No => (),
@@ -1073,16 +1073,14 @@ impl Run<'_> {
                 return Ok(Err(o));
             }
             // From here on, `vague_states` says it.
-            self.e.vague_next.clear();
+            self.e.at.vague_next.clear();
             if cond.as_bool() == Some(false) {
                 continue;
             }
-            let mut next = std::mem::take(&mut self.e.next);
+            let mut next = std::mem::take(&mut self.e.at.next);
             if let (Some(view), false) = (self.view.clone(), constants) {
-                let old = std::mem::replace(&mut self.e.cur, next.clone());
-                let value = self.e.watch_strictly(|e| e.eval(&view, &None));
-                self.e.cur = old;
-                let (value, doubt) = value?.apart();
+                let at = Step { cur: next.clone(), ..Step::default() };
+                let (value, doubt) = self.e.about(at, |e| e.watch_strictly(|e| e.eval(&view, &None)))?.apart();
                 // Otherwise the solver could choose another value for the same states, and find the same violation again.
                 match self.ask(&and([cond.clone(), doubt.is_missing().clone()]), None) {
                     Query::No => (),
@@ -1136,7 +1134,7 @@ impl Run<'_> {
     }
 
     fn check_inv(&mut self, step: usize, no: usize, i: usize, inv: &Inv, cond: &Bool, next: &State) -> Res<Result<(), Outcome>> {
-        let old = self.e.cur.clone();
+        let cur = &self.e.at.cur;
         // In an inductive invariant, an `assert` is a condition like any other.
         let condition = self.opt.inductive.as_ref() == Some(&inv.name);
         let broken = |e: &mut Engine, env: &Env| if condition { e.holds(&inv.body, env, true, true) } else { e.judge(&inv.body, env, true) };
@@ -1144,25 +1142,20 @@ impl Run<'_> {
             if step == 0 {
                 return Ok(Ok(()));
             }
-            self.e.next = next.clone();
-            self.e.watch(|e| broken(e, &None))
+            let at = Step { cur: cur.clone(), next: next.clone(), ..Step::default() };
+            self.e.about(at, |e| e.watch(|e| broken(e, &None)))
         } else {
             // A step that leaves all variables of the invariant alone cannot break it.
-            if step > 0 && inv.trace.is_none() && inv.vars.iter().all(|v| old.get(v) == next.get(v)) {
+            if step > 0 && inv.trace.is_none() && inv.vars.iter().all(|v| cur.get(v) == next.get(v)) {
                 return Ok(Ok(()));
             }
-            self.e.cur = next.clone();
-            self.e.next = State::new();
             let env = inv.trace.as_ref().and_then(|(p, fields)| {
                 let states: Vec<&State> = self.path.iter().chain([next]).collect();
                 bind(&None, p, self.e.history(&states, fields))
             });
-            self.e.watch(|e| broken(e, &env))
-        };
-        self.e.cur = old;
-        self.e.next = State::new();
-        let bad = bad?;
-        if self.e.strict {
+            self.e.about(Step { cur: next.clone(), ..Step::default() }, |e| e.watch(|e| broken(e, &env)))
+        }?;
+        if self.e.settings.strict {
             return Ok(match self.ask(&and([cond.clone(), bad.surely()]), Some(next)) {
                 Query::Yes(t) => Err(Outcome::Observed(*t, inv.observes.expect("only a search for an observation is strict"))),
                 Query::No => Ok(()),
@@ -1247,16 +1240,16 @@ impl Run<'_> {
             T::Assign(v, x) => {
                 self.mistake(|e| e.fails(x, env))?;
                 let (c, doubt) = self.part(|e| e.eval(x, env))?;
-                self.e.next.insert(v.clone(), c);
-                self.e.vague_next.insert(v.clone(), doubt);
+                self.e.at.next.insert(v.clone(), c);
+                self.e.at.vague_next.insert(v.clone(), doubt);
                 Ok(Bool::from_bool(true))
             }
             T::AssignIn(v, s) => {
                 self.mistake(|e| e.fails(s, env))?;
                 let (c, doubt) = self.part(|e| e.pick(s, env))?;
                 let Some((c, g)) = c else { return Ok(Bool::from_bool(false)) };
-                self.e.next.insert(v.clone(), c);
-                self.e.vague_next.insert(v.clone(), doubt);
+                self.e.at.next.insert(v.clone(), c);
+                self.e.at.vague_next.insert(v.clone(), doubt);
                 Ok(g)
             }
             T::And(ts) => {

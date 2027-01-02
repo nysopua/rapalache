@@ -39,9 +39,4 @@ pub const ALL: &[Mutant] = &[
         old: "        self.note(v.doubt);\n",
         new: "        self.note(Doubt::missing(v.doubt.missing));\n",
     },
-    Mutant {
-        name: "a view takes values from before, without what is not specified about them",
-        old: "let (apps, as_fun) = (std::mem::take(&mut self.apps), std::mem::take(&mut self.as_fun));",
-        new: "let (apps, as_fun) = (self.apps.clone(), self.as_fun.clone());",
-    },
 ];

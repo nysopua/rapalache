@@ -99,7 +99,7 @@ impl Engine {
             _ => self.compare(Compare::Lt, x, &Int::from_i64(0)),
         };
         let (a_neg, b_neg) = (negative(a), negative(b));
-        if !quotient && self.rounding == Rounding::Down {
+        if !quotient && self.settings.rounding == Rounding::Down {
             // TLC stops.
             self.note(Doubt::missing(b_neg.clone()));
         }
@@ -107,20 +107,20 @@ impl Engine {
         let possible = |x: &Bool| x.as_bool() != Some(false);
         let differ = and([inexact.clone(), a_neg.clone()]);
         if possible(&differ) {
-            self.other_rounding.insert(Rounding::ToZero);
+            self.seen.other_rounding.insert(Rounding::ToZero);
             // Apalache computes some of these before its search, and then it rounds to 0. A guess which ones would miss mistakes.
             // It can also compute one copy of a definition and not the other. So the value is vague instead of one of the two.
-            if self.rounding == Rounding::Apalache && !steady(self) {
-                self.folds = true;
+            if self.settings.rounding == Rounding::Apalache && !steady(self) {
+                self.seen.folds = true;
                 self.note(Doubt::missing(differ.clone()));
                 // -7 / -2 is 4 only for Apalache, and only if it does not compute it before. So this is no reason for a violation.
                 self.note(Doubt::unreal(and([differ.clone(), b_neg.clone()])));
             }
         }
         if possible(&b_neg) && (!quotient || possible(&inexact)) {
-            self.other_rounding.insert(Rounding::Down);
+            self.seen.other_rounding.insert(Rounding::Down);
         }
-        let other = match self.rounding {
+        let other = match self.settings.rounding {
             Rounding::ToZero => differ,
             Rounding::Down => and([inexact, b_neg.clone()]),
             Rounding::Apalache => return Ok(r),

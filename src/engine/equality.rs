@@ -11,7 +11,7 @@ impl Engine {
     pub fn is(&self, id: Id, v: &Value) -> Res<Bool> {
         let all = |xs: &[Id], vs: &[Value]| xs.iter().zip(vs).map(|(x, v)| self.is(*x, v)).collect::<Res<Vec<_>>>();
         let number = |n: &str| n.parse::<Int>().or_else(|_| unsupported("a view with a number that Z3 does not give"));
-        let text = |s: &str| match self.strings.iter().position(|x| x == s) {
+        let text = |s: &str| match self.arena.known_number_of(s) {
             Some(i) => Ok(Int::from_i64(i as i64)),
             None => number(s.strip_prefix("unknown_").unwrap_or("-1")),
         };
@@ -52,15 +52,15 @@ impl Engine {
         if a == b {
             return Ok(t(true));
         }
-        if self.plain[a as usize] && self.plain[b as usize] {
+        if self.arena.is_plain(a) && self.arena.is_plain(b) {
             return Ok(t(false));
         }
         let key = (a.min(b), a.max(b));
-        let r = match self.eqs.get(&key) {
+        let r = match self.results.eqs.get(&key) {
             Some(r) => r.clone(),
             None => {
                 let r = self.watch(|e| e.compare_cells(a, b))?;
-                self.eqs.insert(key, r.clone());
+                self.results.eqs.insert(key, r.clone());
                 r
             }
         };

@@ -6,7 +6,7 @@ use crate::mistakes::Mutant;
 pub const ALL: &[Mutant] = &[
     Mutant {
         name: "invariants are checked only at the start",
-        old: "old.get(v) == next.get(v)",
+        old: "cur.get(v) == next.get(v)",
         new: "{ let _ = (v, next); true }",
     },
     Mutant {
@@ -51,7 +51,7 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "a loop that needs a value that TLA+ does not specify",
-        old: "Query::Yes(_) if self.e.strict || !self.e.guessed => (),",
+        old: "Query::Yes(_) if self.e.settings.strict || !self.e.seen.guessed => (),",
         new: "Query::Yes(_) => (),",
     },
     Mutant {
@@ -61,7 +61,7 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "a loop that needs one arm of a CASE is not there",
-        old: "r.e.first_arm = !props.is_empty();",
+        old: "r.e.settings.first_arm = !props.is_empty();",
         new: "",
     },
     Mutant {
@@ -121,8 +121,8 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "an observation after a step that is not specified",
-        old: "if self.e.strict { Vague::new(b.surely(), Doubt::none()) } else { b }",
-        new: "if self.e.strict { Vague::new(b.peek().clone(), Doubt::none()) } else { b }",
+        old: "if self.e.settings.strict { Vague::new(b.surely(), Doubt::none()) } else { b }",
+        new: "if self.e.settings.strict { Vague::new(b.peek().clone(), Doubt::none()) } else { b }",
     },
     Mutant {
         name: "an inductive invariant need not hold at the start",
@@ -213,8 +213,8 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "Quint: an assert in an inductive invariant at the start",
-        old: "self.e.trust = step == 0 && self.opt.inductive.as_ref() == Some(&self.opt.init);",
-        new: "self.e.trust = false;",
+        old: "self.e.settings.trust = step == 0 && self.opt.inductive.as_ref() == Some(&self.opt.init);",
+        new: "self.e.settings.trust = false;",
     },
     Mutant {
         name: "Quint: an assert that only fails for elements that are missing",
@@ -237,10 +237,10 @@ pub const ALL: &[Mutant] = &[
         old: r#"self.mistake(|e| e.fails(s, env))?;
                 let (c, doubt) = self.part(|e| e.pick(s, env))?;
                 let Some((c, g)) = c else { return Ok(Bool::from_bool(false)) };
-                self.e.next"#,
+                self.e.at.next"#,
         new: r#"let (c, doubt) = self.part(|e| e.pick(s, env))?;
                 let Some((c, g)) = c else { return Ok(Bool::from_bool(false)) };
-                self.e.next"#,
+                self.e.at.next"#,
     },
     Mutant {
         name: "Quint: an assert in the set of a nondet",
@@ -304,7 +304,7 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "an observation after an assert that only may fail",
-        old: "m.vague.iter().filter(|_| self.e.strict)",
+        old: "m.vague.iter().filter(|_| self.e.settings.strict)",
         new: "m.vague.iter().filter(|_| false)",
     },
     Mutant {

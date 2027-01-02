@@ -77,8 +77,8 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "a set with a name is about the state where it is used",
-        old: "if self.cur == *cur && self.next == *next && self.vague_next == *vague_next {",
-        new: "if true || (self.cur == *cur && self.next == *next && self.vague_next == *vague_next) {",
+        old: "if self.at == *at {",
+        new: "if true || self.at == *at {",
     },
     Mutant {
         name: "a choice from one of several sets forgets which one",
@@ -102,7 +102,7 @@ pub const ALL: &[Mutant] = &[
     },
     Mutant {
         name: "the elements of a large set say once what is not certain",
-        old: "self.listed.insert(set, known.clone());",
-        new: "self.listed.insert(set, Vague::new(known.peek().clone(), Doubt::none()));",
+        old: "self.results.listed.insert(set, known.clone());",
+        new: "self.results.listed.insert(set, Vague::new(known.peek().clone(), Doubt::none()));",
     },
 ];

@@ -7,5 +7,6 @@ pub mod eval;
 pub mod functions;
 pub mod holds;
 pub mod numbers;
+pub mod results;
 pub mod sets;
 pub mod unspecified;

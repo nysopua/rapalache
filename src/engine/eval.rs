@@ -89,8 +89,8 @@ impl Engine {
         let cells: Vec<Id> = cells.into_iter().chain([any]).collect();
         let r = self.merge(&o, &cells)?;
         if choose && es.len() > 1 {
-            self.guessed = true;
-            if self.strict {
+            self.seen.guessed = true;
+            if self.settings.strict {
                 // With several candidates, TLA+ does not say which one it is.
                 let mut others = vec![];
                 for (c, g) in &es {
@@ -125,7 +125,7 @@ impl Engine {
             }
             e = &b.next;
         }
-        if let Some(id) = self.cur.get(n).or_else(|| self.consts.get(n)) {
+        if let Some(id) = self.at.cur.get(n).or_else(|| self.consts.get(n)) {
             return Ok(*id);
         }
         input(format!("{n} has no value here (a CONSTANT needs --cinit)"))
@@ -157,21 +157,21 @@ impl Engine {
                 return Ok(self.add_set([(f, t(true)), (u, t(true))]));
             }
             K::Next(n) => {
-                if let Some(v) = self.vague_next.get(n).cloned() {
+                if let Some(v) = self.at.vague_next.get(n).cloned() {
                     self.note(v);
                 }
-                return match self.next.get(n) {
+                return match self.at.next.get(n) {
                     Some(id) => Ok(*id),
                     None => input(format!("{n}' has no value here")),
                 };
             }
             K::Constant(x) => {
                 let key = Rc::as_ptr(e);
-                let known = match self.constants.get(&key) {
+                let known = match self.results.constants.get(&key) {
                     Some((_, known)) => known.clone(),
                     None => {
                         let known = self.watch(|e| e.named(x, &None))?;
-                        self.constants.insert(key, (e.clone(), known.clone()));
+                        self.results.constants.insert(key, (e.clone(), known.clone()));
                         known
                     }
                 };

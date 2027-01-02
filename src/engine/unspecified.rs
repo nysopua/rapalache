@@ -25,8 +25,8 @@ impl Engine {
 
     /// TLA+ does not say which arm a CASE takes if several guards hold, nor its value if none does and there is no OTHER.
     pub(super) fn arms(&mut self, guards: &[E], other: bool, env: &Env) -> Res<()> {
-        self.guessed |= guards.len() > 1 || !other;
-        if self.strict && !self.first_arm {
+        self.seen.guessed |= guards.len() > 1 || !other;
+        if self.settings.strict && !self.settings.first_arm {
             let gs = guards.iter().map(|g| self.holds(g, env, false, false)).collect::<Res<Vec<_>>>()?;
             for (i, g) in gs.iter().enumerate() {
                 self.guess(and([g.clone(), or(gs[..i].iter().cloned())]));
@@ -117,7 +117,7 @@ impl Engine {
                     Ty::Variant(ts) => xs.iter().all(|x| ts.iter().any(|t| *t.0 == *x.0)),
                     _ => false,
                 };
-                let mut found = self.variants.iter().filter(has);
+                let mut found = self.settings.variants.iter().filter(has);
                 let (Some(t), None) = (found.next().cloned(), found.next()) else {
                     return unsupported("a variant about which nothing is known, not even its type");
                 };

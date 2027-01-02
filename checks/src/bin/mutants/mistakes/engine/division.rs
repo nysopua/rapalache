@@ -6,7 +6,7 @@ use crate::mistakes::Mutant;
 pub const ALL: &[Mutant] = &[
     Mutant {
         name: "Quint: / and % without rounding to 0",
-        old: "self.other_rounding.insert(Rounding::ToZero);",
+        old: "self.seen.other_rounding.insert(Rounding::ToZero);",
         new: "",
     },
     Mutant {
