@@ -99,7 +99,16 @@ impl Made {
     }
 }
 
+/// `one`, with other modules in place of those that Quint itself refuses. That is a third of them, and it says nothing about rapalache.
 pub fn check(quint: &str, bin: &str, dir: &Path, seed: u64) -> (String, Option<String>) {
+    let (_, r) = (0..4).map(|n| (n, one(quint, bin, dir, seed + (n << 40)))).find(|(n, r)| *n == 3 || r.0 != QUINT_REFUSES).unwrap();
+    r
+}
+
+pub const QUINT_REFUSES: &str = "a mistake to Quint";
+pub const ADDED_VARIABLE: &str = "a variable that Quint adds";
+
+fn one(quint: &str, bin: &str, dir: &Path, seed: u64) -> (String, Option<String>) {
     let mut g = Made { text: String::new(), r: Random::new(seed), modules: 0, fine: true };
     g.text += "module counter {\n  var x: int\n  action startAt(n) = x' = n\n  action keep = x' = x\n  val cur = x\n}\n";
     let counter = ["startAt", "keep", if g.r.chance(0.5) { "x" } else { "cur" }].map(String::from);
@@ -198,9 +207,9 @@ pub fn check(quint: &str, bin: &str, dir: &Path, seed: u64) -> (String, Option<S
     let (kind, wrong) = match (q.status.code(), inv) {
         (Some(75), _) => ("refused", None),
         // Quint itself refuses some of them, as two things with the same name.
-        // Or `quint compile` adds a variable that nothing uses.
-        (Some(255), _) if why.contains("no value is assigned to") => ("a mistake to Quint", None),
-        (Some(255), _) if conflict => ("a mistake to Quint", None),
+        (Some(255), _) if conflict => (QUINT_REFUSES, None),
+        // `quint compile` adds a variable that nothing uses. That is rare, and a mistake of rapalache could look the same.
+        (Some(255), _) if why.contains("no value is assigned to") => (ADDED_VARIABLE, None),
         (Some(255), _) if !g.fine => ("a false assume", None),
         (Some(0), _) if !g.fine => ("", Some("an assume is false")),
         (Some(0), _) if open => ("", Some("an assume has no result")),

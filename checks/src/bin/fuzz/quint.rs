@@ -726,7 +726,7 @@ struct Flags {
 enum Choice {
     /// Nowhere, or where each element is a step of its own
     No,
-    /// In an action that is an argument: it depends on what the other action does with it
+    /// In an action or a condition that is an argument: it depends on what the other action does with it
     Argument,
     /// In a value. This has to be refused.
     Value,
@@ -1256,9 +1256,12 @@ impl Gen {
                 self.in_value(v, all).max(some).max(self.choice(b, all))
             }
             Q::Name(f) | Q::Call(f, _) => {
+                let action = self.defs.get(f).is_none_or(|d| d.kind == "action");
                 let arg = |x: &Q| match x {
                     Q::Act(a) if self.has_nondet(a, all) => self.choice(a, all).max(Choice::Argument),
                     Q::Act(_) => Choice::No,
+                    // A condition with a `nondet` is an action, too.
+                    Q::Let(..) if action && self.has_nondet(x, all) => self.choice(x, all).max(Choice::Argument),
                     x => self.in_value(x, all),
                 };
                 let args = parts(q).into_iter().map(arg).max().unwrap_or(Choice::No);
