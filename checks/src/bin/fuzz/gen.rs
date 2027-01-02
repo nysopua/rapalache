@@ -58,7 +58,7 @@ fn prime(v: &(String, Ty)) -> Ex {
 pub struct Gen {
     r: Random,
     names: usize,
-    /// Also use operators that Apalache does not have.
+    /// Also use operators that Apalache does not have, and those with a known mistake of Apalache (see README.md).
     own: bool,
     /// Also use `f[x]` outside of the domain, and the like.
     outside: Option<u64>,
@@ -207,10 +207,10 @@ impl Gen {
         let o = self.r.pick(&os);
         let a = match o {
             "UNARY_MINUS" => self.all(&[INT], env, e),
-            "DIV" | "MOD" | "rapalache!Quotient" | "rapalache!Remainder" => vec![self.ex(INT, env, e), int(self.r.pick(&[-3, -2, 1, 2, 3]))],
+            "DIV" | "MOD" | "rapalache!Quotient" | "rapalache!Remainder" => vec![self.dividend(env, e), int(self.r.pick(&[-3, -2, 1, 2, 3]))],
             "MULT" => vec![self.ex(INT, env, e), int(self.r.range(-2, 3))],
             // An exponent of at most 3, which can depend on the state
-            "POW" => vec![self.leaf(INT, env), op(INT, "MOD", vec![self.ex(INT, env, e), int(self.r.range(2, 4))])],
+            "POW" => vec![self.leaf(INT, env), op(INT, "MOD", vec![self.dividend(env, e), int(self.r.range(2, 4))])],
             "PLUS" | "MINUS" => self.all(&[INT, INT], env, e),
             _ => {
                 let u = set(&self.ty(1));
@@ -218,6 +218,16 @@ impl Gen {
             }
         };
         op(INT, o, a)
+    }
+
+    fn dividend(&mut self, env: &Env, d: i32) -> Ex {
+        if self.own {
+            return self.ex(INT, env, d);
+        }
+        // Not negative: Apalache rounds such a number in another way if it computes the result before its search.
+        let u = set(&self.ty(1));
+        let size = op(INT, "FiniteSets!Cardinality", vec![self.ex(&u, env, d - 1)]);
+        op(INT, "PLUS", vec![size, int(self.r.range(0, 4))])
     }
 
     fn boolean(&mut self, env: &Env, d: i32) -> Ex {
@@ -248,17 +258,34 @@ impl Gen {
         op(BOOL, o, a)
     }
 
+    /// A set to take an element from. Apalache can take `[S -> T]` and `SUBSET S` for empty inside of an `IF`, a `CASE` or a fold,
+    /// and `[S -> {}]` for an empty S.
+    fn choices(&mut self, u: &Ty, env: &Env, d: i32) -> Ex {
+        if !self.own && self.r.chance(0.3) {
+            match u {
+                Ty::Fun(k, v) => return op(&set(u), "FUN_SET", vec![self.leaf(&set(k), env), op(&set(v), "SET_ENUM", vec![self.leaf(v, env), self.leaf(v, env)])]),
+                Ty::Set(_) => return op(&set(u), "SET_POWERSET", vec![self.leaf(u, env)]),
+                _ => (),
+            }
+        }
+        self.ex(&set(u), env, d)
+    }
+
     fn set(&mut self, t: &Ty, u: &Ty, env: &Env, d: i32) -> Ex {
         let e = d - 1;
         let mut os = vec!["SET_UNION2", "SET_INTERSECT", "SET_MINUS", "SET_FILTER", "SET_MAP", "SET_ENUM"];
         if d > 1 {
             os.push("SET_UNARY_UNION");
         }
-        os.extend(["DOMAIN", "Variants!VariantFilter"]);
+        os.push("DOMAIN");
+        if self.own {
+            os.push("Variants!VariantFilter");
+        }
         match u {
-            Ty::Fun(..) => os.extend(["FUN_SET"; 3]),
+            // For Apalache, they only come from `choices`.
+            Ty::Fun(..) if self.own => os.extend(["FUN_SET"; 3]),
             Ty::Int => os.extend(["INT_RANGE"; 3]),
-            Ty::Set(_) => os.push("SET_POWERSET"),
+            Ty::Set(_) if self.own => os.push("SET_POWERSET"),
             Ty::Tup(_) => os.push("SET_TIMES"),
             Ty::Rec(_) => os.push("RECORD_SET"),
             _ => (),
@@ -322,7 +349,8 @@ impl Gen {
             }
             "Apalache!SetAsFun" => {
                 let p = Ty::Tup(vec![k.clone(), v.clone()]);
-                if self.r.chance(0.5) {
+                // If the same pair comes twice, Apalache can lose the executions.
+                if self.own && self.r.chance(0.5) {
                     vec![self.ex(&set(&p), env, e)]
                 } else {
                     let x = self.fresh();
@@ -442,7 +470,7 @@ impl Gen {
 
     fn quantifier(&mut self, env: &Env, d: i32) -> Ex {
         let (u, x) = (self.ty(1), self.fresh());
-        let (s, p) = (self.ex(&set(&u), env, d - 1), self.ex(BOOL, &with(env, &[(&x, &u)]), d - 1));
+        let (s, p) = (self.choices(&u, env, d - 1), self.ex(BOOL, &with(env, &[(&x, &u)]), d - 1));
         op(BOOL, self.r.pick(&["EXISTS3", "FORALL3"]), vec![name(&u, &x), s, p])
     }
 
@@ -452,7 +480,7 @@ impl Gen {
     fn assign(&mut self, target: Ex, env: &Env) -> Ex {
         let t = target.ty.clone();
         if self.r.chance(0.7) {
-            return op(BOOL, "SET_IN", vec![target, self.ex(&set(&t), env, 2)]);
+            return op(BOOL, "SET_IN", vec![target, self.choices(&t, env, 2)]);
         }
         op(BOOL, "EQ", vec![target, self.ex(&t, env, 2)])
     }
@@ -462,7 +490,7 @@ impl Gen {
         let mut wrap = None;
         if self.r.chance(0.6) {
             let (u, x) = (self.ty(1), self.fresh());
-            wrap = Some((name(&u, &x), self.ex(&set(&u), &env, 2)));
+            wrap = Some((name(&u, &x), self.choices(&u, &env, 2)));
             env.push((x, u));
         }
         let mut c = vec![];
@@ -590,7 +618,7 @@ impl Gen {
             }
             0 => op(BOOL, "UNCHANGED", vec![name(&v.1, &v.0)]),
             1 => op(BOOL, "EQ", vec![prime(&v), self.ex(&v.1, env, 1)]),
-            _ => op(BOOL, "SET_IN", vec![prime(&v), self.ex(&set(&v.1), env, 2)]),
+            _ => op(BOOL, "SET_IN", vec![prime(&v), self.choices(&v.1, env, 2)]),
         };
         // Together with a condition about the state, which can decide it before there is a next one
         let o = self.r.pick(&["", "", "OR", "OR", "AND", "AND", "IMPLIES", "EQUIV", "IF_THEN_ELSE", "NOT", "EXISTS3", "FORALL3", "CASE", "CASE_OTHER"]);
