@@ -1,0 +1,66 @@
+# Apalache 0.62.3 gives the same results, except for each, which it refuses, and alone, where it takes the conditions that are joined to a
+# temporal operator one step too late. TLC 2026.12.31 gives the same for all that it supports, each and alone among them.
+12 Forms --length=7 --temporal=up
+0 Forms --length=7 --temporal=upTo2
+0 Forms --length=7 --temporal=falls
+12 Forms --length=7 --temporal=jumps
+0 Forms --length=7 --temporal=again
+12 Forms --length=7 --temporal=upAtLast
+12 Forms --length=7 --temporal=neverFalls
+0 Forms --length=7 --temporal=notUp
+0 Forms --length=7 --temporal=pair
+0 Forms --length=7 --temporal=yStays
+12 Forms --length=7 --temporal=yChanges
+0 Forms --length=7 --temporal=aStep
+0 Forms --length=7 --temporal=named
+0 Forms --length=7 --temporal=around
+0 Forms --length=7 --temporal=byName
+0 Forms --length=7 --temporal=each
+0 Forms --length=7 --temporal=follows
+12 Forms --length=7 --temporal=upAnd2
+12 Forms --length=7 --temporal=differ
+0 Forms --length=7 --temporal=alone
+# As above, also with Apalache. Here, a step can change nothing.
+12 Forms --length=4 --next=lazy --temporal=up
+0 Forms --length=4 --next=lazy --temporal=upTo2
+12 Forms --length=4 --next=lazy --temporal=falls
+12 Forms --length=4 --next=lazy --temporal=jumps
+12 Forms --length=4 --next=lazy --temporal=again
+12 Forms --length=4 --next=lazy --temporal=upAtLast
+12 Forms --length=4 --next=lazy --temporal=neverFalls
+12 Forms --length=4 --next=lazy --temporal=notUp
+0 Forms --length=4 --next=lazy --temporal=pair
+0 Forms --length=4 --next=lazy --temporal=yStays
+12 Forms --length=4 --next=lazy --temporal=yChanges
+0 Forms --length=4 --next=lazy --temporal=aStep
+0 Forms --length=4 --next=lazy --temporal=named
+0 Forms --length=4 --next=lazy --temporal=around
+0 Forms --length=4 --next=lazy --temporal=byName
+0 Forms --length=4 --next=lazy --temporal=each
+12 Forms --length=4 --next=lazy --temporal=follows
+12 Forms --length=4 --next=lazy --temporal=upAnd2
+12 Forms --length=4 --next=lazy --temporal=differ
+0 Forms --length=4 --next=lazy --temporal=alone
+# After x = 2, there is no step. This breaks no condition about steps, but without a way back nothing says that one will follow.
+0 Forms --no-deadlock --length=4 --next=stop --temporal=up
+0 Forms --no-deadlock --length=4 --next=stop --temporal=upTo2
+0 Forms --no-deadlock --length=4 --next=stop --temporal=yStays
+0 Forms --no-deadlock --length=4 --next=stop --temporal=neverFalls
+0 Forms --no-deadlock --length=4 --next=stop --temporal=upAnd2
+75 Forms --no-deadlock --length=4 --next=stop --temporal=falls
+75 Forms --no-deadlock --length=4 --next=stop --temporal=yChanges
+# TLA+ and TLC refuse all of these, except for can, where ENABLED is not supported here.
+75 Forms --length=7 --temporal=keeps
+75 Forms --length=7 --temporal=first
+75 Forms --length=7 --temporal=firstStep
+75 Forms --length=7 --temporal=boxed
+75 Forms --length=7 --temporal=diamond
+75 Forms --length=7 --temporal=boxMust
+75 Forms --length=7 --temporal=diamondKeep
+75 Forms --length=7 --temporal=guarded
+75 Forms --length=7 --temporal=allInside
+75 Forms --length=7 --temporal=notInside
+75 Forms --length=7 --temporal=joined
+75 Forms --length=7 --temporal=leads
+75 Forms --length=7 --temporal=beside
+75 Forms --length=7 --temporal=can

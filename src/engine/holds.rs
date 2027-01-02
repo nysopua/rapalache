@@ -1,0 +1,273 @@
+//! When does a condition hold, and when does an `assert` fail?
+
+use super::*;
+
+/// A `CASE` with Boolean arms. As in Apalache, all arms count, even if their guards overlap.
+pub fn case_as_or(o: &str, a: &[E]) -> E {
+    let (arms, other) = if o == "CASE" { (a, None) } else { (&a[1..], Some(&a[0])) };
+    let mut d: Vec<E> = arms.chunks(2).map(|p| op(Ty::Bool, "AND", p.to_vec())).collect();
+    if let Some(x) = other {
+        let none = arms.chunks(2).map(|p| op(Ty::Bool, "NOT", vec![p[0].clone()]));
+        d.push(op(Ty::Bool, "AND", none.chain([x.clone()]).collect()));
+    }
+    op(Ty::Bool, "OR", d)
+}
+
+impl Engine {
+    /// When does an `assert` in `e` fail, if the parts of `e` are evaluated in their order, as `quint run` does it?
+    pub fn fails(&mut self, e: &E, env: &Env) -> Res<Bool> {
+        if !self.may_assert(e) {
+            return Ok(t(false));
+        }
+        let (o, a) = match &e.k {
+            K::Let(ds, b) => {
+                let env = bind_defs(env, ds);
+                let (first, b) = (self.fails_first(ds, &env)?, self.fails(b, &env)?);
+                return Ok(or([first, b]));
+            }
+            K::Op(o, a) => (&**o, &a[..]),
+            // A definition is evaluated where it is used.
+            K::Name(n) => match slot(env, n) {
+                Some(Slot::Lazy(d, env, _, known, _)) => {
+                    if known.get().is_none() {
+                        let _ = known.set(self.fails(d, env)?);
+                    }
+                    return Ok(known.get().unwrap().clone());
+                }
+                _ => return Ok(t(false)),
+            },
+            _ => return Ok(t(false)),
+        };
+        match (o, a) {
+            (ASSERT, [x]) => {
+                let inner = self.fails(x, env)?;
+                let bad = self.holds(x, env, true, false)?;
+                Ok(or([inner, bad]))
+            }
+            ("AND" | "OR" | "IMPLIES", _) => {
+                let (mut all, mut before) = (vec![], t(true));
+                for (i, x) in a.iter().enumerate() {
+                    let f = self.fails(x, env)?;
+                    all.push(and([before.clone(), f]));
+                    // The next part counts if this one does not decide the result.
+                    let go_on = self.holds(x, env, o == "OR" || (o == "IMPLIES" && i > 0), false)?;
+                    before = and([before, go_on]);
+                }
+                Ok(or(all))
+            }
+            ("IF_THEN_ELSE", [c, x, y]) => {
+                let (f, g) = (self.fails(c, env)?, self.holds(c, env, false, false)?);
+                let (x, y) = (self.fails(x, env)?, self.fails(y, env)?);
+                Ok(or([f, and([g.clone(), x]), and([not(&g), y])]))
+            }
+            // From `match`. The guards only compare tags.
+            ("CASE" | "CASE_OTHER", _) => {
+                let (arms, other) = if o == "CASE" { (a, None) } else { (&a[1..], Some(&a[0])) };
+                let (mut all, mut before) = (vec![], t(true));
+                for p in arms.chunks(2) {
+                    let (g, f) = (self.holds(&p[0], env, false, false)?, self.fails(&p[1], env)?);
+                    all.push(and([before.clone(), g.clone(), f]));
+                    before = and([before, not(&g)]);
+                }
+                if let Some(x) = other {
+                    all.push(and([before, self.fails(x, env)?]));
+                }
+                Ok(or(all))
+            }
+            ("constant", [x]) => self.fails(x, &None),
+            ("EXISTS3" | "FORALL3" | "SET_FILTER" | "CHOOSE3", [x, s, p]) => self.fails_for(&[x, s], p, env),
+            ("SET_MAP" | "FUN_CTOR", [p, sets @ ..]) => self.fails_for(&sets.iter().collect::<Vec<_>>(), p, env),
+            ("Apalache!ApaFoldSet" | "Apalache!ApaFoldSeqLeft" | FOLD_RIGHT | "Apalache!Repeat", [_, _, body, rest @ ..])
+            | ("Apalache!MkSeq" | "Sequences!SelectSeq", [_, body, rest @ ..]) => {
+                if self.may_assert(body) {
+                    return unsupported("an assert inside of a fold, or of select for a list");
+                }
+                Ok(or(rest.iter().map(|x| self.fails(x, env)).collect::<Res<Vec<_>>>()?))
+            }
+            // All arguments are evaluated. For `any`, each of them can be the first one.
+            _ => Ok(or(a.iter().map(|x| self.fails(x, env)).collect::<Res<Vec<_>>>()?)),
+        }
+    }
+
+    /// `fails` for the definitions that `quint run` evaluates before the body of the LET. They are in `env` already.
+    pub fn fails_first(&mut self, defs: &[Rc<Def>], env: &Env) -> Res<Bool> {
+        let first: Vec<_> = defs.iter().filter(|d| self.eager.contains(&d.name)).collect();
+        let all = first.iter().map(|d| match slot(env, &d.name) {
+            Some(Slot::Lazy(x, env, ..)) => self.fails(x, env),
+            _ => unreachable!("a definition of this LET"),
+        });
+        Ok(or(all.collect::<Res<Vec<_>>>()?))
+    }
+
+    /// `fails` for a body that is evaluated for each element. `sets` has the name and the set for each of them.
+    pub(super) fn fails_for(&mut self, sets: &[&E], body: &E, env: &Env) -> Res<Bool> {
+        let [x, s, rest @ ..] = sets else { return self.fails(body, env) };
+        let mut all = vec![self.fails(s, env)?];
+        if self.may_assert(body) || rest.iter().any(|x| self.may_assert(x)) {
+            let s = self.eval(s, env)?;
+            for (c, g) in self.elems(s)? {
+                let f = self.fails_for(rest, body, &bind(env, x.as_name().unwrap(), c))?;
+                all.push(and([g, f]));
+            }
+        }
+        Ok(or(all))
+    }
+
+    pub(super) fn may_assert(&self, e: &E) -> bool {
+        has_assert(e) || mentions(e, &self.asserted)
+    }
+
+    /// The truth of `e`, or of its negation if `neg`.
+    ///
+    /// With `witness`, the result is only used where it helps the solver if it is true. Then it is enough that an
+    /// existential quantifier takes one element of the solver's choice, instead of trying each one (Skolemization).
+    pub fn holds(&mut self, e: &E, env: &Env, neg: bool, witness: bool) -> Res<Bool> {
+        let (o, a) = match &e.k {
+            K::Bool(b) => return Ok(t(*b != neg)),
+            K::Let(ds, b) => return self.holds(b, &bind_defs(env, ds), neg, witness),
+            K::Op(o, a) => (&**o, &a[..]),
+            _ => {
+                let c = self.eval(e, env)?;
+                return self.truth(c, neg);
+            }
+        };
+        // A conjunction or a disjunction stops at the first part that decides it.
+        let parts = |this: &mut Self, conj: bool, ps: &[(&E, bool)]| -> Res<Bool> {
+            let conj = conj != neg;
+            let (mut r, mut vague) = (vec![], vec![]);
+            for (p, n) in ps {
+                let (b, v) = this.watch(|e| e.holds(p, env, *n != neg, witness))?;
+                vague.push((b.clone(), v));
+                if b.as_bool() == Some(!conj) {
+                    this.note(vague_junction(conj, &vague));
+                    return Ok(b);
+                }
+                r.push(b);
+            }
+            this.note(vague_junction(conj, &vague));
+            Ok(if conj { and(r) } else { or(r) })
+        };
+        let atom = match (o, a) {
+            ("AND", _) => return parts(self, true, &a.iter().map(|x| (x, false)).collect::<Vec<_>>()),
+            ("OR" | ANY, _) => return parts(self, false, &a.iter().map(|x| (x, false)).collect::<Vec<_>>()),
+            ("IMPLIES", [x, y]) => return parts(self, false, &[(x, true), (y, false)]),
+            ("NOT", [x]) => return self.holds(x, env, !neg, witness),
+            (ASSERT, [x]) => {
+                let b = self.holds(x, env, false, false)?;
+                if !self.trust {
+                    self.note(not(&b));
+                }
+                b
+            }
+            (ONE_ARM, guards) => {
+                self.arms(guards, true, env)?;
+                t(true)
+            }
+            ("IF_THEN_ELSE", [c, x, y]) => {
+                let c = self.holds(c, env, false, false)?;
+                match c.as_bool() {
+                    Some(true) => return self.holds(x, env, neg, witness),
+                    Some(false) => return self.holds(y, env, neg, witness),
+                    None => (),
+                }
+                let x = self.under(&c, |e| e.holds(x, env, neg, witness))?;
+                let y = self.under(&not(&c), |e| e.holds(y, env, neg, witness))?;
+                return Ok(ite_bool(&c, &x, &y));
+            }
+            ("CASE" | "CASE_OTHER", _) => {
+                let guards: Vec<E> = if o == "CASE" { a } else { &a[1..] }.chunks(2).map(|p| p[0].clone()).collect();
+                self.arms(&guards, o != "CASE", env)?;
+                return self.holds(&case_as_or(o, a), env, neg, witness);
+            }
+            ("EXISTS3" | "FORALL3", [x, s, p]) => {
+                let x = x.as_name().unwrap();
+                let neg_body = neg;
+                if (o == "EXISTS3") != neg && witness {
+                    let Some((c, g)) = self.pick(s, env)? else { return Ok(t(false)) };
+                    if g.as_bool() == Some(false) {
+                        return Ok(g);
+                    }
+                    let b = self.under(&g, |e| e.holds(p, &bind(env, x, c), neg_body, true))?;
+                    return Ok(and([g, b]));
+                }
+                let exists = (o == "EXISTS3") != neg;
+                let s = self.eval(s, env)?;
+                let (mut r, mut vague) = (vec![], vec![]);
+                for (c, g) in self.elems(s)? {
+                    self.spend(CHOICE)?;
+                    let (b, v) = self.watch(|e| e.holds(p, &bind(env, x, c), neg_body, witness))?;
+                    let v = and([g.clone(), v]);
+                    let b = if exists { and([g, b]) } else { or([not(&g), b]) };
+                    vague.push((b.clone(), v));
+                    if b.as_bool() == Some(exists) {
+                        self.note(vague_junction(!exists, &vague));
+                        return Ok(b);
+                    }
+                    r.push(b);
+                }
+                self.note(vague_junction(!exists, &vague));
+                return Ok(if exists { or(r) } else { and(r) });
+            }
+            ("EQUIV", [x, y]) => {
+                let (x, y) = (self.holds(x, env, false, false)?, self.holds(y, env, false, false)?);
+                iff(&x, &y)
+            }
+            ("EQ" | "NE" | "Apalache!:=", [x, y]) => {
+                let (x, y) = (self.eval(x, env)?, self.eval(y, env)?);
+                let r = self.equal(x, y)?;
+                if o == "NE" { not(&r) } else { r }
+            }
+            ("LT" | "LE" | "GT" | "GE", [x, y]) => {
+                let (x, y) = (self.integer(x, env)?, self.integer(y, env)?);
+                self.compare(o, &x, &y)
+            }
+            ("SET_IN" | "SET_NOT_IN", [x, s]) => {
+                let x = self.eval(x, env)?;
+                let r = self.member_of(x, s, env)?;
+                if o == "SET_NOT_IN" { not(&r) } else { r }
+            }
+            ("SET_SUBSET_EQ", [x, y]) => {
+                let x = self.eval(x, env)?;
+                let mut c = vec![];
+                for (e, g) in self.elems(x)? {
+                    let m = self.member_of(e, y, env)?;
+                    c.push(or([not(&g), m]));
+                }
+                and(c)
+            }
+            ("FiniteSets!IsFiniteSet", [x]) => {
+                let x = self.eval(x, env)?;
+                self.elems(x)?;
+                t(true)
+            }
+            ("Apalache!Distinct", _) => {
+                let ids = a.iter().map(|x| self.eval(x, env)).collect::<Res<Vec<_>>>()?;
+                let mut c = vec![];
+                for (i, x) in ids.iter().enumerate() {
+                    for y in &ids[..i] {
+                        c.push(not(&self.equal(*x, *y)?));
+                    }
+                }
+                and(c)
+            }
+            (
+                "FUN_APP" | "PRIME" | "CHOOSE3" | "Apalache!Guess" | GEN | "constant" | "Sequences!Head" | "Apalache!ApaFoldSet"
+                | "Apalache!ApaFoldSeqLeft" | FOLD_RIGHT | "Apalache!Repeat" | "Variants!VariantGetUnsafe" | "rapalache!Payload"
+                | "Variants!VariantGetOrElse",
+                _,
+            ) => {
+                let c = self.eval(e, env)?;
+                return self.truth(c, neg);
+            }
+            _ => return unsupported(format!("the operator {o} with {} arguments", a.len())),
+        };
+        Ok(if neg { not(&atom) } else { atom })
+    }
+
+    pub(super) fn truth(&self, c: Id, neg: bool) -> Res<Bool> {
+        match self.cell(c) {
+            V::B(b) => Ok(if neg { not(b) } else { b.clone() }),
+            _ => input(format!("{} is used as a Boolean", self.kind(c))),
+        }
+    }
+}

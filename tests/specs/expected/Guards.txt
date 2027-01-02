@@ -1,0 +1,6 @@
+0 Guards --length=2 --inv=CardOk
+12 Guards --length=2 --inv=CardBad
+0 Guards --length=2 --inv=IfOk
+12 Guards --length=2 --inv=IfBad
+0 Guards --length=2 --inv=EquivOk
+0 Guards --length=2 --inv=ModOk

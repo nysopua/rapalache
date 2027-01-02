@@ -1,0 +1,334 @@
+//! Mistakes in `src/checker.rs`
+
+use crate::mistakes::Mutant;
+
+#[rustfmt::skip]
+pub const ALL: &[Mutant] = &[
+    Mutant {
+        name: "invariants are checked only at the start",
+        old: "old.get(v) == next.get(v)",
+        new: "{ let _ = (v, next); true }",
+    },
+    Mutant {
+        name: "the next state forgets the condition",
+        old: "and([o.clone(), x.cond.clone()])",
+        new: "o.clone()",
+    },
+    Mutant {
+        name: "a violation counts even if a range is cut off",
+        old: r#"let whole: Vec<Bool> = cut.iter().map(not).collect();"#,
+        new: r#"let whole: Vec<Bool> = cut.iter().map(|_| Bool::from_bool(true)).collect();"#,
+    },
+    Mutant {
+        name: "a deadlock is certain even if the states are vague",
+        old: r#"Ok(Outcome::Deadlock(_)) | Err(_) => self.vague_states.take(),"#,
+        new: r#"Ok(Outcome::Deadlock(_)) | Err(_) => None,"#,
+    },
+    Mutant {
+        name: "a next value from a vague set is certain",
+        old: "&bind_vague(env, x, c, vague)",
+        new: "&bind(env, x, c)",
+    },
+    Mutant {
+        name: "vague states are forgotten",
+        old: r#"self.vague_states.take().or(self.vague_inv.take())"#,
+        new: r#"self.vague_inv.take()"#,
+    },
+    Mutant {
+        name: "a range that does not matter hides violations",
+        old: r#"found = self.ask(&and([bad.clone(), exact]), Some(next));"#,
+        new: r#"let _ = exact;"#,
+    },
+    Mutant {
+        name: "a loop between different states",
+        old: "same.push(or([not(l), q]));",
+        new: "let _ = (l, q);",
+    },
+    Mutant {
+        name: "only the last temporal property counts",
+        old: "for p in &mut props {",
+        new: "for p in props.iter_mut().rev().take(1) {",
+    },
+    Mutant {
+        name: "a violation of a temporal property counts even if a step needs a range that is cut off",
+        old: "let whole = and(self.e.cut.iter().map(not));",
+        new: "let whole = Bool::from_bool(true);",
+    },
+    Mutant {
+        name: "no word about a missing loop",
+        old: "Query::No => return Ok(self.find_open(&props)?.unwrap_or(Outcome::NoError)),",
+        new: "Query::No => (),",
+    },
+    Mutant {
+        name: "no word about a missing loop if all executions end",
+        old: "return Ok(self.find_open(&props)?.unwrap_or(Outcome::TooShort(step - 1)));",
+        new: "return Ok(Outcome::TooShort(step - 1));",
+    },
+    Mutant {
+        name: "an execution that ends before the others is forgotten",
+        old: "if !ends && !r.way_back {",
+        new: "if false {",
+    },
+    Mutant {
+        name: "an execution that ends before the others is forgotten if a step has an assert",
+        old: "if !ends && !r.way_back {",
+        new: "if !ends && !r.way_back && !next.iter().any(T::has_assert) {",
+    },
+    Mutant {
+        name: "an execution counts as ended although it may go on",
+        old: "self.ask(&and([open, end]), None)",
+        new: "{ let _ = end; self.ask(&open, None) }",
+    },
+    Mutant {
+        name: "only the first property counts without a loop",
+        old: "for p in props.iter().filter(|p| p.needs_loop()) {",
+        new: "for p in props.iter().filter(|p| p.needs_loop()).take(1) {",
+    },
+    Mutant {
+        name: "an observation is an invariant",
+        old: r#"e = op(Ty::Bool, "NOT", vec![e]);"#,
+        new: "",
+    },
+    Mutant {
+        name: "a deadlock in the search for an observation",
+        old: "if !self.opt.deadlock || observe {",
+        new: "if !self.opt.deadlock {",
+    },
+    Mutant {
+        name: "an observation without a first state",
+        old: "return if self.opt.deadlock || observe {",
+        new: "return if self.opt.deadlock && !observe {",
+    },
+    Mutant {
+        name: "the name of another observation",
+        old: "Outcome::Observed(*t, i)",
+        new: "Outcome::Observed(*t, i * 0)",
+    },
+    Mutant {
+        name: "an observation with a value that is not specified",
+        old: "check_once(m, opt, false, true, false)",
+        new: "check_once(m, opt, false, false, false)",
+    },
+    Mutant {
+        name: "an observation after a step that is not specified",
+        old: r#"// So the states never depend on such a value.
+                cond = and([cond, not(&std::mem::replace(&mut vague, Bool::from_bool(false)))]);"#,
+        new: "vague = Bool::from_bool(false);",
+    },
+    Mutant {
+        name: "an inductive invariant need not hold at the start",
+        old: r#"Outcome::Violation(t, _) => return Ok(Outcome::Violation(t, "the inductive invariant does not hold at the start".into())),"#,
+        new: "Outcome::Violation(..) => (),",
+    },
+    Mutant {
+        name: "an inductive invariant without a first state",
+        old: "length: 0, deadlock: true,",
+        new: "length: 0,",
+    },
+    Mutant {
+        name: "only the first step has to keep the inductive invariant",
+        old: "Options { init: name.to_string(), ..base }",
+        new: "base",
+    },
+    Mutant {
+        name: "no step has to keep the inductive invariant",
+        old: "length: 1, ..start.clone()",
+        new: "length: 0, ..start.clone()",
+    },
+    Mutant {
+        name: "an inductive invariant with primes",
+        old: r#"if has_prime(&body) {
+        return input"#,
+        new: r#"if false {
+        return input"#,
+    },
+    Mutant {
+        name: "the inductive invariant need not imply the others",
+        old: "if !opt.inv.is_empty() {",
+        new: "if false {",
+    },
+    Mutant {
+        name: "action invariants do not follow from the inductive one",
+        old: "length: action as usize",
+        new: "length: { let _ = action; 0 }",
+    },
+    Mutant {
+        name: "Quint: an assert is only a condition",
+        old: ".failed.push(and([f, whole]));",
+        new: ".failed.push(Bool::from_bool(false)); let _ = (f, whole);",
+    },
+    Mutant {
+        name: "Quint: an assert after a condition that is false",
+        old: "m.only_if(before, &r);",
+        new: "let _ = (m, before);",
+    },
+    Mutant {
+        name: "Quint: an assert for an element that is not in the set",
+        old: "m.only_if(before, &[g.clone()]);",
+        new: "let _ = (m, before);",
+    },
+    Mutant {
+        name: "Quint: an assert that fails during the search for an observation",
+        old: r#"self.vague_states.get_or_insert(format!("step {step}, where {ASSERT_FAILS}"));"#,
+        new: "",
+    },
+    Mutant {
+        name: "Quint: / and % only as in Apalache",
+        old: "others.contains(&x.0)",
+        new: "others.contains(&x.0) && false",
+    },
+    Mutant {
+        name: "Quint: an observation for one way to round",
+        old: "(Ok(Outcome::Observed(_, i)), Outcome::Observed(_, j)) if i == *j => (),",
+        new: "(Ok(_), Outcome::Observed(..)) => (),",
+    },
+    Mutant {
+        name: "Quint: a deadlock for one way to round",
+        old: "(Ok(r @ (Outcome::Deadlock(_) | Outcome::Unknown(_))), _) => {",
+        new: "(Ok(Outcome::Deadlock(_)), _) => (), (Ok(r @ (Outcome::Deadlock(_) | Outcome::Unknown(_))), _) => {",
+    },
+    Mutant {
+        name: "Quint: an ASSUME for one way to round",
+        old: "(Err(Error::Input(e)), _) => return input(format!(\"{e}\\nThis",
+        new: "(Err(Error::Input(_)), _) => (), (Err(Error::Input(e)), _) => return input(format!(\"{e}\\nThis",
+    },
+    Mutant {
+        name: "Quint: another observation for each way to round",
+        old: "if i == *j => (),",
+        new: "if i == *j || true => (),",
+    },
+    Mutant {
+        name: "Quint: an assert in a value before a condition that is false",
+        old: "self.note(&or(m.vague), true,",
+        new: "self.note(&Bool::from_bool(false), true,",
+    },
+    Mutant {
+        name: "Quint: an assert in an inductive invariant at the start",
+        old: "self.e.trust = step == 0 && self.opt.inductive.as_ref() == Some(&self.opt.init);",
+        new: "self.e.trust = false;",
+    },
+    Mutant {
+        name: "Quint: an assert that only fails for elements that are missing",
+        old: ".failed.push(and([f, whole]));",
+        new: ".failed.push(f); let _ = whole;",
+    },
+    Mutant {
+        name: "Quint: a constant with an assert in an inductive invariant",
+        old: "self.e.forget_constants();",
+        new: "",
+    },
+    Mutant {
+        name: "Quint: an assert in a next value",
+        old: r#"self.mistake(|e| e.fails(x, env))?;
+                let (c, vague) = self.part(|e| e.eval(x"#,
+        new: r#"let (c, vague) = self.part(|e| e.eval(x"#,
+    },
+    Mutant {
+        name: "Quint: an assert in the set of a next value",
+        old: r#"self.mistake(|e| e.fails(s, env))?;
+                let (c, vague) = self.part(|e| e.pick(s, env))?;
+                let Some((c, g)) = c else { return Ok(Bool::from_bool(false)) };
+                self.e.next"#,
+        new: r#"let (c, vague) = self.part(|e| e.pick(s, env))?;
+                let Some((c, g)) = c else { return Ok(Bool::from_bool(false)) };
+                self.e.next"#,
+    },
+    Mutant {
+        name: "Quint: an assert in the set of a nondet",
+        old: r#"self.mistake(|e| e.fails(s, env))?;
+                let (c, vague) = self.part(|e| e.pick(s, env))?;
+                let Some((c, g)) = c else { return Ok(Bool::from_bool(false)) };
+                if"#,
+        new: r#"let (c, vague) = self.part(|e| e.pick(s, env))?;
+                let Some((c, g)) = c else { return Ok(Bool::from_bool(false)) };
+                if"#,
+    },
+    Mutant {
+        name: "Quint: an assert in the value of a match of actions",
+        old: "self.mistake(|e| e.fails_first(ds, &env))?;",
+        new: "",
+    },
+    Mutant {
+        name: "Quint: an observation after an assert that fails",
+        old: "cond = and([cond, not(&failed)]);",
+        new: "",
+    },
+    Mutant {
+        name: "a history without the last state",
+        old: r#"let states: Vec<&State> = self.path.iter().chain([next]).collect();"#,
+        new: r#"let states: Vec<&State> = self.path.iter().chain((step == 0).then_some(next)).collect();"#,
+    },
+    Mutant {
+        name: "a history from the end to the start",
+        old: r#"let states: Vec<&State> = self.path.iter().chain([next]).collect();"#,
+        new: r#"let states: Vec<&State> = [next].into_iter().chain(self.path.iter().rev()).collect();"#,
+    },
+    Mutant {
+        name: "a trace invariant is only checked at the start",
+        old: r#"inv.trace.is_none() && inv.vars"#,
+        new: r#"inv.vars"#,
+    },
+    Mutant {
+        name: "a trace invariant can have records of other types",
+        old: r#"types.get(*v).is_none_or(|u| u == t)"#,
+        new: r#"{ let _ = (types, t); true }"#,
+    },
+    Mutant {
+        name: "several violations, then no error",
+        old: r#"if !r.found.is_empty() {"#,
+        new: r#"if !r.found.is_empty() && !matches!(result, Ok(Outcome::NoError | Outcome::TooShort(_))) {"#,
+    },
+    Mutant {
+        name: "the same violation is found again",
+        old: r#"Ok(and(seen.into_iter().map(|x| not(&and(x)))))"#,
+        new: r#"let _ = seen; Ok(and([]))"#,
+    },
+    Mutant {
+        name: "two violations differ only if all states differ",
+        old: r#"Ok(and(seen.into_iter().map(|x| not(&and(x)))))"#,
+        new: r#"Ok(and(seen.into_iter().map(|x| not(&or(x)))))"#,
+    },
+    Mutant {
+        name: "one violation too many",
+        old: r#"self.found.len() + 1 < self.opt.max_error"#,
+        new: r#"self.found.len() < self.opt.max_error"#,
+    },
+    Mutant {
+        name: "several violations: the view can have any value",
+        old: r#"or(cut.into_iter().chain([vague]))"#,
+        new: r#"{ let _ = (cut, vague); Bool::from_bool(false) }"#,
+    },
+    Mutant {
+        name: "simulate always takes the first transition",
+        old: r#"r.shuffle(&mut ts);"#,
+        new: r#"let _ = r;"#,
+    },
+    Mutant {
+        name: "each run of a simulation is the same",
+        old: r#"Random(seeds.next())"#,
+        new: r#"Random({ let _ = seeds.next(); s.seed })"#,
+    },
+    Mutant {
+        name: "simulate looks at all transitions",
+        old: r#"            if one {
+                break;
+            }
+"#,
+        new: r#""#,
+    },
+    Mutant {
+        name: "a simulation that cannot be checked says no error",
+        old: r#"(Err(Error::Unsupported(e)), _) => worst = unsupported(e),"#,
+        new: r#"(Err(Error::Unsupported(_)), _) => (),"#,
+    },
+    Mutant {
+        name: "simulate misses a deadlock after a transition that was left out",
+        old: r#"if on.is_empty() && self.skipped {"#,
+        new: r#"if on.is_empty() && self.left_out {"#,
+    },
+    Mutant {
+        name: "a simulation in which Z3 gives up at once says no error",
+        old: r#"nothing == s.runs && skipped > 0"#,
+        new: r#"nothing == s.runs && skipped > s.runs"#,
+    },
+];

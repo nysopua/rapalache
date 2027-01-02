@@ -1,0 +1,4 @@
+# An impossible step changes nothing.
+0 Impossible --no-deadlock --length=6 --temporal=same
+0 Impossible --no-deadlock --length=6 --next=up --temporal=same
+12 Impossible --no-deadlock --length=6 --temporal=differs

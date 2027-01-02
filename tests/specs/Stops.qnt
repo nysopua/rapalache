@@ -1,4 +1,4 @@
-// Some executions end while others go on, and the steps have an `assert`. The results are in expected.txt.
+// Some executions end while others go on, and the steps have an `assert`. The results are in expected/Stops.txt.
 module Stops {
   var x: int
   var n: int

@@ -1,0 +1,20 @@
+# A temporal property or an inductive invariant would need all values at once
+0 GenerateInside --next=Keep --length=0 --inv=Named
+0 GenerateInside --next=Keep --length=0 --inv=NamedSet
+12 GenerateInside --next=NextNamed --length=1
+# Apalache says 12 here, and 0 for LetIntersect and Condition
+75 GenerateInside --next=Keep --length=0 --inv=Argument
+75 GenerateInside --next=Keep --length=0 --inv=BoolLet
+75 GenerateInside --next=Keep --length=0 --inv=BoolLetOnce
+75 GenerateInside --next=Keep --length=0 --inv=BoolLetExists
+75 GenerateInside --next=Keep --length=0 --inv=InRange
+75 GenerateInside --next=Keep --length=0 --inv=MapTwice
+75 GenerateInside --next=Keep --length=0 --inv=Intersect
+75 GenerateInside --next=Keep --length=0 --inv=LetIntersect
+75 GenerateInside --next=Keep --length=0 --inv=LetInRange
+75 GenerateInside --next=Keep --length=0 --inv=Condition
+75 GenerateInside --next=Keep --length=0 --inv=Iff
+75 GenerateInside --next=NextSelf --length=1
+75 GenerateInside --next=NextMinus --length=1
+75 GenerateInside --next=NextUnion --length=1
+75 GenerateInside --next=NextUnchanged --length=1

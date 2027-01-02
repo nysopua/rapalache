@@ -4,13 +4,23 @@
 use serde_json::{json, Value as J};
 use std::process::Command;
 
-/// Runs the specs of a directory with the options in its `expected.txt`.
+/// The lines of `expected.txt`, or of the files in `expected`, without the comments
+fn expected(dir: &str) -> Vec<String> {
+    let mut files: Vec<_> = match std::fs::read_dir(format!("{dir}/expected")) {
+        Ok(all) => all.map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "txt")).collect(),
+        Err(_) => vec![format!("{dir}/expected.txt").into()],
+    };
+    files.sort();
+    let lines = files.iter().flat_map(|f| std::fs::read_to_string(f).unwrap().lines().map(String::from).collect::<Vec<_>>());
+    lines.filter(|l| !l.starts_with('#')).collect()
+}
+
+/// Runs the specs of a directory with the options in `expected`.
 fn compare(dir: &str, at_least: usize) {
     let dir = format!("{}/tests/{dir}", env!("CARGO_MANIFEST_DIR"));
-    let list = std::fs::read_to_string(format!("{dir}/expected.txt")).unwrap();
     let (mut n, mut bad) = (0, vec![]);
-    for line in list.lines().filter(|l| !l.starts_with('#')) {
-        let (line, errors) = line.split_once(" # ").map_or((line, None), |(l, n)| (l, n.strip_suffix(" errors")));
+    for line in &expected(&dir) {
+        let (line, errors) = line.split_once(" # ").map_or((&line[..], None), |(l, n)| (l, n.strip_suffix(" errors")));
         let mut w = line.split(' ');
         let (want, spec) = (w.next().unwrap().parse::<i32>().unwrap(), w.next().unwrap());
         let r = Command::new(env!("CARGO_BIN_EXE_rapalache"))
@@ -44,7 +54,7 @@ fn same_results_as_apalache_for_quint() {
 /// Our own specs, for mistakes that the others do not notice.
 #[test]
 fn own_specs() {
-    compare("specs", 6);
+    compare("specs", 780);
 }
 
 /// An invariant I and the temporal property []I are the same. So the results of Apalache for the invariants above are also the
@@ -57,9 +67,8 @@ fn always_is_an_invariant() {
     std::fs::create_dir_all(&tmp).unwrap();
     let (mut n, mut steps, mut bad) = (0, 0, vec![]);
     for dir in ["apalache", "specs"] {
-        let list = std::fs::read_to_string(format!("{tests}/{dir}/expected.txt")).unwrap();
         // 255 is for a temporal property as an invariant. Inside of [], it is fine. An inductive invariant starts from other states.
-        for line in list.lines().filter(|l| !l.starts_with('#') && !l.starts_with("255") && !l.contains("--inductive") && !l.contains("--config") && !l.contains("--view")) {
+        for line in expected(&format!("{tests}/{dir}")).iter().filter(|l| !l.starts_with("255") && !l.contains("--inductive") && !l.contains("--config") && !l.contains("--view")) {
             let words: Vec<&str> = line.split(' ').collect();
             let Some(inv) = words.iter().find_map(|w| w.strip_prefix("--inv=")).filter(|i| !i.contains(',')) else { continue };
             let mut j: J = serde_json::from_str(&std::fs::read_to_string(format!("{tests}/{dir}/{}.json", words[1])).unwrap()).unwrap();

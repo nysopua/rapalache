@@ -1,0 +1,115 @@
+//! Mistakes in `src/temporal.rs`
+
+use crate::mistakes::Mutant;
+
+#[rustfmt::skip]
+pub const ALL: &[Mutant] = &[
+    Mutant {
+        name: "the state where a loop starts does not come again",
+        old: r#"            inside = or([inside.clone(), l.clone()]);
+            inside.clone()"#,
+        new: r#"            let before = inside.clone();
+            inside = or([inside.clone(), l.clone()]);
+            before"#,
+    },
+    Mutant {
+        name: "a loop only counts its last state",
+        old: "let again = or(x.iter().map(|x| and([inside.next().unwrap(), x.clone()])).collect::<Vec<_>>());",
+        new: "let _ = &mut inside; let again = Bool::from_bool(false);",
+    },
+    Mutant {
+        name: "always is true if it was so far",
+        old: "N::Always(_) => vec![Bool::from_bool(false); last + 1],",
+        new: "N::Always(n) => until_end(n.before(last, w), Bool::from_bool(true), |a, b| and([a, b])),",
+    },
+    Mutant {
+        name: "a step after the last state violates the property",
+        old: "chain(step.then(|| Bool::from_bool(false))).collect(),",
+        new: "chain(step.then(|| Bool::from_bool(true))).collect(),",
+    },
+    Mutant {
+        name: "a missing step after the last state counts as decided without a loop",
+        old: "chain(step.then(|| b(later))).collect(),",
+        new: "chain(step.then(|| b(false))).collect(),",
+    },
+    Mutant {
+        name: "a missing step after the last state leaves each always open",
+        old: "chain(step.then(|| b(later))).collect(),",
+        new: "chain(step.then(|| b(true))).collect(),",
+    },
+    Mutant {
+        name: "a condition about a step is allowed everywhere",
+        old: "if has_prime(&body) {",
+        new: "if false {",
+    },
+    Mutant {
+        name: "mustChange is allowed inside of always",
+        old: "always(part(x, KEEP_OR)?)",
+        new: "always(part(x, if bracket(x, MUST_CHANGE).is_some() { MUST_CHANGE } else { KEEP_OR })?)",
+    },
+    Mutant {
+        name: "orKeep is allowed inside of eventually",
+        old: "eventually(part(x, MUST_CHANGE)?)",
+        new: "eventually(part(x, if bracket(x, KEEP_OR).is_some() { KEEP_OR } else { MUST_CHANGE })?)",
+    },
+    Mutant {
+        name: "a loop is not used if eventually is inside of eventually",
+        old: "self.needs_loop() || self.negation.has(false, &|n, inside| inside && matches!(n, N::Eventually(_)))",
+        new: "self.needs_loop()",
+    },
+    Mutant {
+        name: "leads to is about the first state only",
+        old: "always(one(go(x, true)?, eventually(go(y, false)?)))",
+        new: "one(go(x, true)?, eventually(go(y, false)?))",
+    },
+    Mutant {
+        name: "a temporal quantifier ignores which elements are in the set",
+        old: "N::And(vec![N::Fixed(g), body])",
+        new: "{ let _ = g; body }",
+    },
+    Mutant {
+        name: "a violation of a temporal property counts even if a range is cut off",
+        old: "or([whole, not(&vague)])",
+        new: "{ let _ = whole; Bool::from_bool(true) }",
+    },
+    Mutant {
+        name: "a temporal property is never vague",
+        old: "maybe: or([holds, vague])",
+        new: "maybe: holds",
+    },
+    Mutant {
+        name: "a temporal quantifier goes over a set that is not specified",
+        old: "if vague.as_bool() != Some(false) || e.cut.len() > cuts {",
+        new: "let _ = (vague, cuts); if false {",
+    },
+    Mutant {
+        name: "different temporal formulas are equal",
+        old: "let differ = (o == \"NE\") != neg;\n            let pair",
+        new: "let differ = neg;\n            let pair",
+    },
+    Mutant {
+        name: "an IF with temporal branches needs its condition",
+        old: "F::And(vec![go(x, false)?, go(y, false)?]),",
+        new: "",
+    },
+    Mutant {
+        name: "an eventually is taken as decided without a loop",
+        old: "N::Always(n) => until_end(n.pending(last, true), b(true), |a, b| and([a, b])),",
+        new: "N::Always(n) => until_end(n.pending(last, true), b(false), |a, b| and([a, b])),",
+    },
+    Mutant {
+        name: "an always inside of an eventually counts as shown",
+        old: "N::Eventually(n) if later && !n.constant() => vec![b(true); last + 1],",
+        new: "N::Eventually(n) if later && false => { let _ = n; vec![b(true); last + 1] }",
+    },
+    Mutant {
+        name: "a condition without variables is not known to stay false",
+        old: "N::Always(n) if n.constant() => n.before(last, w),",
+        new: "N::Always(n) if n.constant() && false => n.before(last, w),",
+    },
+    Mutant {
+        name: "Quint: an assert that a temporal property does not depend on",
+        old: "e.judge(body, env, neg)",
+        new: "e.holds(body, env, neg, true)",
+    },
+];

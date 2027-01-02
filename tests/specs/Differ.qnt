@@ -1,4 +1,4 @@
-// What checkers for Quint do not agree on, so that rapalache refuses it. The results are in expected.txt.
+// What checkers for Quint do not agree on, so that rapalache refuses it. The results are in expected/Differ.txt.
 // Differ.json is `quint compile --target=json Differ.qnt`, with all definitions, and without the fields that rapalache does not read.
 module Differ {
   var x: int

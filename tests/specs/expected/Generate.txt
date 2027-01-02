@@ -1,0 +1,29 @@
+# Gen: any value of a type, up to a bound
+0 Generate --cinit=CInit --length=1 --inv=SetOk
+0 Generate --cinit=CInit --length=1 --inv=FunOk
+0 Generate --cinit=CInit --length=1 --inv=KeyOk
+0 Generate --cinit=CInit --length=1 --inv=SeqOk
+0 Generate --cinit=CInit --length=1 --inv=TagOk
+0 Generate --cinit=CInit --length=1 --inv=ConstOk
+0 Generate --cinit=CInit --length=1 --inv=ExistsOk
+0 Generate --cinit=CInit --length=1 --inv=IfOk
+12 Generate --cinit=CInit --length=1 --inv=SetBad
+12 Generate --cinit=CInit --length=1 --inv=FunBad
+12 Generate --cinit=CInit --length=1 --inv=EmptyBad
+12 Generate --cinit=CInit --length=1 --inv=SeqBad
+12 Generate --cinit=CInit --length=1 --inv=TagBad
+12 Generate --cinit=CInit --length=1 --inv=IntBad
+12 Generate --cinit=CInit --length=1 --inv=StrBad
+12 Generate --cinit=CInit --length=1 --inv=ConstBad
+12 Generate --cinit=CInit --length=1 --inv=AnyBad
+12 Generate --cinit=CInit --length=1 --inv=IfBad
+0 Generate --cinit=CInit --length=1 --init=OneInit --inv=NameOk
+12 Generate --cinit=CInit --length=1 --init=OneInit --inv=PlaceBad
+12 Generate --cinit=CInit --length=1 --init=OneInit --next=NextTwice
+0 Generate --cinit=CInit --length=1 --init=SubInit --inv=SubOk
+12 Generate --cinit=CInit --length=1 --init=SubInit --inv=SubBad
+0 Generate --cinit=CInit --length=2 --next=NextAct --inv=StepOk
+12 Generate --cinit=CInit --length=2 --next=NextAct --inv=StepBad
+# A temporal property or an inductive invariant would need all values at once
+75 Generate --cinit=CInit --length=1 --temporal=AlwaysOne
+75 Generate --cinit=CInit --length=1 --inductive-invariant=Ind

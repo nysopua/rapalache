@@ -1,0 +1,28 @@
+# Observations: 0 if a state is reached for each meaning of the spec, 1 if for none. This follows from TLA+. An invariant that is the
+# negation would be violated for the 75 ones as well, since it is for some meaning (but not for TwiceOpen)
+0 Observe --length=2 --observation=Two
+1 Observe --length=2 --observation=Five
+0 Observe --length=2 --observation=Inside
+1 Observe --length=2 --observation=Never
+0 Observe --length=2 --observation=One
+0 Observe --length=2 --observation=Later
+75 Observe --length=2 --observation=AppOpen
+75 Observe --length=2 --observation=TwiceOpen
+75 Observe --length=2 --observation=HeadOpen
+75 Observe --length=2 --observation=ChooseOpen
+75 Observe --length=2 --observation=EmptyOpen
+75 Observe --length=2 --observation=DivOpen
+75 Observe --length=2 --observation=PairOpen
+75 Observe --length=2 --observation=CaseOpen
+75 Observe --length=2 --observation=CaseBoolOpen
+75 Observe --length=2 --observation=TailOpen
+75 Observe --length=2 --observation=CutOpen
+75 Observe --length=2 --observation=Next1
+75 Observe --length=3 --next=NextOpen --observation=Seven
+0 Observe --length=3 --next=NextOnce --observation=One
+1 Observe --length=3 --next=NextOnce --observation=Two
+75 Observe --length=2 --observation=OverlapOpen
+75 Observe --length=2 --observation=OverlapBoolOpen
+0 Observe --length=2 --observation=Apart
+75 Observe --length=2 --next=NextOverlap --observation=Two
+0 Observe --length=2 --next=NextApart --observation=Two

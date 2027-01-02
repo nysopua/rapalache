@@ -1,0 +1,7 @@
+# Here, a step has an `assert`, too. From x = 0, nothing is possible. From x = 5, x = 6 comes next.
+75 Stops --length=4 --temporal=gets6
+0 Stops --length=4 --init=initFive --temporal=gets6
+75 Stops --length=4 --next=pick --temporal=gets6
+0 Stops --length=4 --init=initFive --next=pick --temporal=gets6
+12 Stops --length=4 --next=bad --temporal=gets6
+0 Stops --length=4 --init=initFive --next=bad --temporal=gets6
